@@ -33,10 +33,13 @@ The importer expects exact OHLCV column headers.
 
 ## Calls window
 
-Use **Calls** to preview, rename, or delete tables in the trade-call library.
-CSV import can add a table or replace a table's contents. The workspace embeds
-each table. Select a table in **Systems** to map its columns and use it in a
-Portfolio. [Calls resource and mapping rules](resources-and-workflows.md#calls)
+Use **Calls** to inspect your named Call resources and their records. Choose
+**Import New Call** to create a Call from a CSV. To update a Call, select it
+and choose **Replace Records**. Map **Datetime** and **Asset**. Map **Tag**
+when the file has tag values you want to use. Choose which numeric columns to
+keep for each tag, including **Untagged** when it appears. Reimport replaces
+the selected Call's records in one workspace edit.
+[Call resources and mappings](resources-and-workflows.md#calls)
 
 ## Strategies window
 
@@ -44,17 +47,21 @@ Use this window to create Strategies, edit them, duplicate them, and import or
 export JSON. The UI also exposes built-in Strategies and a node editor for
 numeric expressions, conditions, named series, and portfolio comparators.
 
-For each enabled side, set **Entry Source** to **Signal** or **Call**.
-Signal entries, signal exit rules, and pyramiding each have **Price** and
-**Delay**. Use the Strategy method editor to select **Open**, **Close**, or a
-custom price expression. Delay selects the signal that many real candles back
-on the same Asset. Signal entries also have **Price Exits Start**. Choose
+For each enabled side, configure the entry **Signal**. Entries, signal exit
+rules, and pyramiding each have **Price** and **Asset Lookback**. Choose
+**Open**, **Close**, or a custom price expression. Asset Lookback selects how
+many real candles back the Signal reads Asset data and indicators. Calls,
+position state, and account state use the current decision. Entries also have
+**Price Exits Start**. Choose
 **Current Bar** to start protective orders after the entry fills or **Next
-Bar** to start them at the next real open. [Signal prices and delays](execution.md#signal-prices-and-delays)
+Bar** to start them at the next real open. [Signal prices and Asset Lookback](execution.md#signal-prices-and-asset-lookback)
 
-Use the **Call** node in Strategy expressions to read a logical field from the active
-call row. For example, the same Strategy can use different columns for risk
-distance in different System setups. [Call row values](nodes.md#call-row-values)
+Add **Call Matches** to an entry or exit Signal and enter a Tag, such as
+`Buy` or `Sell`. It checks for that tag on the execution candle within the
+System's selected Call. Leave Tag blank to match an untagged record. Use
+**Call Field** with a Tag and logical field name to read a mapped value. In an
+open position, **Automatic** uses the attached entry record for that tag and
+**Current Candle** uses the execution candle's record. [Call Record values](nodes.md#call-record-values)
 
 ## Watchlists window
 
@@ -81,12 +88,11 @@ The System's Strategy Performance calculation settings apply to all its setups.
 Each setup tracks its own theoretical history for each Asset. To edit the
 underlying rules shared by its users, open the selected Strategy in **Strategies**.
 
-To use Calls, select a table and map its **Datetime** and **Asset** columns.
-Map **Direction** to specify Long or Short per row. Unmapped or blank
-directions default to Long. **Entry Low** and **Entry High** are optional bounds.
-Map any logical fields used by Call nodes separately for each Main or alternate
-setup. **Entry Priority** selects **Call first** or **Signal first** when one
-setup offers opposing entries at the same open. [Worked example](data-csv.md#backtest-calls-with-two-stop-alternatives)
+Use the **Call** selector to choose the Call this System will read. Select
+**None** when the System needs no Call. Map each **Call Field** by Tag and
+logical field name in its Main or Alternate setup. Configure direction and
+any price bounds in the Strategy's entry Signal.
+[Worked example](data-csv.md#backtest-calls-with-two-stop-alternatives)
 
 ## Markets and Brokers windows
 

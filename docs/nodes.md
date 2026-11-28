@@ -17,10 +17,10 @@ are defined by the parser; the GUI may seed a more useful initial expression.
   Portfolio currency. Percentage nodes use percentage points.
 - Nodes see state from the current execution phase. Open and intrabar
   comparators read the preceding completed candle. `REQUESTED_ORDER.PRICE`
-  gives the executable fill price. A custom Price and its Delay 0 signal can
-  use the execution Asset's completed candle when modeling an earlier touch.
-  This applies to signal entries, signal exits, and pyramiding.
-  [Signal prices and delays](execution.md#signal-prices-and-delays)
+  gives the executable fill price. For a custom Price, a Signal with Asset
+  Lookback 0 can use the execution Asset's completed candle when modeling an
+  earlier touch. This applies to signal entries, signal exits, and pyramiding.
+  [Signal prices and Asset Lookback](execution.md#signal-prices-and-asset-lookback)
 - Indicators and lookbacks need history. Before sufficient history exists they
   can produce a non-finite value. Arithmetic generally propagates non-finite
   inputs; division by zero and square root of a negative value must not be used
@@ -35,7 +35,7 @@ are defined by the parser; the GUI may seed a more useful initial expression.
 | --- | --- | --- | --- |
 | Market data, lookback, scalar arithmetic | Yes | Yes | No |
 | External Asset fields | Yes | No | No |
-| Call row values | Yes | No | No |
+| Call signals and row values | Yes | No | No |
 | Constant | Yes | Yes | Yes |
 | Indicators, named series, position state | Yes | No | No |
 | Portfolio equity/drawdown state | Yes | No | Yes |
@@ -98,23 +98,29 @@ a missing match.
 
 [BBCA and IHSG worked example](resources-and-workflows.md#external-asset-references)
 
-## Call row values
+## Call Record values
 
 | ID | Output and parameters | Context |
 | --- | --- | --- |
-| `OTHER.CALL` | Value for the required logical `field`. Optional `representation` is `Decimal` (default), `SignedInteger`, or `UnsignedInteger`. | Strategy |
+| `CALL.MATCHES` | True when a record in the System's selected Call matches the execution candle's exact Asset and Datetime and the specified `tag`. The Strategy decides what action to take. | Strategy signal |
+| `CALL.FIELD` | Numeric value for the specified `tag` and logical `field`. Optional `representation` is `Decimal` (default), `SignedInteger`, or `UnsignedInteger`. Optional `source` is `AUTO` (default) or `CURRENT_CANDLE`. | Strategy |
 
-The System setup maps the logical field to a column in the selected Calls
-table. As with `INPUT.NUMERIC`, `Decimal` preserves the numeric value,
-`SignedInteger` truncates toward zero, and `UnsignedInteger` also clamps
-negative values to zero.
+An empty Tag selects only untagged records. Each System setup maps a Tag and
+logical field to a field in the selected Call. As with `INPUT.NUMERIC`,
+`Decimal` preserves the numeric value, `SignedInteger` truncates toward zero,
+and `UnsignedInteger` also clamps negative values to zero.
 
-During entry sizing, `OTHER.CALL` reads the candidate row. After entry, it reads the
-row of the position being evaluated, whether actual or hypothetical, until
-that position closes. A later Call row leaves the existing position's values
-intact. The node gives a missing value (`NaN`) when the cell is blank or no
-Call row is active, including when the Strategy is flat with no Call candidate
-or is evaluating a Signal-owned position. [Worked example](data-csv.md#backtest-calls-with-two-stop-alternatives)
+With **Automatic** (`AUTO`), `CALL.FIELD` can read the execution candle's
+record for the requested tag before entry. While a position is open, it uses
+the attached entry record for that tag. This applies to actual and hypothetical
+positions.
+
+With **Current Candle** (`CURRENT_CANDLE`), `CALL.FIELD` reads the requested
+tag on the execution candle, including while a position is open. Use it to
+read a later record in a signal exit. A missing record, an absent field, or a
+field stored as `NaN` yields `NaN`. Asset Lookback shifts the Signal's Asset
+data and indicators and leaves both Call sources on their respective candles.
+[Worked Call exit example](data-csv.md#close-a-position-from-a-later-call)
 
 ## Indicators
 

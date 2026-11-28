@@ -10,7 +10,7 @@
     "long": {
       "entry": {
         "price": { "method": "MARKET_DATA.CLOSE" },
-        "delay": 0,
+        "assetLookback": 0,
         "priceExitsStart": "NEXT_BAR",
         "signal": {
           "method": "COMPARISON.GREATER_THAN",

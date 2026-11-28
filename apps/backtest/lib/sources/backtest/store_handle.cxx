@@ -62,10 +62,6 @@ struct AssetStoreHandle : StoreHandle<AssetStoreHandle> {
   using StoreHandle<AssetStoreHandle>::StoreHandle;
 };
 
-struct CallStoreHandle : StoreHandle<CallStoreHandle> {
-  using StoreHandle<CallStoreHandle>::StoreHandle;
-};
-
 struct WatchlistStoreHandle : StoreHandle<WatchlistStoreHandle> {
   using StoreHandle<WatchlistStoreHandle>::StoreHandle;
 };
@@ -80,6 +76,10 @@ struct MarketStoreHandle : StoreHandle<MarketStoreHandle> {
 
 struct BrokerStoreHandle : StoreHandle<BrokerStoreHandle> {
   using StoreHandle<BrokerStoreHandle>::StoreHandle;
+};
+
+struct CallStoreHandle : StoreHandle<CallStoreHandle> {
+  using StoreHandle<CallStoreHandle>::StoreHandle;
 };
 
 struct ProfileStoreHandle : StoreHandle<ProfileStoreHandle> {

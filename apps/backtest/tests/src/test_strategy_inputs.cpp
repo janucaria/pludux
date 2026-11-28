@@ -515,7 +515,7 @@ TEST(StrategyParserTest, ParsesPerSideStopLossAndTakeProfit)
    strategy.long_position().risk_distance()));
   const auto& entry = strategy.long_position().entry();
   EXPECT_NE(node_cast<CloseNode>(entry.price()), nullptr);
-  EXPECT_EQ(entry.delay(), 0U);
+  EXPECT_EQ(entry.asset_lookback(), 0U);
   EXPECT_EQ(entry.price_exits_start(), PriceExitsStart::NextBar);
   ASSERT_EQ(strategy.long_position().exits().size(), 2);
   EXPECT_TRUE(strategy.long_position().exits()[0].enabled());
@@ -523,12 +523,12 @@ TEST(StrategyParserTest, ParsesPerSideStopLossAndTakeProfit)
             ExitActivation::AfterPrevious);
   EXPECT_NE(node_cast<CloseNode>(strategy.long_position().exits()[0].price()),
             nullptr);
-  EXPECT_EQ(strategy.long_position().exits()[0].delay(), 0U);
+  EXPECT_EQ(strategy.long_position().exits()[0].asset_lookback(), 0U);
   EXPECT_DOUBLE_EQ(strategy.long_position().exits()[0].reduce(), 0.25);
   EXPECT_FALSE(strategy.long_position().exits()[1].enabled());
   EXPECT_NE(node_cast<CloseNode>(strategy.long_position().pyramiding().price()),
             nullptr);
-  EXPECT_EQ(strategy.long_position().pyramiding().delay(), 0U);
+  EXPECT_EQ(strategy.long_position().pyramiding().asset_lookback(), 0U);
   EXPECT_EQ(strategy.long_position().pyramiding().retrigger(),
             PyramidingRetrigger::AfterFalse);
   EXPECT_EQ(strategy.long_position().pyramiding().cooldown(), 3);
@@ -581,7 +581,7 @@ TEST(StrategyParserTest, StringifiesPositionObjectsWithPerSideLevels)
   long_position.exits_activation(ExitActivation::AfterPrevious);
   auto pyramiding = Strategy::Pyramiding{};
   pyramiding.price(CloseNode{});
-  pyramiding.delay(0);
+  pyramiding.asset_lookback(0);
   pyramiding.retrigger(PyramidingRetrigger::AfterFalse);
   pyramiding.cooldown(4);
   pyramiding.favorable_stop_target_reference(
@@ -623,7 +623,7 @@ TEST(StrategyParserTest, StringifiesPositionObjectsWithPerSideLevels)
   EXPECT_FALSE(entry.contains("timing"));
   EXPECT_EQ(entry.at("price").at("method").as<std::string>(),
             "MARKET_DATA.CLOSE");
-  EXPECT_EQ(entry.at("delay").as<unsigned>(), 0U);
+  EXPECT_EQ(entry.at("assetLookback").as<unsigned>(), 0U);
   EXPECT_EQ(entry.at("priceExitsStart").as<std::string>(), "NEXT_BAR");
   EXPECT_DOUBLE_EQ(strategy_json.at("positions")
                     .at("long")
@@ -672,13 +672,13 @@ TEST(StrategyParserTest, StringifiesPositionObjectsWithPerSideLevels)
   EXPECT_FALSE(exit.contains("timing"));
   EXPECT_EQ(exit.at("price").at("method").as<std::string>(),
             "MARKET_DATA.CLOSE");
-  EXPECT_EQ(exit.at("delay").as<unsigned>(), 0U);
+  EXPECT_EQ(exit.at("assetLookback").as<unsigned>(), 0U);
   const auto& pyramid =
    strategy_json.at("positions").at("long").at("pyramiding");
   EXPECT_FALSE(pyramid.contains("timing"));
   EXPECT_EQ(pyramid.at("price").at("method").as<std::string>(),
             "MARKET_DATA.CLOSE");
-  EXPECT_EQ(pyramid.at("delay").as<unsigned>(), 0U);
+  EXPECT_EQ(pyramid.at("assetLookback").as<unsigned>(), 0U);
   EXPECT_EQ(strategy_json.at("positions")
              .at("long")
              .at("pyramiding")
@@ -834,7 +834,7 @@ TEST(StrategyParserTest, MigratesLegacyNextOpenToCanonicalSignalOrders)
     EXPECT_FALSE(order.contains("timing"));
     EXPECT_EQ(order.at("price").at("method").as<std::string>(),
               "MARKET_DATA.OPEN");
-    EXPECT_EQ(order.at("delay").as<unsigned>(), 1U);
+    EXPECT_EQ(order.at("assetLookback").as<unsigned>(), 1U);
   };
   for(const auto* side : {"long", "short"}) {
     const auto& entry = saved.at("positions").at(side).at("entry");
@@ -868,7 +868,7 @@ TEST(StrategyParserTest, RoundTripsCustomEntryPriceAndCollectsItsInputs)
   EXPECT_FALSE(entry.contains("timing"));
   EXPECT_EQ(entry.at("price").at("method").as<std::string>(),
             "OPERATOR.MULTIPLY");
-  EXPECT_EQ(entry.at("delay").as<unsigned>(), 2U);
+  EXPECT_EQ(entry.at("assetLookback").as<unsigned>(), 2U);
   EXPECT_EQ(entry.at("priceExitsStart").as<std::string>(), "NEXT_BAR");
   EXPECT_EQ(parse_strategy_config_json("Custom price", saved), strategy);
 
@@ -911,8 +911,8 @@ TEST(StrategyParserTest, RoundTripsCustomSignalExitAndPyramidPrices)
   EXPECT_EQ(exit.at("price").at("method").as<std::string>(), "INPUT.NUMERIC");
   EXPECT_EQ(pyramid.at("price").at("method").as<std::string>(),
             "INPUT.NUMERIC");
-  EXPECT_EQ(exit.at("delay").as<unsigned>(), 2U);
-  EXPECT_EQ(pyramid.at("delay").as<unsigned>(), 3U);
+  EXPECT_EQ(exit.at("assetLookback").as<unsigned>(), 2U);
+  EXPECT_EQ(pyramid.at("assetLookback").as<unsigned>(), 3U);
   EXPECT_EQ(parse_strategy_config_json("Custom orders", saved), strategy);
 
   const auto inputs = collect_strategy_inputs(strategy);
@@ -1178,7 +1178,7 @@ TEST(StrategyParserTest, LoadsEveryBundledStrategySample)
    parse_strategy("Legacy fields", legacy_signal_fields.to_string());
   const auto& legacy_entry = legacy_fields_strategy.long_position().entry();
   EXPECT_NE(node_cast<OpenNode>(legacy_entry.price()), nullptr);
-  EXPECT_EQ(legacy_entry.delay(), 1U);
+  EXPECT_EQ(legacy_entry.asset_lookback(), 1U);
   EXPECT_ANY_THROW(compiled_schema.validate(legacy_exit_array));
   EXPECT_GT(sample_count, 0);
 }

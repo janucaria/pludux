@@ -11,7 +11,6 @@ export module pludux.backtest:system;
 
 import :strategy_setup;
 import :store_handle;
-import :calls;
 import :strategy_performance;
 
 export namespace pludux::backtest {
@@ -28,9 +27,7 @@ public:
          StrategyPerformanceConfig strategy_performance,
          StrategySetup main_setup,
          std::vector<SystemAlternateStrategy> alternate_strategies = {},
-         CallStoreHandle call_handle = {},
-         CallColumns call_columns = {},
-         EntryPriority entry_priority = EntryPriority::CallFirst)
+         CallStoreHandle call_handle = {})
   : name_{std::move(name)}
   , watchlist_handle_{std::move(watchlist_handle)}
   , profile_handle_{profile_handle}
@@ -38,8 +35,6 @@ public:
   , main_setup_{std::move(main_setup)}
   , alternate_strategies_{std::move(alternate_strategies)}
   , call_handle_{call_handle}
-  , call_columns_{std::move(call_columns)}
-  , entry_priority_{entry_priority}
   {
     strategy_performance_.validate();
   }
@@ -133,30 +128,14 @@ public:
     return self.strategy_setup(index).strategy_handle();
   }
 
-  auto call_handle(this const System& self) noexcept -> CallStoreHandle
+  CallStoreHandle call_handle() const noexcept
   {
-    return self.call_handle_;
-  }
-  void call_handle(this System& self, CallStoreHandle handle) noexcept
-  {
-    self.call_handle_ = handle;
-  }
-  auto call_columns(this auto& self) noexcept -> auto&
-  {
-    return self.call_columns_;
-  }
-  void call_columns(this System& self, CallColumns columns) noexcept
-  {
-    self.call_columns_ = std::move(columns);
+    return call_handle_;
   }
 
-  auto entry_priority() const noexcept -> EntryPriority
+  void call_handle(CallStoreHandle handle) noexcept
   {
-    return entry_priority_;
-  }
-  void entry_priority(EntryPriority value) noexcept
-  {
-    entry_priority_ = value;
+    call_handle_ = handle;
   }
 
   auto external_bindings(this auto& self) noexcept -> auto&
@@ -171,8 +150,6 @@ public:
            self.profile_handle_ == other.profile_handle_ &&
            self.strategy_performance_ == other.strategy_performance_ &&
            self.call_handle_ == other.call_handle_ &&
-           self.call_columns_ == other.call_columns_ &&
-           self.entry_priority_ == other.entry_priority_ &&
            self.external_bindings_ == other.external_bindings_ &&
            self.main_setup_ == other.main_setup_ &&
            self.alternate_strategies_ == other.alternate_strategies_;
@@ -187,8 +164,6 @@ private:
   StrategySetup main_setup_;
   std::vector<SystemAlternateStrategy> alternate_strategies_;
   CallStoreHandle call_handle_;
-  CallColumns call_columns_;
-  EntryPriority entry_priority_{EntryPriority::CallFirst};
   ExternalBindings external_bindings_;
 };
 

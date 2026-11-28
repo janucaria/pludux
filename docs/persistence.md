@@ -1,6 +1,6 @@
 # Workspace Persistence
 
-Pludux can import Asset history and trade-call tables from CSV. Strategy JSON
+Pludux can import Asset history and tagged Calls from CSV. Strategy JSON
 exchanges one Strategy. A `.pludux` file saves the complete GUI workspace.
 
 ## Workspace content
@@ -22,10 +22,12 @@ A workspace currently has this conceptual root:
 Systems, Markets, Brokers, and Portfolios. References use slot and generation
 metadata so a deleted slot cannot silently become another object. Systems store
 their Profile reference, Main and alternate setups, performance settings, and
-optional Calls table with its column mappings and Entry Priority.
-Each setup stores its Strategy reference, input overrides, Entry Filter, and
-logical `OTHER.CALL` field mappings. The workspace embeds Asset history and
-the Calls library, including each table's name, headers, and rows.
+an optional Call reference. Each setup stores its Strategy reference, input
+overrides, Entry Filter, and `CALL.FIELD` mappings by Tag and logical field.
+The workspace embeds Asset history and each named Call with its records.
+Each record's numeric fields are stored as JSON numbers or as `null` for
+`NaN`. Pludux restores numeric fields as double-precision numbers and `null`
+as `NaN`.
 
 Desktop and Web use the same workspace format. Resource slot and value indices,
 stored counts, and Strategy indices are unsigned 32-bit integers. Valid slot
@@ -56,21 +58,26 @@ that omit a selection's `active` field treat that child as active by default.
 
 The workspace requires `pludux`, `$version`, `store`, `documentState`, the store
 descriptor and arena bookkeeping, and the resource collections and document
-handle lists. Only optional resource references accept `null`. A file with the
-wrong JSON type, an invalid enum or method name, a fractional value in an
-integer field, a negative value in an unsigned field, or a number outside its
-allowed range is rejected. Workspace files use strict JSON and reject comments
-and trailing commas.
+handle lists. Optional resource references and missing Call field values
+accept `null`. A file with the wrong JSON type, an invalid enum or method name,
+a fractional value in an integer field, a negative value in an unsigned field,
+or a number outside its allowed range is rejected. Workspace files use strict
+JSON and reject comments and trailing commas.
 
 Older files that encoded an unset handle as a platform-dependent integer may
-fail to open in current builds. If a readable workspace predates Calls, omitted
-Calls collections and settings default to an empty Calls library and Signal
-entry sources.
+fail to open in current builds. Workspaces using former CSV tables or a
+single shared Calls list retain their other resources and open with **None**
+in each System's Call selector. Reimport each CSV as a named Call, select it
+in the relevant Systems, and configure the rules and mappings for the intended
+tags. Saved `OTHER.CALL` expressions from older workspaces open as editable
+**Call Field** nodes.
 
-Portfolio result timelines are not durable stored resources. Any document edit
-invalidates results and recreates runners. A workspace version mismatch also
-resets Portfolio results where setup can otherwise be read. Do not assume
-general forward migration for hand-edited internals.
+Portfolio result timelines are not durable stored resources. Edits to input
+resources invalidate affected results and recreate runners. Replacing a Call's
+records restarts each Portfolio that includes a System selecting that Call.
+A workspace version mismatch also resets Portfolio results where setup can
+otherwise be read. Do not assume general forward migration for
+hand-edited internals.
 
 Saving always writes the complete canonical current format, regardless of
 which optional fields were omitted from the loaded file.

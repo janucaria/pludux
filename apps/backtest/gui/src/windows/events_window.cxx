@@ -123,8 +123,6 @@ private:
   static auto call_outcome(const backtest::PositionSizingDecision& decision)
    -> const char*
   {
-    if(!decision.call_skip.empty())
-      return decision.call_skip.c_str();
     using Outcome = backtest::PositionSizingDecisionOutcome;
     switch(decision.outcome) {
     case Outcome::Executed:
@@ -166,7 +164,7 @@ private:
                              "System",
                              "Strategy",
                              "Asset",
-                             "Call table / row",
+                             "Call / Record",
                              "Direction",
                              "Open",
                              "Outcome"})

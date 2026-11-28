@@ -10,6 +10,7 @@ module;
 #include <optional>
 #include <queue>
 #include <ranges>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -61,6 +62,11 @@ public:
    -> const ViewState&
   {
     return self.view_state_;
+  }
+
+  void view_state(ViewState value)
+  {
+    view_state_ = std::move(value);
   }
 
   auto imgui_ini_settings(this const ApplicationState& self) noexcept
@@ -697,7 +703,7 @@ public:
       // This happens while an EditCommand is still working on its candidate
       // state, so both the Strategy and dependent stored input values participate
       // in the same StateDiff used by undo and redo.
-      self.strategy_call_fields_.erase(handle.slot_index());
+      self.strategy_call_requirements_.erase(handle.slot_index());
       self.strategy_external_fields_.erase(handle.slot_index());
       self.sync_setup_inputs(handle);
       if(rules_changed) {
@@ -715,7 +721,7 @@ public:
   {
     if(self.store_.remove_strategy(handle)) {
       self.document_state_.remove_strategy_handle(handle);
-      self.strategy_call_fields_.erase(handle.slot_index());
+      self.strategy_call_requirements_.erase(handle.slot_index());
       self.strategy_external_fields_.erase(handle.slot_index());
 
       self.reset_systems_referencing_strategy(handle);
@@ -1051,103 +1057,165 @@ public:
     }
   }
 
-  auto get_call_handles(this const ApplicationState& self) noexcept -> const
-   auto&
+  auto get_call_handles() const noexcept
+   -> const std::vector<backtest::CallStoreHandle>&
   {
-    return self.document_state_.call_handles();
+    return document_state_.call_handles();
   }
 
-  auto get_call_if_present(this const ApplicationState& self,
-                           backtest::CallStoreHandle handle) noexcept
-   -> const backtest::CallTable*
+  auto get_call_if_present(backtest::CallStoreHandle handle) const noexcept
+   -> const backtest::Call*
   {
-    return self.store_.get_call_if_present(handle);
+    return store_.get_call_if_present(handle);
   }
 
-  auto get_call(this const ApplicationState& self,
-                backtest::CallStoreHandle handle) -> const backtest::CallTable&
+  auto add_call(backtest::Call call) -> std::optional<backtest::CallStoreHandle>
   {
-    return self.store_.descriptor().call_resolver().get(
-     self.store_.arena().calls(), handle);
-  }
-
-  auto add_call(this ApplicationState& self, backtest::CallTable table)
-   -> std::optional<backtest::CallStoreHandle>
-  {
-    const auto handle = self.store_.add_call(std::move(table));
+    const auto handle = store_.add_call(std::move(call));
     if(handle)
-      self.document_state_.add_call_handle(*handle);
+      document_state_.add_call_handle(*handle);
     return handle;
   }
 
-  auto update_call(this ApplicationState& self,
-                   backtest::CallStoreHandle handle,
-                   backtest::CallTable table) -> bool
+  bool update_call(backtest::CallStoreHandle handle, backtest::Call call)
   {
-    if(!self.store_.update_call(handle, std::move(table)))
+    const auto* previous = get_call_if_present(handle);
+    if(!previous || *previous == call)
       return false;
-    self.invalidate_call(handle);
+    const auto records_changed = !previous->same_records(call);
+    if(!store_.update_call(handle, std::move(call)))
+      return false;
+    if(records_changed) {
+      std::erase_if(call_bindings_, [&](const auto& binding) {
+        return binding.key.call == handle;
+      });
+      for(const auto portfolio : get_portfolio_handles()) {
+        if(portfolio_selects_call(portfolio, handle))
+          reset_portfolio(portfolio);
+      }
+    }
     return true;
   }
 
-  auto remove_call(this ApplicationState& self,
-                   backtest::CallStoreHandle handle) -> bool
+  bool call_in_use(backtest::CallStoreHandle handle) const noexcept
   {
-    if(!self.store_.remove_call(handle))
+    return std::ranges::any_of(get_system_handles(), [&](const auto system) {
+      const auto* configured = get_system_if_present(system);
+      return configured && configured->call_handle() == handle;
+    });
+  }
+
+  bool remove_call(backtest::CallStoreHandle handle)
+  {
+    if(call_in_use(handle) || !store_.remove_call(handle))
       return false;
-    self.document_state_.remove_call_handle(handle);
-    self.invalidate_call(handle);
+    document_state_.remove_call_handle(handle);
+    std::erase_if(call_bindings_, [&](const auto& binding) {
+      return binding.key.call == handle;
+    });
     return true;
+  }
+
+  // Apply only the Calls arena and its metadata while runners for other
+  // Portfolios keep their references to the rest of the store.
+  auto apply_call_resources(
+   std::vector<backtest::CallStoreHandle> handles,
+   backtest::StoreDataResolver<backtest::Call, backtest::CallStoreHandle>
+    resolver,
+   std::vector<backtest::Call> resources)
+   -> std::vector<backtest::PortfolioStoreHandle>
+  {
+    const auto records_changed = [&](const auto handle) {
+      const auto* previous = get_call_if_present(handle);
+      const auto* current = resolver.get_if_present(resources, handle);
+      return previous != current &&
+             (!previous || !current || !previous->same_records(*current));
+    };
+    auto changed = std::vector<backtest::CallStoreHandle>{};
+    for(const auto handle : get_call_handles()) {
+      if(records_changed(handle))
+        changed.push_back(handle);
+    }
+    for(const auto handle : handles) {
+      if(!get_call_if_present(handle) && records_changed(handle))
+        changed.push_back(handle);
+    }
+    auto affected = std::vector<backtest::PortfolioStoreHandle>{};
+    if(!changed.empty()) {
+      for(const auto portfolio : get_portfolio_handles()) {
+        if(std::ranges::any_of(changed, [&](const auto handle) {
+             return portfolio_selects_call(portfolio, handle);
+           })) {
+          affected.push_back(portfolio);
+        }
+      }
+    }
+    document_state_.call_handles() = std::move(handles);
+    store_.descriptor().call_resolver() = std::move(resolver);
+    store_.arena().calls() = std::move(resources);
+    std::erase_if(call_bindings_, [&](const auto& binding) {
+      return !get_call_if_present(binding.key.call) ||
+             std::ranges::find(changed, binding.key.call) != changed.end();
+    });
+    for(const auto portfolio : affected)
+      reset_portfolio(portfolio);
+    return affected;
+  }
+
+  auto call_requirements(this const ApplicationState& self,
+                         backtest::StrategyStoreHandle handle)
+   -> const backtest::StrategyCallRequirements&
+  {
+    const auto found =
+     self.strategy_call_requirements_.find(handle.slot_index());
+    if(found != self.strategy_call_requirements_.end())
+      return found->second;
+    return self.strategy_call_requirements_
+     .emplace(
+      handle.slot_index(),
+      backtest::collect_strategy_call_requirements(self.get_strategy(handle)))
+     .first->second;
   }
 
   auto call_fields(this const ApplicationState& self,
                    backtest::StrategyStoreHandle handle)
-   -> const std::vector<std::string>&
+   -> const std::vector<backtest::CallFieldRequirement>&
   {
-    const auto found = self.strategy_call_fields_.find(handle.slot_index());
-    if(found != self.strategy_call_fields_.end())
-      return found->second;
-    auto fields =
-     backtest::collect_strategy_call_fields(self.get_strategy(handle));
-    return self.strategy_call_fields_
-     .emplace(handle.slot_index(), std::move(fields))
-     .first->second;
+    return self.call_requirements(handle).fields;
   }
 
   auto compiled_calls(this const ApplicationState& self,
                       const backtest::System& system)
    -> std::shared_ptr<const backtest::CompiledCalls>
   {
-    CallBindingKey key{system.call_handle(), system.call_columns()};
-    bool required = false;
+    if(!system.call_handle().valid())
+      return {};
+    const auto* call = self.get_call_if_present(system.call_handle());
+    if(!call)
+      throw std::invalid_argument{"The selected Call is unavailable"};
+    auto key = CallBindingKey{.call = system.call_handle()};
     for(std::size_t i = 0; i < system.strategy_count(); ++i) {
       auto& mapped = key.setups.emplace_back();
-      if(const auto* strategy = self.strategy_if_present(system, i)) {
-        required = required ||
-                   strategy->long_position().entry().entry_source() ==
-                    backtest::EntrySource::Call ||
-                   strategy->short_position().entry().entry_source() ==
-                    backtest::EntrySource::Call;
+      if(self.strategy_if_present(system, i)) {
+        const auto& requirements =
+         self.call_requirements(system.strategy_handle(i));
         const auto& mappings = system.strategy_setup(i).call_mappings();
-        for(const auto& field : self.call_fields(system.strategy_handle(i))) {
-          if(field.empty())
+        for(const auto& [tag, field] : requirements.fields) {
+          const auto group = mappings.find(tag);
+          if(field.empty() || group == mappings.end() ||
+             !group->second.contains(field) ||
+             group->second.at(field).empty()) {
             throw std::invalid_argument{
-             "Name each CALL field in the Strategy editor"};
-          required = true;
-          const auto it = mappings.find(field);
-          mapped[field] = it == mappings.end() ? std::string{} : it->second;
+             std::format("Map the Call field '{}' for tag '{}'", field, tag)};
+          }
+          mapped[tag].emplace(field, group->second.at(field));
         }
       }
     }
-    if(!required && !key.table.valid())
-      return {};
-    const auto* table = self.get_call_if_present(key.table);
-    if(!table)
-      throw std::invalid_argument{"Select a Calls table for this System"};
     const auto* watchlist =
      self.get_watchlist_if_present(system.watchlist_handle());
     if(!watchlist)
-      throw std::invalid_argument{"Select a Watchlist for the Calls table"};
+      throw std::invalid_argument{"Select a Watchlist for the Call"};
     for(const auto handle : watchlist->asset_handles()) {
       const auto* asset = self.get_asset_if_present(handle);
       if(!asset)
@@ -1168,7 +1236,7 @@ public:
     try {
       entry.compiled =
        std::make_shared<const backtest::CompiledCalls>(backtest::compile_calls(
-        *table, entry.key.columns, entry.key.names, entry.key.setups));
+        call->records(), entry.key.names, entry.key.setups));
     } catch(const std::invalid_argument& error) {
       entry.error = error.what();
       throw;
@@ -1311,9 +1379,20 @@ public:
   }
 
 private:
+  bool portfolio_selects_call(backtest::PortfolioStoreHandle portfolio_handle,
+                              backtest::CallStoreHandle call) const noexcept
+  {
+    const auto* portfolio = get_portfolio_if_present(portfolio_handle);
+    return portfolio &&
+           std::ranges::any_of(
+            portfolio->system_handles(), [&](const auto system_handle) {
+              const auto* system = get_system_if_present(system_handle);
+              return system && system->call_handle() == call;
+            });
+  }
+
   struct CallBindingKey {
-    backtest::CallStoreHandle table;
-    backtest::CallColumns columns;
+    backtest::CallStoreHandle call;
     std::vector<backtest::CallMappings> setups;
     std::vector<std::string> names;
     auto operator==(const CallBindingKey&) const -> bool = default;
@@ -1324,23 +1403,12 @@ private:
     std::string error;
   };
   mutable std::vector<CallBinding> call_bindings_;
-  mutable std::map<backtest::StoreIndex, std::vector<std::string>>
-   strategy_call_fields_;
+
+  mutable std::map<backtest::StoreIndex, backtest::StrategyCallRequirements>
+   strategy_call_requirements_;
   mutable std::map<backtest::StoreIndex, std::vector<backtest::ExternFieldNode>>
    strategy_external_fields_;
   mutable std::map<backtest::StoreIndex, bool> external_asset_timestamps_;
-
-  void invalidate_call(this ApplicationState& self,
-                       backtest::CallStoreHandle handle)
-  {
-    std::erase_if(self.call_bindings_, [handle](const auto& item) {
-      return item.key.table == handle;
-    });
-    for(const auto system_handle : self.get_system_handles()) {
-      if(self.get_system(system_handle).call_handle() == handle)
-        self.reset_system(system_handle);
-    }
-  }
 
   backtest::Store store_{};
   DocumentState document_state_{};

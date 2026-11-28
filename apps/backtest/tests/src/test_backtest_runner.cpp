@@ -914,7 +914,7 @@ TEST(BacktestRunnerSetupTest,
 }
 
 TEST(BacktestRunnerSetupTest,
-     NextOpenRejectionActivatesFollowingPendingAlternateAtSameOpen)
+     OpenRejectionActivatesFollowingAlternateAtSameOpen)
 {
   const auto asset =
    make_two_bar_asset(100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0, 100.0);
@@ -923,14 +923,15 @@ TEST(BacktestRunnerSetupTest,
   const auto profile =
    Profile{"Test", PositionSizingNode{FixedQuantityPositionSizing{1.0}}};
   const auto entry_rule = [] {
-    return BacktestRunner::PositionRule{BooleanMethod<true>{},
-                                        {},
-                                        BooleanMethod<false>{},
-                                        1,
-                                        0,
-                                        ValueMethod{10.0},
-                                        {},
-                                        SignalOrder{OpenMethod{}, 1}};
+    return BacktestRunner::PositionRule{
+     EqualMethod{CloseMethod{}, ValueMethod{100.0}},
+     {},
+     BooleanMethod<false>{},
+     1,
+     0,
+     ValueMethod{10.0},
+     {},
+     SignalOrder{OpenMethod{}, 1}};
   };
   auto setups = std::vector<BacktestRunner::CompiledStrategy>{};
   setups.emplace_back(
@@ -952,6 +953,8 @@ TEST(BacktestRunnerSetupTest,
   auto timeline = BacktestTimeline{};
 
   runner.run(setup_results, timeline);
+  EXPECT_TRUE(timeline.trade_events(0).empty());
+  EXPECT_FALSE(timeline.strategy_state(0, 0).entry_filtered_position);
   runner.run(setup_results, timeline);
 
    EXPECT_TRUE(timeline.strategy_state(1, 0).entry_filtered_position);
@@ -1808,7 +1811,7 @@ TEST(BacktestRunnerTest,
   EXPECT_EQ(timeline.position_sizing_decisions(3).size(), 1U);
 }
 
-TEST(BacktestRunnerTest, NextOpenCooldownResumesEvaluationAfterSkippedBars)
+TEST(BacktestRunnerTest, OpenCooldownResumesAtFirstEligibleOpen)
 {
   const auto asset = Asset{
    "Test",
@@ -1866,7 +1869,7 @@ TEST(BacktestRunnerTest, NextOpenCooldownResumesEvaluationAfterSkippedBars)
   const auto layers = series_results.results(std::string{"pyramiding_layer"});
   ASSERT_TRUE(layers.has_value());
   EXPECT_EQ(layers->get(),
-            (std::vector<double>{1.0, 1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0, 3.0}));
+            (std::vector<double>{1.0, 1.0, 1.0, 2.0, 2.0, 2.0, 3.0, 3.0, 3.0}));
 }
 
 TEST(BacktestRunnerTest, AfterFalseStateIsFrozenDuringCooldown)
@@ -5326,7 +5329,8 @@ TEST(BacktestRunnerTest, PyramidingPreservesConsumedSignalExitStates)
   EXPECT_FALSE(timeline.open_position(2)->signal_exit_states()[1].consumed());
 }
 
-TEST(BacktestRunnerTest, StopLossAndTakeProfitHavePriorityOverSignalExits)
+TEST(BacktestRunnerTest,
+     NewOpenPositionCanFillStopsAndTargetsBeforeNextOpenSignalExit)
 {
   const auto asset = Asset{"Test",
                            AssetHistory{{"Datetime", {1.0, 2.0, 3.0, 4.0}},
@@ -5353,7 +5357,7 @@ TEST(BacktestRunnerTest, StopLossAndTakeProfitHavePriorityOverSignalExits)
                   profile,
                   {},
                   BacktestRunner::PositionRule{
-                   BooleanMethod<true>{},
+                   EqualMethod{CloseMethod{}, ValueMethod{100.0}},
                    std::move(signal_exits),
                    BooleanMethod<false>{},
                    1,
@@ -5371,6 +5375,7 @@ TEST(BacktestRunnerTest, StopLossAndTakeProfitHavePriorityOverSignalExits)
   runner.run(series_results, timeline);
   runner.run(series_results, timeline);
   ASSERT_EQ(timeline.trade_events(1).size(), 3);
+  EXPECT_EQ(timeline.trade_events(1)[0].type(), TradeEvent::Type::entry);
   EXPECT_EQ(timeline.trade_events(1)[1].type(), TradeEvent::Type::stop_loss);
   EXPECT_EQ(timeline.trade_events(1)[2].type(), TradeEvent::Type::take_profit);
   EXPECT_FALSE(timeline.open_position(1)->signal_exit_states()[0].consumed());

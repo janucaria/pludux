@@ -31,8 +31,9 @@ Pludux uses the following resources and results.
   activation rule.
 - **Watchlist**: an ordered set of Assets used by a System
 - **Asset**: market data and field mapping
-- **Calls**: a library of trade-call tables. Systems match their rows to
-  Watchlist candles for Strategy entry and position rules.
+- **Calls**: named resources containing Call Records with an Asset, Datetime,
+  optional Tag, and numeric fields. A System can select one Call and map its
+  fields for Strategy entries, exits, prices, and sizing.
 
 ## Verified capabilities
 
@@ -41,7 +42,7 @@ Pludux uses the following resources and results.
 - Strategy creation and editing in a node editor, duplication, and JSON import/export
 - System editing with Watchlist and Profile selection, Main and alternate setups,
   Strategy Inputs, Entry Filters, and shared Strategy Performance settings
-- Backtesting trade-call tables with Strategy sizing and exits under shared
+- Backtesting Call Records with Strategy sizing and exits under shared
   Portfolio capital, with CSV import available in Calls
 - Portfolio simulations with shared capital across ordered Systems
 - Deterministic execution for identical inputs

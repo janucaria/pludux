@@ -11,12 +11,12 @@ import :system;
 import :portfolio;
 import :portfolio_results;
 import :asset;
-import :calls;
 import :watchlist;
 import :strategy;
 import :market;
 import :broker;
 import :profile;
+import :calls;
 
 export namespace pludux::backtest {
 
@@ -33,7 +33,7 @@ public:
              std::vector<Broker> brokers,
              std::vector<Profile> profiles,
              std::vector<PortfolioResults> portfolio_results,
-             std::vector<CallTable> calls = {})
+             std::vector<Call> calls = {})
   : systems_{std::move(systems)}
   , portfolios_{std::move(portfolios)}
   , assets_{std::move(assets)}
@@ -161,7 +161,7 @@ private:
   std::vector<Broker> brokers_;
   std::vector<Profile> profiles_;
   std::vector<PortfolioResults> portfolio_results_;
-  std::vector<CallTable> calls_;
+  std::vector<Call> calls_;
 };
 
 } // namespace pludux::backtest

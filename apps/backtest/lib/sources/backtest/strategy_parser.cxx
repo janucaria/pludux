@@ -216,16 +216,16 @@ auto parse_signal_order(Strategy::SignalOrder& order,
     const auto timing = strict_as<std::string>(json.at("timing"));
     if(timing == "CURRENT_CLOSE") {
       order.price(CloseNode{});
-      order.delay(0);
+      order.asset_lookback(0);
       legacy_close = true;
     } else if(timing != "NEXT_OPEN") {
       throw std::runtime_error{"Invalid legacy signal timing"};
     }
   }
   // Older files may include an ignored price field alongside timing.
-  const auto legacy_price = json.contains("timing") &&
-                            !json.contains("delay") &&
-                            !json.contains("priceExitsStart");
+  const auto legacy_price =
+   json.contains("timing") && !json.contains("assetLookback") &&
+   !json.contains("delay") && !json.contains("priceExitsStart");
   if(!legacy_price && json.contains("price")) {
     const auto& price = json.at("price");
     if(price.is_bool()) {
@@ -233,7 +233,10 @@ auto parse_signal_order(Strategy::SignalOrder& order,
     }
     order.price(config_parser.parse_node(price));
   }
-  order.delay(value_or(json, "delay", order.delay()));
+  order.asset_lookback(
+   json.contains("assetLookback")
+    ? value_or(json, "assetLookback", order.asset_lookback())
+    : value_or(json, "delay", order.asset_lookback()));
   return legacy_close;
 }
 
@@ -263,14 +266,7 @@ auto parse_strategy_position(const jsoncons::ojson& position_json,
     if(!entry_json.is_object()) {
       throw std::runtime_error{"Invalid entry configuration in strategy JSON"};
     }
-    const auto source = entry_json.contains("source")
-                         ? strict_as<std::string>(entry_json.at("source"))
-                         : "SIGNAL";
-    if(source != "SIGNAL" && source != "CALL")
-      throw std::runtime_error{"Invalid entry source"};
     auto entry = Strategy::Entry{};
-    entry.entry_source(source == "CALL" ? EntrySource::Call
-                                        : EntrySource::Signal);
     if(entry_json.contains("signal")) {
       entry.signal(config_parser.parse_node(entry_json.at("signal")));
     }
@@ -320,7 +316,7 @@ auto parse_strategy_position(const jsoncons::ojson& position_json,
         ? config_parser.parse_node(exit_json.at("signal"))
         : defaults.signal(),
        defaults.price(),
-       defaults.delay(),
+       defaults.asset_lookback(),
        parse_reduce(exit_json, defaults.reduce()));
       parse_signal_order(exits.back(), exit_json, config_parser);
     }
@@ -466,13 +462,11 @@ auto serialize_strategy_position(const Strategy::Position& position,
   auto position_json = jsoncons::ojson{};
 
   position_json["entry"] = jsoncons::ojson{};
-  if(position.entry().entry_source() == EntrySource::Call)
-    position_json["entry"]["source"] = "CALL";
   position_json["entry"]["signal"] =
    config_parser.serialize_node(position.entry().signal());
   position_json["entry"]["price"] =
    config_parser.serialize_node(position.entry().price());
-  position_json["entry"]["delay"] = position.entry().delay();
+  position_json["entry"]["assetLookback"] = position.entry().asset_lookback();
   position_json["entry"]["priceExitsStart"] =
    position.entry().price_exits_start() == PriceExitsStart::CurrentBar
     ? "CURRENT_BAR"
@@ -487,7 +481,7 @@ auto serialize_strategy_position(const Strategy::Position& position,
     exit_json["enabled"] = exit.enabled();
     exit_json["signal"] = config_parser.serialize_node(exit.signal());
     exit_json["price"] = config_parser.serialize_node(exit.price());
-    exit_json["delay"] = exit.delay();
+    exit_json["assetLookback"] = exit.asset_lookback();
     exit_json["reduce"] = exit.reduce();
     position_json["exits"]["rules"].push_back(std::move(exit_json));
   }
@@ -497,7 +491,8 @@ auto serialize_strategy_position(const Strategy::Position& position,
    config_parser.serialize_node(position.pyramiding().signal());
   position_json["pyramiding"]["price"] =
    config_parser.serialize_node(position.pyramiding().price());
-  position_json["pyramiding"]["delay"] = position.pyramiding().delay();
+  position_json["pyramiding"]["assetLookback"] =
+   position.pyramiding().asset_lookback();
   position_json["pyramiding"]["retrigger"] =
    serialize_pyramiding_retrigger(position.pyramiding().retrigger());
   position_json["pyramiding"]["cooldown"] = position.pyramiding().cooldown();

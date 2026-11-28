@@ -221,12 +221,12 @@ Because the current Donchian band includes the current bar, comparing it with
 its one-bar lookback detects a new 20-bar extreme. It is the daily-bar analogue
 of exceeding the preceding 20-day extreme by one tick.
 
-Choose the entry price and delay for the backtest.
+Choose the entry Price and Asset Lookback for the backtest.
 
-- **Open** with Delay 1 observes the completed breakout bar and trades the
-  next available open.
-- **Close** with Delay 0 trades at the breakout bar's closing print, which
-  may differ from the intraday breakout price.
+- **Open** with Asset Lookback 1 observes the completed breakout bar and
+  trades the next available open.
+- **Close** with Asset Lookback 0 trades at the breakout bar's closing print,
+  which may differ from the intraday breakout price.
 
 Neither option exactly reproduces the original rule, which traded when the
 level was crossed intraday and entered at the open when the market gapped
@@ -263,8 +263,8 @@ differently.
 
 ### Exit
 
-Configure a full signal exit with **Price** set to **Open** and **Delay** set
-to 1 to exit at the open after a completed exit signal.
+Configure a full signal exit with **Price** set to **Open** and **Asset
+Lookback** set to 1 to check for an exit using the previous completed candle.
 
 ```text
 Long:  current 10-bar lower band < previous 10-bar lower band
@@ -311,19 +311,20 @@ Profile.
 Configure both long and short positions as follows:
 
 ```text
-Signal:       Position R-Multiple >= 0.5
-Price:        Open
-Delay:        1
-Retrigger:    Every Evaluation
-Cooldown:     0
-Max layers:   4
+Signal:         Position R-Multiple >= 0.5
+Price:          Open
+Asset Lookback: 1
+Retrigger:      Every Evaluation
+Cooldown:       0
+Max layers:     4
 ```
 
 Use High as the Position R-Multiple source for long signals and Low for short
 signals if the goal is to detect that the bar touched the 0.5R threshold. Use
 Close as the signal source for a close-confirmed variant. The Price setting
 determines the fill independently of the source used to detect the signal.
-[Signal prices and delays](execution.md#signal-prices-and-delays)
+Asset Lookback shifts the selected price source while R-Multiple uses the
+position state visible at execution. [Signal prices and Asset Lookback](execution.md#signal-prices-and-asset-lookback)
 
 Set both favorable and unfavorable stop/target references to:
 
@@ -529,10 +530,11 @@ frozen Unit requested by all later layers.
 ### Intraday breakout fills
 
 The Turtles entered and exited when the market traded through a channel level,
-including gap-open handling. Pludux uses the signal from the candle selected
-by Delay. A custom Price can fill when the modeled OHLC path touches that
-price. The modeled sequence approximates intraday movement using candle data.
-The Open and Close settings used in the examples fill at those candle events.
+including gap-open handling. Pludux reads Signal data from the candle selected
+by Asset Lookback and evaluates the rule in its execution phase. A custom
+Price can fill when the modeled OHLC path touches that price. The modeled
+sequence approximates intraday movement using candle data. The Open and Close
+settings used in the examples fill at those candle events.
 
 ### One layer per bar
 
@@ -610,10 +612,10 @@ Before treating a run as a Turtle-style result, verify:
   three-month price movement divided by Requested Order Risk Distance.
 - The strength lookback has sufficient warm-up history, and any non-finite
   ranking scores are reviewed.
-- Price and Delay for entries, signal exits, and pyramiding are recorded with
-  the results, along with which price fields each signal reads.
-- Sensitivity runs compare **Close** with Delay 0 and **Open** with Delay 1
-  when execution timing is material.
+- Price and Asset Lookback for entries, signal exits, and pyramiding are
+  recorded with the results, along with which price fields each Signal reads.
+- Sensitivity runs compare **Close** with Asset Lookback 0 and **Open** with
+  Asset Lookback 1 when execution timing is material.
 
 ## Interpretation
 

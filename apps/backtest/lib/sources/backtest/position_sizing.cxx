@@ -663,7 +663,6 @@ struct PositionSizingDecision {
 
   std::string call_table;
   std::size_t call_row{};
-  std::string call_skip;
 
   auto operator==(const PositionSizingDecision&) const noexcept
    -> bool = default;

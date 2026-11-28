@@ -109,12 +109,12 @@
       "default": { "method": "MARKET_DATA.OPEN" },
       "description": "Strategy price expression. Open and Close used directly fill at the corresponding candle event. Other results must be reached on the candle."
     },
-    "signalDelay": {
+    "assetLookback": {
       "type": "integer",
       "minimum": 0,
       "maximum": 4294967295,
       "default": 1,
-      "description": "Number of real candles to look back on the same asset for the signal."
+      "description": "Number of real Asset candles to look back for market data and indicators in the signal."
     },
     "pyramidingRetrigger": {
       "type": "string",
@@ -158,7 +158,6 @@
               "type": "object",
               "additionalProperties": true,
               "properties": {
-                "source": { "type": "string", "enum": ["SIGNAL", "CALL"], "default": "SIGNAL" },
                 "signal": {
                   "$ref": "#/$defs/signalAsParameter",
                   "title": "Signal",
@@ -167,13 +166,17 @@
                 "timing": {
                   "$ref": "#/$defs/legacySignalTiming",
                   "deprecated": true,
-                  "description": "Legacy import field. Use price, delay, and priceExitsStart in new entries."
+                  "description": "Legacy import field. Use price, assetLookback, and priceExitsStart in new entries."
                 },
                 "price": {
                   "$ref": "#/$defs/signalPrice"
                 },
+                "assetLookback": {
+                  "$ref": "#/$defs/assetLookback"
+                },
                 "delay": {
-                  "$ref": "#/$defs/signalDelay"
+                  "$ref": "#/$defs/assetLookback",
+                  "deprecated": true
                 },
                 "priceExitsStart": {
                   "enum": ["CURRENT_BAR", "NEXT_BAR"],
@@ -205,8 +208,12 @@
                 "price": {
                   "$ref": "#/$defs/signalPrice"
                 },
+                "assetLookback": {
+                  "$ref": "#/$defs/assetLookback"
+                },
                 "delay": {
-                  "$ref": "#/$defs/signalDelay"
+                  "$ref": "#/$defs/assetLookback",
+                  "deprecated": true
                 },
                 "retrigger": {
                   "$ref": "#/$defs/pyramidingRetrigger"
@@ -251,7 +258,7 @@
               "default": {
                 "signal": false,
                 "price": { "method": "MARKET_DATA.OPEN" },
-                "delay": 1,
+                "assetLookback": 1,
                 "retrigger": "EVERY_EVALUATION",
                 "cooldown": 0,
                 "maxLayers": 1,
@@ -397,8 +404,12 @@
         "price": {
           "$ref": "#/$defs/signalPrice"
         },
+        "assetLookback": {
+          "$ref": "#/$defs/assetLookback"
+        },
         "delay": {
-          "$ref": "#/$defs/signalDelay"
+          "$ref": "#/$defs/assetLookback",
+          "deprecated": true
         },
         "reduce": {
           "$ref": "#/$defs/exitReduce"
@@ -720,21 +731,42 @@
       "description": "Returns the value of a source series from a previous bar. For example, period 1 means one bar ago."
     },
     "callMethod": {
-      "allOf": [
-        { "$ref": "#/$defs/baseMethod" },
+      "oneOf": [
+        { "const": "CALL.MATCHES" },
         {
-          "required": ["params"],
-          "properties": {
-            "method": { "const": "OTHER.CALL" },
-            "params": {
-              "type": "object",
-              "required": ["field"],
+          "allOf": [
+            { "$ref": "#/$defs/baseMethod" },
+            {
               "properties": {
-                "field": { "type": "string", "minLength": 1 },
-                "representation": { "$ref": "#/$defs/valueRepresentation", "default": "Decimal" }
+                "method": { "const": "CALL.MATCHES" },
+                "params": {
+                  "type": "object",
+                  "properties": { "tag": { "type": "string", "default": "" } }
+                }
               }
             }
-          }
+          ]
+        },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/baseMethod" },
+            {
+              "required": ["params"],
+              "properties": {
+                "method": { "const": "CALL.FIELD" },
+                "params": {
+                  "type": "object",
+                  "required": ["field"],
+                  "properties": {
+                    "tag": { "type": "string", "default": "" },
+                    "field": { "type": "string", "minLength": 1 },
+                    "source": { "enum": ["AUTO", "CURRENT_CANDLE"], "default": "AUTO" },
+                    "representation": { "$ref": "#/$defs/valueRepresentation", "default": "Decimal" }
+                  }
+                }
+              }
+            }
+          ]
         }
       ],
       "title": "Call"
@@ -3913,7 +3945,7 @@
               }
             },
             "price": { "method": "MARKET_DATA.OPEN" },
-            "delay": 1
+            "assetLookback": 1
           },
           "exits": {
             "activation": "SIMULTANEOUS",
@@ -3938,7 +3970,7 @@
                   }
                 },
                 "price": { "method": "MARKET_DATA.OPEN" },
-                "delay": 1
+                "assetLookback": 1
               }
             ]
           },

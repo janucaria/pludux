@@ -85,7 +85,7 @@
           }
         },
         "price": { "method": "MARKET_DATA.OPEN" },
-        "delay": 1
+        "assetLookback": 1
       },
       "exits": {
         "activation": "SIMULTANEOUS",
@@ -116,7 +116,7 @@
               }
             },
             "price": { "method": "MARKET_DATA.OPEN" },
-            "delay": 1
+            "assetLookback": 1
           }
         ]
       },

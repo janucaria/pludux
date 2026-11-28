@@ -1,10 +1,13 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 #include <jsoncons/json.hpp>
 
 #include <exception>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -25,20 +28,18 @@ using pludux::apps::RedoCommand;
 using pludux::apps::ReplaceApplicationCommand;
 using pludux::apps::UndoCommand;
 using pludux::apps::ViewCommand;
-using pludux::backtest::CallTable;
+using pludux::backtest::Call;
+using pludux::backtest::CallRecords;
 using pludux::backtest::IntrabarPath;
 using pludux::backtest::Portfolio;
 using pludux::backtest::PortfolioResults;
 using pludux::backtest::PortfolioTimeline;
 using pludux::backtest::StrategySetup;
 
-auto example_calls() -> CallTable
+auto example_calls() -> CallRecords
 {
-  return CallTable{
-   "Desk calls",
-   {"Timing", "Symbol", "Bullish", "Entry Low", "Entry High", "SL1", "SL2"},
-   {{"2025-01-06", "ABC", "true", "98", "102", "90", "85"},
-    {"2025-01-07", "XYZ", "false", "", "200", "210", "220"}}};
+  return {{1, "ABC", "buy", {{"SL1", 90}, {"SL2", 85}}},
+          {2, "XYZ", "sell", {{"SL1", 210}, {"SL2", NAN}}}};
 }
 
 auto add_strategy(ApplicationState& state, std::string name)
@@ -360,100 +361,209 @@ TEST(CommandHistory, UnrelatedEditClearsPartialResultsBeforeRunnerReplacement)
             pludux::backtest::PortfolioResults{});
 }
 
-TEST(CommandHistory, ReimportingCallsInvalidatesAndUndoRestoresPortfolioResults)
+TEST(CommandHistory, ReplacingCallOnlyInvalidatesPortfoliosThatSelectIt)
 {
   auto state = ApplicationState{};
   const auto original = example_calls();
-  const auto call = state.add_call(original);
-  ASSERT_TRUE(call);
+  const auto selected = *state.add_call(Call{"Technical", original});
+  const auto other = *state.add_call(Call{"Research", original});
+  state.add_asset(pludux::backtest::Asset{"Keep alive"});
+  const auto asset = state.get_asset_handles().front();
+  const auto* stored_asset = &state.get_asset(asset);
   auto system = pludux::backtest::System{};
-  system.call_handle(*call);
-  const auto system_handle = state.add_system(std::move(system));
-  ASSERT_TRUE(system_handle);
-  const auto portfolio = state.add_portfolio(
-   Portfolio{"Portfolio", 1'000.0, {}, {}, 10, 10, {}, {*system_handle}});
-  ASSERT_TRUE(portfolio);
+  system.call_handle(selected);
+  const auto using_calls = *state.add_system(system);
+  const auto also_using_calls = *state.add_system(system);
+  system.call_handle(other);
+  const auto using_other_call = *state.add_system(system);
+  const auto without_calls = *state.add_system(pludux::backtest::System{});
+  const auto dependent = *state.add_portfolio(Portfolio{
+   "Dependent", 1'000.0, {}, {}, 10, 10, {}, {using_calls, also_using_calls}});
+  const auto unrelated =
+   *state.add_portfolio(Portfolio{"Unrelated",
+                                  1'000.0,
+                                  {},
+                                  {},
+                                  10,
+                                  10,
+                                  {},
+                                  {using_other_call, without_calls}});
   auto timeline = PortfolioTimeline{};
   timeline.append({.timestamp = 1, .capital = 42.0});
-  ASSERT_TRUE(state.update_portfolio_results(
-   *portfolio, PortfolioResults{std::move(timeline), {}}));
-  auto replacement = original;
-  replacement.rows[0][5] = "93";
+  const auto results = PortfolioResults{timeline, {}};
+  ASSERT_TRUE(state.update_portfolio_results(dependent, results));
+  ASSERT_TRUE(state.update_portfolio_results(unrelated, results));
+
   auto executor = CommandExecutor{};
-  executor.push(EditCommand{"Reimport Calls",
-                            [call = *call, replacement](auto& candidate) {
-                              ASSERT_TRUE(
-                               candidate.update_call(call, replacement));
+  executor.push(EditCommand{"Import identical Calls",
+                            [original, selected](auto& candidate) {
+                              EXPECT_FALSE(candidate.update_call(
+                               selected, Call{"Technical", original}));
                             },
                             std::nullopt});
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::None);
+  EXPECT_EQ(executor.undo_size(), 0U);
+  EXPECT_EQ(state.get_portfolio_results(dependent), results);
+  EXPECT_EQ(&state.get_asset(asset), stored_asset);
 
-  ASSERT_EQ(executor.execute(state), ExecutionEffect::DocumentChanged);
-  EXPECT_EQ(state.get_call(*call), replacement);
-  EXPECT_TRUE(state.get_portfolio_results(*portfolio).timeline().empty());
+  auto replacement = CallRecords{original.front()};
+  replacement.front().fields["SL1"] = 93;
+  executor.push(EditCommand{"Replace Calls",
+                            [replacement, selected](auto& candidate) {
+                              EXPECT_TRUE(candidate.update_call(
+                               selected, Call{"Technical", replacement}));
+                            },
+                            std::nullopt});
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::CallsChanged);
+  EXPECT_EQ(executor.affected_call_portfolios(), (std::vector{dependent}));
+  EXPECT_EQ(state.get_call_if_present(selected)->records(), replacement);
+  EXPECT_EQ(&state.get_asset(asset), stored_asset);
+  EXPECT_TRUE(state.get_portfolio_results(dependent).timeline().empty());
+  EXPECT_EQ(state.get_portfolio_results(unrelated), results);
+
   executor.push(UndoCommand{});
-  ASSERT_EQ(executor.execute(state), ExecutionEffect::DocumentChanged);
-  EXPECT_EQ(state.get_call(*call), original);
-  ASSERT_EQ(state.get_portfolio_results(*portfolio).timeline().size(), 1U);
-  EXPECT_DOUBLE_EQ(
-   state.get_portfolio_results(*portfolio).timeline().row(0).capital, 42.0);
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::CallsChanged);
+  EXPECT_EQ(executor.affected_call_portfolios(), (std::vector{dependent}));
+  EXPECT_EQ(state.get_call_if_present(selected)->records(), original);
+  EXPECT_EQ(&state.get_asset(asset), stored_asset);
+  EXPECT_TRUE(state.get_portfolio_results(dependent).timeline().empty());
+  EXPECT_EQ(state.get_portfolio_results(unrelated), results);
+
   executor.push(RedoCommand{});
-  ASSERT_EQ(executor.execute(state), ExecutionEffect::DocumentChanged);
-  EXPECT_EQ(state.get_call(*call), replacement);
-  EXPECT_TRUE(state.get_portfolio_results(*portfolio).timeline().empty());
-  EXPECT_EQ(state.get_system(*system_handle).call_handle(), *call);
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::CallsChanged);
+  EXPECT_EQ(executor.affected_call_portfolios(), (std::vector{dependent}));
+  EXPECT_EQ(state.get_call_if_present(selected)->records(), replacement);
+  EXPECT_EQ(state.get_portfolio_results(unrelated), results);
+  EXPECT_EQ(state.get_system(using_calls).call_handle(), selected);
+  EXPECT_EQ(state.get_call_if_present(other)->records(), original);
+
+  executor.push(EditCommand{"Replace Technical",
+                            [selected, original](auto& candidate) {
+                              ASSERT_TRUE(candidate.update_call(
+                               selected, Call{"Technical", original}));
+                            },
+                            {}});
+  executor.push(EditCommand{"Replace Research",
+                            [other, replacement](auto& candidate) {
+                              ASSERT_TRUE(candidate.update_call(
+                               other, Call{"Research", replacement}));
+                            },
+                            {}});
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::CallsChanged);
+  EXPECT_EQ(executor.affected_call_portfolios(),
+            (std::vector{dependent, unrelated}));
+  EXPECT_EQ(&state.get_asset(asset), stored_asset);
+
+  executor.push(EditCommand{"Restore Research",
+                            [other, original](auto& candidate) {
+                              ASSERT_TRUE(candidate.update_call(
+                               other, Call{"Research", original}));
+                            },
+                            {}});
+  executor.push(
+   EditCommand{"Failed edit",
+               [](auto&) { throw std::invalid_argument{"Invalid edit"}; },
+               {}});
+  EXPECT_THROW(executor.execute(state), std::invalid_argument);
+  EXPECT_EQ(executor.last_effect(), ExecutionEffect::CallsChanged);
+  EXPECT_EQ(executor.affected_call_portfolios(), (std::vector{unrelated}));
+  EXPECT_EQ(state.get_call_if_present(other)->records(), original);
 }
 
-TEST(ApplicationStateCalls, RevalidatesTableStrategySetupAndWatchlist)
+TEST(CommandHistory, AddingRemovingAndRestoringAnUnusedCallPreservesRunners)
+{
+  auto state = ApplicationState{};
+  const auto selected = *state.add_call(Call{"Selected", example_calls()});
+  auto system = pludux::backtest::System{};
+  system.call_handle(selected);
+  const auto system_handle = *state.add_system(std::move(system));
+  const auto portfolio = *state.add_portfolio(
+   Portfolio{"Portfolio", 1000, {}, {}, 10, 10, {}, {system_handle}});
+  auto timeline = PortfolioTimeline{};
+  timeline.append({.timestamp = 1, .capital = 42.0});
+  const auto results = PortfolioResults{timeline, {}};
+  ASSERT_TRUE(state.update_portfolio_results(portfolio, results));
+  EXPECT_FALSE(state.remove_call(selected));
+
+  auto executor = CommandExecutor{};
+  executor.push(EditCommand{
+   "Add Call",
+   [](auto& candidate) { ASSERT_TRUE(candidate.add_call(Call{"Unused", {}})); },
+   {}});
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::CallsChanged);
+  EXPECT_TRUE(executor.affected_call_portfolios().empty());
+  const auto unused = state.get_call_handles().back();
+
+  executor.push(EditCommand{
+   "Delete Call",
+   [unused](auto& candidate) { ASSERT_TRUE(candidate.remove_call(unused)); },
+   {}});
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::CallsChanged);
+  EXPECT_TRUE(executor.affected_call_portfolios().empty());
+  EXPECT_FALSE(state.get_call_if_present(unused));
+  executor.push(UndoCommand{});
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::CallsChanged);
+  ASSERT_TRUE(state.get_call_if_present(unused));
+  EXPECT_EQ(state.get_call_if_present(unused)->name(), "Unused");
+  EXPECT_EQ(state.get_portfolio_results(portfolio), results);
+  EXPECT_EQ(state.get_system(system_handle).call_handle(), selected);
+}
+
+TEST(ApplicationStateCalls, UsesPerTagMappingAndRefreshesTheWatchlist)
 {
   using namespace pludux::backtest;
   auto state = ApplicationState{};
   state.add_profile(Profile{});
-  state.add_asset(Asset{"ABC.csv"});
+  state.add_asset(Asset{"ABC"});
   const auto watchlist =
    *state.add_watchlist(Watchlist{"Desk", {state.get_asset_handles().front()}});
   auto series = pludux::OrderedNamedRegistry<StrategyNode>{};
-  series.set("stop", CallNode{"stop"});
+  series.set("stop", CallNode{"buy", "stop"});
   auto position = Strategy::Position{};
-  position.entry(Strategy::Entry{pludux::FalseNode{},
-                                 pludux::OpenNode{},
-                                 1,
-                                 PriceExitsStart::CurrentBar,
-                                 EntrySource::Call});
+  position.entry(
+   Strategy::Entry{CallMatchesNode{"buy"}, pludux::OpenNode{}, 0});
   state.add_strategy(Strategy{"Strat", series, position, {}, {}});
   const auto strategy = state.get_strategy_handles().front();
   auto setup = StrategySetup{strategy};
-  setup.call_mappings()["stop"] = "SL1";
-  const auto table = *state.add_call(example_calls());
+  setup.call_mappings()["buy"]["stop"] = "SL1";
+  const auto technical = *state.add_call(Call{"Technical", example_calls()});
+  auto research_records = example_calls();
+  research_records.front().fields["SL1"] = 73;
+  const auto research = *state.add_call(Call{"Research", research_records});
   auto system =
    System{"Desk", watchlist, state.get_profile_handles().front(), {}, setup};
-  system.call_handle(table);
-  system.call_columns(
-   {"Timing", "Symbol", "Bullish", "Entry Low", "Entry High"});
+  EXPECT_FALSE(state.compiled_calls(system));
+  system.call_handle(technical);
   EXPECT_TRUE(state.is_system_ready(system));
   EXPECT_EQ(state.compiled_calls(system)->outside_watchlist,
-            (std::vector<std::size_t>{3}));
+            (std::vector<std::size_t>{2}));
+  EXPECT_DOUBLE_EQ(
+   state.compiled_calls(system)->values[0][0].at(1).at("buy").fields.at("stop"),
+   90);
+
+  system.call_handle(research);
+  EXPECT_DOUBLE_EQ(
+   state.compiled_calls(system)->values[0][0].at(1).at("buy").fields.at("stop"),
+   73);
+  system.call_handle(technical);
   auto changed = example_calls();
-  changed.name = "Renamed";
-  EXPECT_TRUE(state.update_call(table, changed));
+  changed.front().fields.erase("SL1");
+  EXPECT_TRUE(state.update_call(technical, Call{"Technical", changed}));
   EXPECT_TRUE(state.is_system_ready(system));
-  changed.headers[5] = "New stop";
-  EXPECT_TRUE(state.update_call(table, changed));
-  EXPECT_FALSE(state.is_system_ready(system));
-  system.main_setup().call_mappings()["stop"] = "New stop";
-  EXPECT_TRUE(state.is_system_ready(system));
-  state.add_asset(Asset{"XYZ.csv"});
+  EXPECT_FALSE(
+   state.compiled_calls(system)->values[0][0].at(1).at("buy").fields.contains(
+    "stop"));
+  state.add_asset(Asset{"XYZ"});
   ASSERT_TRUE(state.update_watchlist(
    watchlist, Watchlist{"Desk", {state.get_asset_handles().back()}}));
   EXPECT_EQ(state.compiled_calls(system)->outside_watchlist,
-            (std::vector<std::size_t>{2}));
-  series.set("target", CallNode{"target"});
+            (std::vector<std::size_t>{1}));
+  series.set("target", CallNode{"sell", "target"});
   ASSERT_TRUE(state.update_strategy(
    strategy, Strategy{"Strat", series, position, {}, {}}));
   EXPECT_FALSE(state.is_system_ready(system));
-  system.main_setup().call_mappings()["target"] = "SL2";
+  system.main_setup().call_mappings()["sell"]["target"] = "SL2";
   EXPECT_TRUE(state.is_system_ready(system));
-  EXPECT_TRUE(state.remove_call(table));
-  EXPECT_FALSE(state.is_system_ready(system));
 }
 
 TEST(CommandHistory, StrategyInputSynchronizationIsUndoable)
@@ -558,47 +668,109 @@ TEST(ApplicationStateSerialization, RoundTripsStandaloneStrategySelection)
   EXPECT_EQ(loaded.selected_strategy_handle(), strategy);
 }
 
-TEST(ApplicationStateSerialization, RoundTripsCallTableAndSetupMappings)
+TEST(ApplicationStateSerialization, RoundTripsCallsAndTaggedSetupMappings)
 {
   auto state = ApplicationState{};
-  const auto table = example_calls();
-  const auto call = state.add_call(table);
-  ASSERT_TRUE(call);
+  auto calls = example_calls();
+  const auto precise = 0.12345678912345678;
+  calls.front().fields["SL1"] = precise;
+  calls.front().tag.clear();
+  const auto call = *state.add_call(Call{"Technical", calls});
+  const auto other = *state.add_call(Call{"Research", example_calls()});
   auto series = pludux::OrderedNamedRegistry<pludux::backtest::StrategyNode>{};
-  series.set("call stop", pludux::backtest::CallNode{"stop"});
+  series.set("call stop", pludux::backtest::CallNode{"", "stop"});
   state.add_strategy(
    pludux::backtest::Strategy{"Calls", std::move(series), {}, {}, {}});
   const auto strategy = state.get_strategy_handles().front();
   auto main_setup = StrategySetup{strategy};
   auto alternate_setup = StrategySetup{strategy};
-  main_setup.call_mappings() = {{"stop", "SL1"}};
-  alternate_setup.call_mappings() = {{"stop", "SL2"}};
-  const auto columns = pludux::backtest::CallColumns{
-   "Timing", "Symbol", "Bullish", "Entry Low", "Entry High"};
-  auto system = pludux::backtest::System{
-   "System", {}, {}, {}, main_setup, {{alternate_setup}}};
-  system.call_handle(*call);
-  system.call_columns(columns);
-  system.entry_priority(pludux::backtest::EntryPriority::SignalFirst);
-  ASSERT_TRUE(state.add_system(std::move(system)));
+  main_setup.call_mappings()[""]["stop"] = "SL1";
+  alternate_setup.call_mappings()[""]["stop"] = "SL2";
+  ASSERT_TRUE(state.add_system(pludux::backtest::System{
+   "System", {}, {}, {}, main_setup, {{alternate_setup}}, call}));
   auto json = std::stringstream{};
-
   pludux::apps::save_application_state_json(json, state);
+  const auto document = jsoncons::ojson::parse(json.str());
+  EXPECT_TRUE(document.at("pludux")
+               .at("store")
+               .at("arena")
+               .at("callResources")
+               .at(0)
+               .at("records")
+               .at(1)
+               .at("fields")
+               .at("SL2")
+               .is_null());
   const auto loaded = pludux::apps::load_application_state_json(json);
-
-  ASSERT_EQ(loaded.get_call_handles().size(), 1U);
-  EXPECT_EQ(loaded.get_call_handles().front(), *call);
-  EXPECT_EQ(loaded.get_call(*call), table);
-  ASSERT_EQ(loaded.get_system_handles().size(), 1U);
+  ASSERT_EQ(loaded.get_call_handles(), (std::vector{call, other}));
+  const auto* restored_call = loaded.get_call_if_present(call);
+  ASSERT_TRUE(restored_call);
+  EXPECT_EQ(restored_call->name(), "Technical");
+  EXPECT_EQ(restored_call->records(), calls);
+  EXPECT_EQ(restored_call->records().at(0).fields.at("SL1"), precise);
+  EXPECT_TRUE(std::isnan(restored_call->records().at(1).fields.at("SL2")));
+  EXPECT_EQ(loaded.get_call_if_present(other)->name(), "Research");
   const auto& restored = loaded.get_system(loaded.get_system_handles().front());
-  EXPECT_EQ(restored.call_handle(), *call);
-  EXPECT_EQ(restored.call_columns(), columns);
-  EXPECT_EQ(restored.entry_priority(),
-            pludux::backtest::EntryPriority::SignalFirst);
+  EXPECT_EQ(restored.call_handle(), call);
   EXPECT_EQ(restored.main_setup().call_mappings(), main_setup.call_mappings());
   ASSERT_EQ(restored.alternate_strategies().size(), 1U);
   EXPECT_EQ(restored.alternate_strategies().front().setup().call_mappings(),
             alternate_setup.call_mappings());
+}
+
+TEST(ApplicationStateSerialization, OpensWorkspaceWithOldCallResources)
+{
+  auto state = ApplicationState{};
+  auto series = pludux::OrderedNamedRegistry<pludux::backtest::StrategyNode>{};
+  series.set("old stop", pludux::backtest::CallNode{"buy", "stop"});
+  state.add_strategy(
+   pludux::backtest::Strategy{"Keep me", std::move(series), {}, {}, {}});
+  const auto strategy = state.get_strategy_handles().front();
+  ASSERT_TRUE(state.add_system(pludux::backtest::System{}));
+  auto json = std::stringstream{};
+  pludux::apps::save_application_state_json(json, state);
+  auto legacy = jsoncons::ojson::parse(json.str());
+  auto& workspace = legacy.at("pludux");
+  auto& document = workspace.at("documentState");
+  document.erase("callResourceHandles");
+  document["calls"] = jsoncons::ojson::parse(
+   R"([{"asset":"ABC","datetime":1,"tag":"Buy","fields":{}}])");
+  workspace.at("store").at("descriptor").erase("callResourceResolver");
+  document["callHandles"] = jsoncons::ojson::array();
+  auto& arena = workspace.at("store").at("arena");
+  arena.erase("callResources");
+  arena["calls"] = jsoncons::ojson::parse(
+   R"([{"name":"Old Calls","headers":["Asset"],"rows":[["ABC"]]}])");
+  auto& old_call =
+   arena.at("strategies").at(0).at("config").at("series").at("old stop");
+  old_call["method"] = "OTHER.CALL";
+  old_call.at("params").erase("tag");
+  auto& system = arena.at("systems").at(0);
+  system.erase("call");
+  system["useCalls"] = true;
+  system["callTable"] =
+   jsoncons::ojson::parse(R"({"slotIndex":0,"generation":1})");
+  auto old_workspace = std::stringstream{legacy.to_string()};
+  const auto loaded = pludux::apps::load_application_state_json(old_workspace);
+  EXPECT_EQ(loaded.get_strategy(strategy).name(), "Keep me");
+  EXPECT_TRUE(loaded.get_call_handles().empty());
+  EXPECT_FALSE(loaded.get_system(loaded.get_system_handles().front())
+                .call_handle()
+                .valid());
+  auto resaved = std::stringstream{};
+  pludux::apps::save_application_state_json(resaved, loaded);
+  const auto updated = jsoncons::ojson::parse(resaved.str());
+  const auto& call = updated.at("pludux")
+                      .at("store")
+                      .at("arena")
+                      .at("strategies")
+                      .at(0)
+                      .at("config")
+                      .at("series")
+                      .at("old stop");
+  EXPECT_EQ(call.at("method").as<std::string>(), "CALL.FIELD");
+  EXPECT_EQ(call.at("params").at("tag").as<std::string>(), "");
+  EXPECT_EQ(call.at("params").at("field").as<std::string>(), "stop");
 }
 
 TEST(ApplicationStateSerialization, RoundTripsDocumentAndViewSeparately)
@@ -640,7 +812,7 @@ TEST(ApplicationStateSerialization, WritesNullForUnsetOptionalHandles)
   const auto& saved_system = arena.at("systems").at(0);
   EXPECT_TRUE(saved_system.at("watchlist").is_null());
   EXPECT_TRUE(saved_system.at("profile").is_null());
-  EXPECT_TRUE(saved_system.at("callTable").is_null());
+  EXPECT_TRUE(saved_system.at("call").is_null());
   EXPECT_TRUE(saved_system.at("mainSetup").at("strategy").is_null());
   const auto& saved_portfolio = arena.at("portfolios").at(0);
   EXPECT_TRUE(saved_portfolio.at("market").is_null());

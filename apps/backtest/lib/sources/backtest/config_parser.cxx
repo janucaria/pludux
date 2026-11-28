@@ -1149,22 +1149,46 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
    });
 
   parser.register_node_parser(
-   "OTHER.CALL",
+   "CALL.MATCHES",
+   [](const Parser&, const Node& node) -> jsoncons::ojson {
+     const auto* match = node_cast<CallMatchesNode>(node);
+     return match
+             ? jsoncons::ojson{jsoncons::ojson::object{{"tag", match->tag}}}
+             : jsoncons::ojson::null();
+   },
+   [](typename Parser::Parser, const jsoncons::ojson& params) -> Node {
+     return CallMatchesNode{get_param_or<std::string>(params, "tag", {})};
+   });
+
+  parser.register_node_parser(
+   "CALL.FIELD",
    [representation_name](const Parser&, const Node& node) -> jsoncons::ojson {
      const auto* call = node_cast<CallNode>(node);
      if(!call) {
        return jsoncons::ojson::null();
      }
-     return jsoncons::ojson::object{
-      {"field", call->field()},
-      {"representation", representation_name(call->representation())}};
+     auto params = jsoncons::ojson{jsoncons::json_object_arg};
+     params["tag"] = call->tag();
+     params["field"] = call->field();
+     params["representation"] = representation_name(call->representation());
+     if(call->source() == CallNode::Source::CurrentCandle)
+       params["source"] = "CURRENT_CANDLE";
+     return params;
    },
    [parse_representation](typename Parser::Parser,
                           const jsoncons::ojson& params) -> Node {
      auto field = strict_param_as<std::string>(params.at("field"));
      if(field.empty())
-       throw std::invalid_argument{"OTHER.CALL requires a field name"};
-     return CallNode{std::move(field), parse_representation(params)};
+       throw std::invalid_argument{"CALL.FIELD requires a field name"};
+     const auto source = get_param_or<std::string>(params, "source", "AUTO");
+     if(source != "AUTO" && source != "CURRENT_CANDLE")
+       throw std::invalid_argument{"Invalid CALL.FIELD source"};
+     return CallNode{get_param_or<std::string>(params, "tag", {}),
+                     std::move(field),
+                     parse_representation(params),
+                     source == "CURRENT_CANDLE"
+                      ? CallNode::Source::CurrentCandle
+                      : CallNode::Source::Automatic};
    });
 
   parser.register_node_parser(

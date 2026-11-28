@@ -6,7 +6,6 @@ enum class IntrabarPath { LowFirst, HighFirst, CandleDirection };
 
 enum class ExitActivation { Simultaneous, AfterPrevious };
 
-enum class EntrySource { Signal, Call };
 
 enum class PriceExitsStart { CurrentBar, NextBar };
 

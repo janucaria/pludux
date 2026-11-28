@@ -1,11 +1,11 @@
 # Resources and Workflows
 
-Pludux stores nine reusable resources. A Backtest records a System × Asset run.
+Pludux stores reusable resources. A Backtest records a System × Asset run.
 
 | Resource | Owns | Used by |
 | --- | --- | --- |
 | Asset | Name, OHLCV mapping, timestamped numeric history | Watchlist and System references |
-| Calls table | Name, column headers, and data rows | System |
+| Call | Name and records containing Asset, Datetime, Tag, and numeric fields | Systems that select the Call |
 | Watchlist | Ordered, duplicate-free Assets | System |
 | Strategy | Inputs and defaults, series, long/short rules, execution path, plots | Main and alternate setups |
 | Profile | Sizing, drawdown adjustment, insufficient-cash policy | System |
@@ -70,34 +70,32 @@ Watchlists. [External Asset fields](nodes.md#external-asset-fields)
 
 ## Calls
 
-The Calls library holds named trade-call tables with headers and data rows.
-A System can select one table for its Strategy setups. The Strategy side's
-entry source determines whether matching rows can request an entry.
+The workspace can contain several named Calls. Each Call holds records with
+an Asset, a Datetime, an optional user-defined Tag, and numeric fields. Each
+Asset, Datetime, and Tag combination can appear once within a Call. Different
+tags, such as `Buy` and `Research`, can appear on the same candle. Two Calls
+can hold records with the same key.
 
-Map **Asset** and **Datetime** in the System. Datetime defaults to the first
-column. Pludux matches the Asset by exact Watchlist name, then by a unique
-`.csv` filename match, such as `ABC` to `ABC.csv`. Rows outside the Watchlist
-remain unmatched. A Call can request entry at a real candle with the exact
-timestamp. Duplicate Asset and datetime keys report both conflicting rows.
+During CSV import, map **Asset** and **Datetime**. If the file supplies tags,
+map **Tag** as well. A blank Tag cell or an unmapped Tag column gives the
+record an empty Tag. Choose which additional columns to keep for each group,
+including **Untagged**. Their headers become field names. Values are stored as
+double-precision numbers. Empty, invalid, non-finite, or out-of-range cells
+become `NaN`. Zero stays zero. A record can match with no selected fields or
+with `NaN` values.
 
-The optional **Direction** column accepts the values below. An unmapped
-column or blank cell defaults to Long. Pludux ignores case and surrounding
-whitespace and reports the row and column of any unrecognized value.
+In **Systems**, select the Call to use. Map logical `CALL.FIELD` names to
+fields of that Call by Tag in each Main or Alternate setup. For example, one
+setup can map `Buy` / `Stop Loss` to `SL1` and another can map it to `SL2`.
+The Strategy decides how to act on a matching record.
 
-| Direction | Accepted values |
-| --- | --- |
-| Long | `long`, `true`, `yes`, `1` |
-| Short | `short`, `false`, `no`, `0` |
-
-**Entry Low** and **Entry High** are optional inclusive bounds on the open
-price. Equal bounds specify an exact price. Map any extra numeric columns to
-logical `OTHER.CALL` fields separately for each Main or alternate setup. A
-required field with no mapping leaves the setup incomplete. Blank extra cells
-give missing values. Text and non-finite numbers in mapped numeric cells are
-invalid.
-
-The table preview, diagnostics, and results count the header as row 1, so
-the first data row is row 2. [Worked CSV import example](data-csv.md#backtest-calls-with-two-stop-alternatives)
+Pludux validates the CSV structure and keys before updating the selected
+Call. Duplicate keys report both CSV row numbers. A changed reimport replaces
+all records in the selected Call as one workspace edit. Each Portfolio with
+at least one System that selects that Call restarts once in full because its
+Systems share capital. Failed and identical imports leave runs in place.
+Two `NaN` values in the same field count as equal for this comparison.
+[Worked CSV import example](data-csv.md#backtest-calls-with-two-stop-alternatives)
 
 ## Profiles and sizing
 

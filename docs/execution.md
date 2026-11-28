@@ -25,13 +25,19 @@ If the open gaps through a pending stop or target, the first reachable price on
 the path can be the open rather than the configured level. Pludux has no
 separate slippage model.
 
-## Signal prices and delays
+## Signal prices and Asset Lookback
 
-Signal entries, signal exits, and pyramiding each use **Price** and **Delay**.
-Delay looks back for the signal in real candles on the same Asset. Delay 0 uses
-the current candle's signal and Delay 1 uses the previous real candle's signal.
-A timestamp where only another Asset has a candle does not count toward the
-delay.
+Signal entries, signal exits, and pyramiding each use **Price** and **Asset
+Lookback**. They evaluate the Signal at the execution phase. Asset Lookback
+shifts only the Signal's Asset data and indicators. A value of 0 reads the
+execution candle, and 1 reads the Asset's previous real candle. Calls,
+position state, and account state use the current decision context.
+
+With **Open** and Asset Lookback 0, the Signal can use the current open and
+matching Call Records. Unfinished fields such as the current high, low, close,
+and volume return missing values. Use Asset Lookback 1 to read the previous
+completed candle at the open. A timestamp where only another Asset has a
+candle does not count toward the lookback.
 
 **Price** uses the standard Strategy method editor. The **Open** and **Close**
 methods used directly fill at the corresponding event of the execution candle.
@@ -42,10 +48,10 @@ attempt ends with that candle.
 
 The expression can use completed OHLC values for the Asset's current candle.
 If `Close × 0.95` returns 95 and the candle touched 95 earlier, a qualifying
-rule can fill at that earlier touch. With Delay 0, the current candle's signal
-can qualify the touch. Sizing, filters, ranking, and protective orders still
-use data visible in the execution phase. New signal rules default to Open with
-Delay 1, which uses the previous candle's signal at the current open.
+rule can fill at that earlier touch. For a custom Price, a Signal with Asset
+Lookback 0 can use the execution candle's completed Asset data. Sizing,
+filters, ranking, and protective orders still use data visible in the
+execution phase. New signal rules default to Open with Asset Lookback 1.
 
 ## Initial entries
 
@@ -55,37 +61,36 @@ decides whether to submit it. The Portfolio ranks fresh requests with its
 comparators and admits them while capital and capacity permit. Complete ties
 use System order and then Watchlist Asset order.
 
-### Signal entries
-
 **Price Exits Start** sets when the position's stop losses, trailing stops,
 and take profits become active. **Current Bar** starts them after the fill,
 so they can act on the remaining path of the entry candle. **Next Bar** starts
 them at the Asset's next real open. Both settings use the same entry rule and
 the same stop, target, and trailing calculations.
 
-New signal entries use Open, Delay 1, and Current Bar. Strategies saved with
-**Next Open** use the same settings. Strategies saved with **Current Close**
-use Close, Delay 0, and Next Bar.
+New signal entries use Open, Asset Lookback 1, and Current Bar. Strategies
+saved with **Next Open** use the same settings. Strategies saved with
+**Current Close** use Close, Asset Lookback 0, and Next Bar.
 
 ### Call entries
 
-Each Strategy side can use **Signal** (the default) or **Call** as its entry
-source. **Call** uses the table row's direction and tests the open of the real
-candle with the exact Asset and datetime. The attempt happens once at that
-open. When an entry bound is set, the open must satisfy it inclusively. A row
-whose open is outside a bound is skipped.
+Use **Call Matches** (`CALL.MATCHES`) with a Tag in an entry Signal. It checks
+the System's selected Call for a record with the execution candle's exact
+Asset and Datetime and the configured Tag. Use an empty Tag to select untagged
+records. Use **Call Field** (`CALL.FIELD`) with the tag and a logical field
+name to add conditions on mapped data, such as checking the open against a
+range.
 
-At a Call open, Strategy expressions read market data from the previous
-completed candle. The executable open price and the candidate Call row are
-available for entry and sizing, including on the first candle. A Call order
-goes through regular setup activation, sizing, Entry Filter, and Portfolio
-admission. If the same setup offers opposing Call and Signal entries at the
-same open, the System's **Entry Priority** decides which to consider first.
-The default is **Call first**.
+To enter at the open when a `Buy` record and a previous-candle indicator both
+qualify, set Price to **Open** and Asset Lookback to 1. The record comes from
+the execution candle. An entry that only checks a current record can use Open
+and Asset Lookback 0, including on the first real candle.
 
-The setup that opens a position manages its exits and pyramids. The position's
-`OTHER.CALL` fields come from its entry row through closure, including after
-later calls for the same Asset. [Call row values](nodes.md#call-row-values)
+A Call signal goes through the usual setup activation, sizing, Entry Filter,
+and Portfolio admission. Opposing entry signals at the same open follow the
+usual Strategy entry order. When either a Call branch or a breakout branch can
+qualify an entry, the position retains the record if the Call branch qualifies,
+even if the breakout also qualifies. The setup that opens the position can use
+its retained Call values for pyramids and exits until closure. [Call Record values](nodes.md#call-record-values)
 
 ## Exits and reductions
 
@@ -94,15 +99,21 @@ An exit may be **Simultaneous** or **After Previous**; the latter is not eligibl
 until the preceding configured exit has completed. A reduction is in `(0, 1]`.
 A partial fill reduces position quantity; a full reduction closes it.
 
-Each signal exit rule has its own **Price** and **Delay**. Its delayed signal
-can only reduce the position that generated it. If that position closes before
-the target candle or touch, the signal cannot carry over to a new position.
-An **After Previous** signal exit can fill on a later touch in the same candle
-after its preceding exit completes.
+Each signal exit rule has its own **Price** and **Asset Lookback**. It
+evaluates against the position open in its execution phase. An **After
+Previous** signal exit can fill on a later touch in the same candle after its
+preceding exit completes.
 For a position opened during the candle, custom signal exits and pyramids can
 use the path from the fill onward. A position first opened at the close can use
 those actions starting on the next candle.
-[Signal prices and delays](#signal-prices-and-delays)
+[Signal prices and Asset Lookback](#signal-prices-and-asset-lookback)
+
+Use `CALL.MATCHES` in a signal exit to check for a tag such as `Sell` on the
+execution candle. A rule with **Price** set to **Close** and **Asset Lookback**
+set to 0 can reduce or close the open position on that candle. Use **Call
+Field** with **Call record** set to **Current Candle** if the exit needs a value
+from that record. The Strategy defines the action, price, and reduction.
+[Worked Call exit example](data-csv.md#close-a-position-from-a-later-call)
 
 Along a price segment, the closest reachable level fills first. Equal-price
 ties prefer a stop over a target, then the lower configured rule index. At an
@@ -118,11 +129,10 @@ stop moves only in the favorable direction and never loosens once established.
 ## Pyramiding
 
 Pyramiding adds to an existing position up to the Strategy's maximum layers.
-It uses its own signal, **Price**, and **Delay**. A delayed signal only applies
-to the position that generated it. **Every Evaluation** may trigger again after
-cooldown. **After False** also requires the signal to become false before
-rearming. The cooldown and the limit of one addition per bar still apply with
-a custom price or a longer delay. [Signal prices and delays](#signal-prices-and-delays)
+It uses its own Signal, **Price**, and **Asset Lookback**. **Every Evaluation**
+may trigger again after cooldown. **After False** also requires the signal to
+become false before rearming. The cooldown and the limit of one addition per
+bar apply at every lookback and price. [Signal prices and Asset Lookback](#signal-prices-and-asset-lookback)
 
 The frozen unit quantity is established by the initial executed entry for
 Strategy-driven layer sizing. Fresh-entry Profile sizing and Entry Filter are not

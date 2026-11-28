@@ -38,7 +38,6 @@ pyramiding, stop losses, and take profits. `plots` is an array of plot groups;
 each group carries a label, overlay choice, and ordered plot methods. Current
 enum spellings include:
 
-- entry source: `SIGNAL` (default), `CALL`
 - price exits start: `CURRENT_BAR` (default), `NEXT_BAR`
 - exit activation: `SIMULTANEOUS`, `AFTER_PREVIOUS`
 - pyramid retrigger: `EVERY_EVALUATION`, `AFTER_FALSE`
@@ -48,21 +47,31 @@ enum spellings include:
 Reduction fractions must be greater than zero and no greater than one. Refer to
 [Execution and Position Lifecycle](execution.md) before changing these fields.
 
-Set `positions.long.entry.source` or `positions.short.entry.source` to `CALL`
-to use the matching Calls table row at the candle open.
+Use `CALL.MATCHES` with a `tag` in the `signal` for either position's `entry`.
+This example tries to enter at the open of a candle tagged `Buy`.
+
+```json
+{
+  "signal": { "method": "CALL.MATCHES", "params": { "tag": "Buy" } },
+  "price": "MARKET_DATA.OPEN",
+  "assetLookback": 0
+}
+```
+
 [Call entries](execution.md#call-entries)
 
 ## Signal order fields
 
 Each position's `entry`, each rule in `exits.rules`, and `pyramiding` accept
-`price` and `delay`. The default for each is `MARKET_DATA.OPEN` with delay 1.
-`SIGNAL` entries also accept `priceExitsStart`. For example, these are the
+`price` and `assetLookback`. The default for each is `MARKET_DATA.OPEN` with
+Asset Lookback 1.
+Entries also accept `priceExitsStart`. For example, these are the
 defaults under `positions.long.entry`.
 
 ```json
 {
   "price": { "method": "MARKET_DATA.OPEN" },
-  "delay": 1,
+  "assetLookback": 1,
   "priceExitsStart": "CURRENT_BAR"
 }
 ```
@@ -71,15 +80,17 @@ defaults under `positions.long.entry`.
   `MARKET_DATA.OPEN` or `MARKET_DATA.CLOSE` directly to fill at the
   corresponding candle event. Other expression results fill at their first
   touch on the candle's modeled path.
-- `delay` is a nonnegative integer that looks back for the rule's signal in
-  real candles on the same Asset. Delay 0 uses the current candle.
+- `assetLookback` is a nonnegative integer. It selects the real candle that
+  supplies the Signal's Asset data and indicators. A value of 0 uses the
+  execution candle. Calls, position state, and account state use the current
+  decision context.
 - `priceExitsStart` controls when stop losses, trailing stops, and take profits
   become active on a new position. `CURRENT_BAR` starts them after the fill.
   `NEXT_BAR` starts them at the Asset's next real open.
 
-For example, this fragment selects the previous candle's signal, calculates
-95% of the current candle's closing price, and starts price exits at the next
-real open. The current candle must touch the computed price to fill.
+This fragment uses the previous candle's Asset data in the Signal, calculates
+95% of the execution candle's closing price, and starts price exits at the
+next real open. The execution candle must touch the computed price to fill.
 
 ```json
 {
@@ -90,18 +101,22 @@ real open. The current candle must touch the computed price to fill.
       "multiplier": 0.95
     }
   },
-  "delay": 1,
+  "assetLookback": 1,
   "priceExitsStart": "NEXT_BAR"
 }
 ```
 
+Pludux reads the older `delay` field as `assetLookback`. Exports write
+`assetLookback`. Older results can change when a Signal combines Asset data
+with Calls, position state, or account state.
+
 Existing `timing` values still import for entries, signal exits, and
-pyramiding. `NEXT_OPEN` maps to `MARKET_DATA.OPEN` and delay 1.
-`CURRENT_CLOSE` maps to `MARKET_DATA.CLOSE` and delay 0. A migrated entry uses
-`CURRENT_BAR` for `NEXT_OPEN` or `NEXT_BAR` for `CURRENT_CLOSE`. When a legacy
-entry omits both `delay` and `priceExitsStart`, its `timing` continues to
-determine the fill even if the file contains an old `price` field. Exports
-write the new fields. [Signal prices and delays](execution.md#signal-prices-and-delays)
+pyramiding. `NEXT_OPEN` maps to `MARKET_DATA.OPEN` and Asset Lookback 1.
+`CURRENT_CLOSE` maps to `MARKET_DATA.CLOSE` and Asset Lookback 0. A migrated
+entry uses `CURRENT_BAR` for `NEXT_OPEN` or `NEXT_BAR` for `CURRENT_CLOSE`.
+When a legacy entry omits the lookback and `priceExitsStart`, its `timing`
+continues to determine the fill even if the file contains an old `price`
+field. [Signal prices and Asset Lookback](execution.md#signal-prices-and-asset-lookback)
 
 ## Method objects
 
@@ -127,8 +142,15 @@ contexts are in [Node and Method Reference](nodes.md).
 reads the mapped close from the Asset the System binds to `market`.
 [External Asset lookup rules](nodes.md#external-asset-fields)
 
-`OTHER.CALL` uses a logical `field` and an optional `representation` in `params`.
-Map the field to a column in the System's selected table. [Worked example](data-csv.md#backtest-calls-with-two-stop-alternatives)
+`CALL.MATCHES` takes a `tag` in `params`. It checks the Call selected by the
+System for a record with the execution candle's exact Asset and Datetime and
+the specified tag. `CALL.FIELD` takes `tag` and a logical `field` and accepts
+an optional `representation`. For either method, omit `tag` or use
+`"tag": ""` to match untagged records. Map fields in the System's Strategy setup. Set `source` to
+`CURRENT_CANDLE` to read a record on the execution candle during an open
+position. The default, `AUTO`, uses the position's attached entry record for
+that tag while it is open.
+[Worked Call exit example](data-csv.md#close-a-position-from-a-later-call)
 
 Every method object that is present must include its canonical `method`
 discriminator. Operands and payloads remain required when the concrete node has

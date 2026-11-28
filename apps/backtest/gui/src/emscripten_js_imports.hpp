@@ -13,6 +13,10 @@ void pludux_js_open_single_text_file(const char* accept,
                                      const void* user_callback,
                                      void* user_data);
 
+void pludux_js_open_named_text_file(const char* accept,
+                                    const void* user_callback,
+                                    void* user_data);
+
 void pludux_js_open_multiple_text_files(const char* accept,
                                         const void* user_callback,
                                         void* user_data);

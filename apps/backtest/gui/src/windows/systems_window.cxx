@@ -4,7 +4,6 @@ module;
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -146,9 +145,8 @@ private:
     self.render_profile(state, system);
     self.render_strategy_performance(system);
 
-    self.render_call_table(state, system);
-    const auto* call_table = state.get_call_if_present(system.call_handle());
-    self.render_setup(state, system.main_setup(), "Main Strategy", call_table);
+    const auto* call = render_call_selector(state, system);
+    self.render_setup(state, system.main_setup(), "Main Strategy", call);
     std::optional<std::size_t> remove_alternate;
     std::optional<std::pair<std::size_t, std::size_t>> reorder_alternate;
     for(auto index = std::size_t{}; index < system.alternate_strategies().size();
@@ -172,7 +170,7 @@ private:
         alternate.activation(
          static_cast<backtest::AlternateStrategyActivation>(activation));
       }
-      self.render_setup(state, alternate.setup(), "Strategy", call_table);
+      self.render_setup(state, alternate.setup(), "Strategy", call);
       if(index > 0 && ImGui::Button("Move up"))
         reorder_alternate = std::pair{index, index - 1};
       if(index > 0)
@@ -218,7 +216,7 @@ private:
         rows.Begin(static_cast<int>(calls->outside_watchlist.size()));
         while(rows.Step()) {
           for(int i = rows.DisplayStart; i < rows.DisplayEnd; ++i)
-            ImGui::Text("Call table row %zu", calls->outside_watchlist[i]);
+            ImGui::Text("Record %zu", calls->outside_watchlist[i]);
         }
         ImGui::TreePop();
       }
@@ -299,76 +297,6 @@ private:
     ImGui::PopID();
   }
 
-  static void call_column(const char* label,
-                          const backtest::CallTable& table,
-                          std::string& column,
-                          const char* empty_label)
-  {
-    if(!ImGui::BeginCombo(label, column.empty() ? empty_label : column.c_str()))
-      return;
-    if(ImGui::Selectable(empty_label, column.empty()))
-      column.clear();
-    for(std::size_t i = 0; i < table.headers.size(); ++i) {
-      const auto& header = table.headers[i];
-      ImGui::PushID(static_cast<int>(i));
-      if(!header.empty() && ImGui::Selectable(header.c_str(), column == header))
-        column = header;
-      ImGui::PopID();
-    }
-    ImGui::EndCombo();
-  }
-
-  static void render_call_table(const ApplicationState& state,
-                                backtest::System& system)
-  {
-    ImGui::SeparatorText("Calls");
-    auto handle = system.call_handle();
-    const auto* selected = state.get_call_if_present(handle);
-    if(ImGui::BeginCombo("Calls table",
-                         selected         ? selected->name.c_str()
-                         : handle.valid() ? "Missing table"
-                                          : "None")) {
-      if(ImGui::Selectable("None", !handle.valid()))
-        handle = {};
-      for(const auto candidate : state.get_call_handles()) {
-        ImGui::PushID(static_cast<int>(candidate.slot_index()));
-        if(ImGui::Selectable(state.get_call(candidate).name.c_str(),
-                             candidate == handle))
-          handle = candidate;
-        ImGui::PopID();
-      }
-      ImGui::EndCombo();
-    }
-    if(handle != system.call_handle()) {
-      system.call_handle(handle);
-      system.call_columns({});
-      for(std::size_t i = 0; i < system.strategy_count(); ++i)
-        system.strategy_setup(i).call_mappings().clear();
-      selected = state.get_call_if_present(handle);
-    }
-    if(selected) {
-      call_column(
-       "Datetime", *selected, system.call_columns().datetime, "First column");
-      call_column(
-       "Asset", *selected, system.call_columns().asset, "Select a column");
-      call_column("Direction",
-                  *selected,
-                  system.call_columns().direction,
-                  "Default to Long");
-      call_column(
-       "Entry Low", *selected, system.call_columns().entry_low, "None");
-      call_column(
-       "Entry High", *selected, system.call_columns().entry_high, "None");
-      int priority =
-       system.entry_priority() == backtest::EntryPriority::CallFirst ? 0 : 1;
-      if(ImGui::Combo(
-          "Entry Priority", &priority, "Call first\0Signal first\0"))
-        system.entry_priority(priority == 0
-                               ? backtest::EntryPriority::CallFirst
-                               : backtest::EntryPriority::SignalFirst);
-    }
-  }
-
   void render_watchlist(this SystemsWindow&,
                         const ApplicationState& state,
                         backtest::System& system)
@@ -389,11 +317,36 @@ private:
     }
   }
 
+  static auto render_call_selector(const ApplicationState& state,
+                                   backtest::System& system)
+   -> const backtest::Call*
+  {
+    const auto handle = system.call_handle();
+    const auto* selected = state.get_call_if_present(handle);
+    const auto* preview = selected         ? selected->name().c_str()
+                          : handle.valid() ? "Unavailable"
+                                           : "None";
+    if(ImGui::BeginCombo("Call", preview)) {
+      if(ImGui::Selectable("None", !handle.valid()))
+        system.call_handle({});
+      for(const auto option : state.get_call_handles()) {
+        if(const auto* call = state.get_call_if_present(option)) {
+          ImGui::PushID(static_cast<int>(option.slot_index()));
+          if(ImGui::Selectable(call->name().c_str(), option == handle))
+            system.call_handle(option);
+          ImGui::PopID();
+        }
+      }
+      ImGui::EndCombo();
+    }
+    return state.get_call_if_present(system.call_handle());
+  }
+
   void render_setup(this SystemsWindow& self,
                     const ApplicationState& state,
                     backtest::StrategySetup& setup,
                     const char* title,
-                    const backtest::CallTable* call_table)
+                    const backtest::Call* call)
   {
     ImGui::SeparatorText(title);
     const auto handle = setup.strategy_handle();
@@ -410,26 +363,40 @@ private:
       }
       ImGui::EndCombo();
     }
-    if(state.get_strategy_if_present(setup.strategy_handle())) {
+    if(call && state.get_strategy_if_present(setup.strategy_handle())) {
       const auto& fields = state.call_fields(setup.strategy_handle());
       if(!fields.empty())
         ImGui::SeparatorText("Call fields");
-      for(const auto& field : fields) {
-        if(!call_table) {
-          ImGui::TextDisabled("%s (select a Calls table)", field.c_str());
-          continue;
-        }
-        const auto it = setup.call_mappings().find(field);
-        auto column =
-         it == setup.call_mappings().end() ? std::string{} : it->second;
+      for(const auto& [tag, field] : fields) {
+        ImGui::PushID(tag.c_str());
         ImGui::PushID(field.c_str());
-        ui::field_label(field.c_str());
-        call_column("##call_mapping", *call_table, column, "Select a column");
+        const auto label =
+         std::format("{} / {}", tag.empty() ? "Untagged" : tag, field);
+        ui::field_label(label.c_str());
+        auto group = setup.call_mappings().find(tag);
+        auto selected = std::string{};
+        if(group != setup.call_mappings().end()) {
+          if(const auto it = group->second.find(field);
+             it != group->second.end())
+            selected = it->second;
+        }
+        if(ImGui::BeginCombo("##call_mapping",
+                             selected.empty() ? "Select a field"
+                                              : selected.c_str())) {
+          if(ImGui::Selectable("Select a field", selected.empty()) &&
+             group != setup.call_mappings().end()) {
+            group->second.erase(field);
+            if(group->second.empty())
+              setup.call_mappings().erase(group);
+          }
+          for(const auto& name : call->fields_for(tag)) {
+            if(ImGui::Selectable(name.c_str(), selected == name))
+              setup.call_mappings()[tag][field] = name;
+          }
+          ImGui::EndCombo();
+        }
         ImGui::PopID();
-        if(column.empty())
-          setup.call_mappings().erase(field);
-        else
-          setup.call_mappings()[field] = std::move(column);
+        ImGui::PopID();
       }
     }
     self.render_inputs(setup);

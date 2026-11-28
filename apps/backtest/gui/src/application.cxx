@@ -262,10 +262,29 @@ public:
     }
 
     try {
-      const auto effect = self.command_executor_.execute(app_state);
+      self.command_executor_.execute(app_state);
+    } catch(const std::exception& e) {
+      alert_messages.push_back(std::format("Error: {}", e.what()));
+    }
+
+    try {
+      const auto effect = self.command_executor_.last_effect();
       if(effect == ExecutionEffect::ApplicationReplaced) {
         const auto& settings = app_state.imgui_ini_settings();
         ImGui::LoadIniSettingsFromMemory(settings.c_str(), settings.size());
+      }
+      if(effect == ExecutionEffect::CallsChanged) {
+        const auto& affected =
+         self.command_executor_.affected_call_portfolios();
+        for(const auto handle : affected) {
+          self.running_portfolios_.erase(handle);
+          self.portfolio_execution_statuses_.erase(handle);
+        }
+        if(std::ranges::find(affected, app_state.selected_portfolio_handle()) !=
+           affected.end())
+          self.backtest_chart_window_.invalidate_results();
+        for(const auto handle : affected)
+          self.recreate_portfolio_runner(app_state, handle);
       }
       if(effect == ExecutionEffect::DocumentChanged ||
           effect == ExecutionEffect::ApplicationReplaced) {
@@ -359,7 +378,7 @@ private:
             return backtest::BacktestRunner::PositionRule::SignalOrder{
              node_to_erased_method<backtest::BacktestMethodContext>(
               order.price(), input_context),
-             order.delay()};
+             order.asset_lookback()};
           };
          auto signal_exits =
           std::vector<backtest::BacktestRunner::PositionRule::SignalExitRule>{};
@@ -394,10 +413,8 @@ private:
             stop_loss.reduce());
          }
          auto rule = backtest::BacktestRunner::PositionRule{
-          position.entry().entry_source() == backtest::EntrySource::Call
-           ? backtest::StrategyMethod{BooleanMethod<false>{}}
-           : node_to_erased_method<backtest::BacktestMethodContext>(
-              position.entry().signal(), input_context),
+          node_to_erased_method<backtest::BacktestMethodContext>(
+           position.entry().signal(), input_context),
           std::move(signal_exits),
           node_to_erased_method<backtest::BacktestMethodContext>(
            position.pyramiding().signal(), input_context),
@@ -414,12 +431,12 @@ private:
           position.exits_activation(),
           position.stop_losses_activation(),
           position.take_profits_activation(),
-          position.pyramiding().retrigger(),
-          position.entry().entry_source()};
+          position.pyramiding().retrigger()};
          const auto& entry = position.entry();
          auto order = compile_order(entry);
-         rule.configure_entry(
-          std::move(order.price), order.delay, entry.price_exits_start());
+         rule.configure_entry(std::move(order.price),
+                              order.asset_lookback,
+                              entry.price_exits_start());
          return rule;
        };
 
@@ -438,12 +455,15 @@ private:
          system.strategy_performance(),
        std::move(entry_filter),
        alternate_activation);
-      if(calls) {
+      runner_setups.back().asset_only_signals =
+       backtest::strategy_signal_has_only_asset_inputs(*strategy_ptr);
+      const auto& call_requirements =
+       app_state.call_requirements(setup.strategy_handle());
+      if(calls && !call_requirements.tags.empty()) {
         runner_setups.back().calls =
          calls->values.at(strategy_index).at(asset_index);
         runner_setups.back().call_table_name =
-         app_state.get_call(system.call_handle()).name;
-        runner_setups.back().entry_priority = system.entry_priority();
+         app_state.get_call_if_present(system.call_handle())->name();
       }
     }
 

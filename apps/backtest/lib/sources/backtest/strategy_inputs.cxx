@@ -18,12 +18,18 @@ import :position_node;
 import :strategy;
 import :stop_target_price_node;
 
+export namespace pludux::backtest {
+using CallFieldRequirement = std::pair<std::string, std::string>;
+}
+
 namespace pludux::backtest {
 namespace {
 
 struct StrategyDeclarations {
   std::vector<NumericInputNode> inputs;
-  std::vector<std::string> call_fields;
+  std::vector<CallFieldRequirement> call_fields;
+  std::vector<std::string> call_tags;
+  bool uses_runtime_context{};
   std::vector<ExternFieldNode> external_fields;
 };
 
@@ -36,13 +42,22 @@ void collect_declarations(const NumericInputNode& node,
   declarations.inputs.push_back(node);
 }
 
+void collect_declarations(const CallMatchesNode& node,
+                          StrategyDeclarations& declarations)
+{
+  auto& tags = declarations.call_tags;
+  if(std::ranges::find(tags, node.tag) == tags.end())
+    tags.push_back(node.tag);
+}
+
 void collect_declarations(const CallNode& node,
                           StrategyDeclarations& declarations)
 {
+  collect_declarations(CallMatchesNode{node.tag()}, declarations);
   auto& fields = declarations.call_fields;
-  if(std::ranges::find(fields, node.field()) == fields.end()) {
-    fields.push_back(node.field());
-  }
+  auto field = CallFieldRequirement{node.tag(), node.field()};
+  if(std::ranges::find(fields, field) == fields.end())
+    fields.push_back(std::move(field));
 }
 
 void collect_declarations(const auto&, StrategyDeclarations&)
@@ -387,6 +402,7 @@ void collect_declarations(const ErasedNode<BacktestMethodContext>& node,
   }
 
   PLUDUX_COLLECT_IF_NODE(CallNode)
+  PLUDUX_COLLECT_IF_NODE(CallMatchesNode)
   PLUDUX_COLLECT_IF_NODE(ExternFieldNode)
   PLUDUX_COLLECT_IF_NODE(NumericInputNode)
   PLUDUX_COLLECT_IF_NODE(ValueNode)
@@ -452,6 +468,17 @@ void collect_declarations(const ErasedNode<BacktestMethodContext>& node,
   PLUDUX_COLLECT_IF_NODE(MinNode<BacktestMethodContext>)
   PLUDUX_COLLECT_IF_NODE(PositivePartNode<BacktestMethodContext>)
   PLUDUX_COLLECT_IF_NODE(NegativePartNode<BacktestMethodContext>)
+  if(node_cast<RiskDistancePercentNode<BacktestMethodContext>>(node) ||
+     node_cast<SlAmountNode<BacktestMethodContext>>(node) ||
+     node_cast<TpAmountNode<BacktestMethodContext>>(node) ||
+     node_cast<SlPercentNode<BacktestMethodContext>>(node) ||
+     node_cast<TpPercentNode<BacktestMethodContext>>(node) ||
+     node_cast<SlAtrNode<BacktestMethodContext>>(node) ||
+     node_cast<TpAtrNode<BacktestMethodContext>>(node) ||
+     node_cast<TpRMultipleNode<BacktestMethodContext>>(node) ||
+     node_cast<PositionRMultipleNode<BacktestMethodContext>>(node))
+    declarations.uses_runtime_context = true;
+
   PLUDUX_COLLECT_IF_NODE(RiskDistanceAmountNode<BacktestMethodContext>)
   PLUDUX_COLLECT_IF_NODE(RiskDistancePercentNode<BacktestMethodContext>)
   PLUDUX_COLLECT_IF_NODE(RiskDistanceAtrNode<BacktestMethodContext>)
@@ -465,6 +492,7 @@ void collect_declarations(const ErasedNode<BacktestMethodContext>& node,
   PLUDUX_COLLECT_IF_NODE(PositionRMultipleNode<BacktestMethodContext>)
 
 #undef PLUDUX_COLLECT_IF_NODE
+  declarations.uses_runtime_context = true;
 }
 
 auto collect_declarations(const Strategy& strategy) -> StrategyDeclarations
@@ -477,10 +505,8 @@ auto collect_declarations(const Strategy& strategy) -> StrategyDeclarations
 
   const auto collect_from_position =
    [&declarations](const Strategy::Position& position) {
-     if(position.entry().entry_source() == EntrySource::Signal) {
-       collect_declarations(position.entry().signal(), declarations);
-       collect_declarations(position.entry().price(), declarations);
-     }
+     collect_declarations(position.entry().signal(), declarations);
+     collect_declarations(position.entry().price(), declarations);
      for(const auto& exit : position.exits()) {
        if(exit.enabled()) {
          collect_declarations(exit.signal(), declarations);
@@ -519,10 +545,35 @@ auto collect_strategy_inputs(const Strategy& strategy)
   return collect_declarations(strategy).inputs;
 }
 
-auto collect_strategy_call_fields(const Strategy& strategy)
- -> std::vector<std::string>
+struct StrategyCallRequirements {
+  std::vector<std::string> tags;
+  std::vector<CallFieldRequirement> fields;
+};
+
+auto collect_strategy_call_requirements(const Strategy& strategy)
+ -> StrategyCallRequirements
 {
-  return collect_declarations(strategy).call_fields;
+  auto declarations = collect_declarations(strategy);
+  return {std::move(declarations.call_tags),
+          std::move(declarations.call_fields)};
+}
+
+bool strategy_signal_has_only_asset_inputs(const Strategy& strategy)
+{
+  auto declarations = StrategyDeclarations{};
+  for(const auto& [_, node] : strategy.series_nodes())
+    collect_declarations(node, declarations);
+  for(const auto* position :
+      {&strategy.long_position(), &strategy.short_position()}) {
+    collect_declarations(position->entry().signal(), declarations);
+    collect_declarations(position->pyramiding().signal(), declarations);
+    for(const auto& exit : position->exits()) {
+      if(exit.enabled())
+        collect_declarations(exit.signal(), declarations);
+    }
+  }
+  return !declarations.uses_runtime_context && declarations.call_tags.empty() &&
+         declarations.external_fields.empty();
 }
 
 auto collect_strategy_external_fields(const Strategy& strategy)

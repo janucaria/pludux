@@ -3,6 +3,7 @@ module;
 #include <algorithm>
 #include <cstddef>
 #include <ranges>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -13,6 +14,18 @@ import pludux.backtest;
 export namespace pludux::apps {
 
 class DocumentState {
+  auto other_handles() const noexcept
+  {
+    return std::tie(portfolio_handles_,
+                    system_handles_,
+                    asset_handles_,
+                    watchlist_handles_,
+                    strategy_handles_,
+                    market_handles_,
+                    broker_handles_,
+                    profile_handles_);
+  }
+
 public:
   DocumentState() = default;
 
@@ -37,7 +50,12 @@ public:
   {
   }
 
-  auto operator==(const DocumentState&) const noexcept -> bool = default;
+  bool operator==(const DocumentState&) const noexcept = default;
+
+  bool same_other_handles(const DocumentState& other) const noexcept
+  {
+    return other_handles() == other.other_handles();
+  }
 
 #define PLUDUX_DOCUMENT_STATE_HANDLES(Resource, resource)                     \
   auto resource##_handles(this const DocumentState& self) noexcept            \

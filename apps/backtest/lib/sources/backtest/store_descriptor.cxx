@@ -11,12 +11,12 @@ import :system;
 import :portfolio;
 import :portfolio_results;
 import :asset;
-import :calls;
 import :watchlist;
 import :strategy;
 import :market;
 import :broker;
 import :profile;
+import :calls;
 
 import :store_handle;
 import :store_data_resolver;
@@ -41,7 +41,7 @@ public:
    StoreDataResolver<Profile, ProfileStoreHandle> profile_store_data_resolver,
    StoreDataResolver<PortfolioResults, PortfolioStoreHandle>
     portfolio_results_store_data_resolver,
-   StoreDataResolver<CallTable, CallStoreHandle> call_resolver = {})
+   StoreDataResolver<Call, CallStoreHandle> call_resolver = {})
   : system_store_data_resolver_{std::move(system_store_data_resolver)}
   , portfolio_store_data_resolver_{std::move(portfolio_store_data_resolver)}
   , asset_store_data_resolver_{std::move(asset_store_data_resolver)}
@@ -188,7 +188,7 @@ private:
 
   StoreDataResolver<PortfolioResults, PortfolioStoreHandle>
    portfolio_results_store_data_resolver_;
-  StoreDataResolver<CallTable, CallStoreHandle> call_resolver_;
+  StoreDataResolver<Call, CallStoreHandle> call_resolver_;
 };
 
 } // namespace pludux::backtest

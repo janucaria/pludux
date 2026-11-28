@@ -93,12 +93,10 @@ For a fresh initial entry, Pludux processes the request in this order.
 Pyramids use the frozen unit size of the actual position. They join the same
 Portfolio ranking, capacity, and cash checks as initial orders.
 
-Call entries use the open-price phase and join the same ranking and admission
-as other open-price requests. **Entry Priority** applies to opposing entries
-from the same setup at the same open. The Portfolio comparators then rank
-requests using their regular rules. A Call's sizing and fill use the open
-price, with Market quantity rules and Broker fees applied as usual.
-[Call entries](execution.md#call-entries)
+An entry triggered by a Call uses its Strategy's Price and Asset Lookback.
+It joins ranking at the corresponding execution point under the same Market,
+Broker, and admission rules as other entries. Opposing signals from one setup
+at the same open follow the usual Strategy entry order. [Call entries](execution.md#call-entries)
 
 ### Entry comparator data
 
@@ -124,7 +122,7 @@ At the close, a comparator can read the completed current candle. At the open
 or an intrabar touch, it reads the previous completed candle. Use Requested
 Order Price to compare executable fill prices at any point. Custom signal
 orders have their own rules for reading the execution candle.
-[Signal prices and delays](execution.md#signal-prices-and-delays)
+[Signal prices and Asset Lookback](execution.md#signal-prices-and-asset-lookback)
 
 A direction-adjusted strength comparator can rank historical price movement in
 units of the order's risk distance:
@@ -167,8 +165,7 @@ For every timestamp, Pludux executes these phases.
    and custom entries, signal exits, and pyramids at their modeled touches.
 4. Apply close-price signal exits.
 5. Rank and process close-price entries and pyramids.
-6. Record completed signal results for later real candles on each Asset.
-7. Mark all positions to market and append the Portfolio result.
+6. Mark all positions to market and append the Portfolio result.
 
 With intrabar signal prices, Pludux aligns corresponding legs of each Asset's
 modeled path and orders events by progress along each leg. At each point it
@@ -177,7 +174,7 @@ Current Bar protective orders from their fills. This provides an execution
 order for candles that lack intrabar timestamps. [Intrabar Path](execution.md#intrabar-path)
 
 Capital released by an exit is available to later entries at the same
-timestamp. Signal delays count real candles on the backtest's own Asset.
+timestamp. Asset Lookback counts real candles on the backtest's own Asset.
 
 ## Union Timeline and Missing Bars
 
@@ -197,9 +194,10 @@ backtest stale. Before its first price, a backtest is unavailable.
 
 Pludux never manufactures candles to fill missing timestamps.
 
-A Call is evaluated at its Asset's matching candle open. The Calls table adds
-no timestamps to the Portfolio clock. A row without a matching candle leaves
-the union timeline unchanged. [Calls resource and mapping rules](resources-and-workflows.md#calls)
+Call signals check the selected Call for a record with the requested tag at a
+real candle's exact Asset and Datetime. The Portfolio clock remains the union
+of real Asset candles, including when a Call contains unmatched records.
+[Calls resource and mapping rules](resources-and-workflows.md#calls)
 
 ## Results and Charts
 

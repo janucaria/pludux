@@ -791,7 +791,11 @@ auto pludux_tag_invoke(EvaluateSeriesMethod,
                        AssetSnapshot asset_snapshot,
                        auto context) noexcept -> double
 {
-  return asset_snapshot.open();
+  if constexpr(requires { context.open_value(asset_snapshot); }) {
+    return context.open_value(asset_snapshot);
+  } else {
+    return asset_snapshot.open();
+  }
 }
 
 auto pludux_tag_invoke(EvaluateSeriesMethod,
@@ -904,8 +908,8 @@ auto pludux_tag_invoke(EvaluateSeriesMethod,
   if constexpr(std::is_same_v<std::monostate, decltype(context)>) {
     return std::numeric_limits<double>::quiet_NaN();
   } else {
-    if constexpr(requires { context.has_bound_call(); }) {
-      if(context.has_bound_call())
+    if constexpr(requires { context.evaluate_series_inline(asset_snapshot); }) {
+      if(context.evaluate_series_inline(asset_snapshot))
         return context.call_series_method(method.name(), asset_snapshot);
     }
     const auto result_index = asset_snapshot.index();
@@ -1094,10 +1098,18 @@ auto pludux_tag_invoke(EvaluateSeriesMethod,
                        AssetSnapshot asset_snapshot,
                        auto context) noexcept -> double
 {
-  return std::ranges::all_of(
-   method.conditions(), [&asset_snapshot, &context](const auto& method) {
-     return evaluate_signal_method(method, asset_snapshot, context);
-   });
+  if constexpr(requires {
+                 context.evaluate_conditions(
+                  method.conditions(), asset_snapshot, true);
+               }) {
+    return context.evaluate_conditions(
+     method.conditions(), asset_snapshot, true);
+  } else {
+    return std::ranges::all_of(
+     method.conditions(), [&asset_snapshot, &context](const auto& method) {
+       return evaluate_signal_method(method, asset_snapshot, context);
+     });
+  }
 }
 
 // AnyOf
@@ -1107,10 +1119,18 @@ auto pludux_tag_invoke(EvaluateSeriesMethod,
                        AssetSnapshot asset_snapshot,
                        auto context) noexcept -> double
 {
-  return std::ranges::any_of(
-   method.conditions(), [&asset_snapshot, &context](const auto& method) {
-     return evaluate_signal_method(method, asset_snapshot, context);
-   });
+  if constexpr(requires {
+                 context.evaluate_conditions(
+                  method.conditions(), asset_snapshot, false);
+               }) {
+    return context.evaluate_conditions(
+     method.conditions(), asset_snapshot, false);
+  } else {
+    return std::ranges::any_of(
+     method.conditions(), [&asset_snapshot, &context](const auto& method) {
+       return evaluate_signal_method(method, asset_snapshot, context);
+     });
+  }
 }
 
 // Crossover
@@ -1182,12 +1202,24 @@ auto pludux_tag_invoke(
  AssetSnapshot asset_snapshot,
  auto context) noexcept -> double
 {
-  const auto first_result =
-   evaluate_signal_method(method.first_condition(), asset_snapshot, context);
-  const auto second_result =
-   evaluate_signal_method(method.second_condition(), asset_snapshot, context);
+  if constexpr(requires {
+                 context.evaluate_binary_condition(TOperation{},
+                                                   method.first_condition(),
+                                                   method.second_condition(),
+                                                   asset_snapshot);
+               }) {
+    return context.evaluate_binary_condition(TOperation{},
+                                             method.first_condition(),
+                                             method.second_condition(),
+                                             asset_snapshot);
+  } else {
+    const auto first_result =
+     evaluate_signal_method(method.first_condition(), asset_snapshot, context);
+    const auto second_result =
+     evaluate_signal_method(method.second_condition(), asset_snapshot, context);
 
-  return TOperation{}(first_result, second_result);
+    return TOperation{}(first_result, second_result);
+  }
 }
 
 // Unary Logical (Not)

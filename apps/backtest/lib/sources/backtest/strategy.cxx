@@ -29,9 +29,10 @@ class Strategy {
 public:
   class SignalOrder {
   public:
-    SignalOrder(StrategyNode price = OpenNode{}, std::uint32_t delay = 1)
+    SignalOrder(StrategyNode price = OpenNode{},
+                std::uint32_t asset_lookback = 1)
     : price_{std::move(price)}
-    , delay_{delay}
+    , asset_lookback_{asset_lookback}
     {
     }
 
@@ -47,19 +48,19 @@ public:
       price_ = std::move(value);
     }
 
-    auto delay() const noexcept -> std::uint32_t
+    auto asset_lookback() const noexcept -> std::uint32_t
     {
-      return delay_;
+      return asset_lookback_;
     }
 
-    void delay(std::uint32_t value) noexcept
+    void asset_lookback(std::uint32_t value) noexcept
     {
-      delay_ = value;
+      asset_lookback_ = value;
     }
 
   private:
     StrategyNode price_;
-    std::uint32_t delay_;
+    std::uint32_t asset_lookback_;
   };
 
   class Entry : public SignalOrder {
@@ -68,13 +69,11 @@ public:
 
     Entry(ErasedNode<BacktestMethodContext> signal,
           StrategyNode price = OpenNode{},
-          std::uint32_t delay = 1,
-          PriceExitsStart price_exits_start = PriceExitsStart::CurrentBar,
-          EntrySource source = EntrySource::Signal)
-    : SignalOrder{std::move(price), delay}
+          std::uint32_t asset_lookback = 1,
+          PriceExitsStart price_exits_start = PriceExitsStart::CurrentBar)
+    : SignalOrder{std::move(price), asset_lookback}
     , signal_{std::move(signal)}
     , price_exits_start_{price_exits_start}
-    , source_{source}
     {
     }
 
@@ -102,19 +101,9 @@ public:
       price_exits_start_ = value;
     }
 
-    auto entry_source() const noexcept -> EntrySource
-    {
-      return source_;
-    }
-    void entry_source(EntrySource source) noexcept
-    {
-      source_ = source;
-    }
-
   private:
     ErasedNode<BacktestMethodContext> signal_{FalseNode{}};
     PriceExitsStart price_exits_start_{PriceExitsStart::CurrentBar};
-    EntrySource source_{EntrySource::Signal};
   };
 
   class Exit : public SignalOrder {
@@ -122,9 +111,9 @@ public:
     Exit(bool enabled = false,
          StrategyNode signal = FalseNode{},
          StrategyNode price = OpenNode{},
-         std::uint32_t delay = 1,
+         std::uint32_t asset_lookback = 1,
          double reduce = 1.0)
-    : SignalOrder{std::move(price), delay}
+    : SignalOrder{std::move(price), asset_lookback}
     , enabled_{enabled}
     , signal_{std::move(signal)}
     , reduce_{reduce}

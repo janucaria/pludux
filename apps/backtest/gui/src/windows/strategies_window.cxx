@@ -270,8 +270,10 @@ auto get_default_series_node(const std::string& series_id)
   } else if(series_id == "LOGIC.XOR") {
     return LogicalXorNode<backtest::BacktestMethodContext>{FalseNode{},
                                                            FalseNode{}};
-  } else if(series_id == "OTHER.CALL") {
-    return backtest::CallNode{"field"};
+  } else if(series_id == "CALL.MATCHES") {
+    return backtest::CallMatchesNode{};
+  } else if(series_id == "CALL.FIELD") {
+    return backtest::CallNode{"", "field"};
   } else if(series_id == "INPUT.NUMERIC") {
     return NumericInputNode{"Input"};
   } else if(series_id == "OPERATOR.ADD") {
@@ -613,8 +615,10 @@ auto get_series_node_id(const ErasedNode<backtest::BacktestMethodContext>& node)
     return "OPERATOR.NEGATIVE_PART";
   } else if(node_cast<LookbackNode<backtest::BacktestMethodContext>>(node)) {
     return "OPERATOR.LOOKBACK";
+  } else if(node_cast<backtest::CallMatchesNode>(node)) {
+    return "CALL.MATCHES";
   } else if(node_cast<backtest::CallNode>(node)) {
-    return "OTHER.CALL";
+    return "CALL.FIELD";
   } else if(node_cast<NumericInputNode>(node)) {
     return "INPUT.NUMERIC";
   } else if(node_cast<AllOfNode<backtest::BacktestMethodContext>>(node)) {
@@ -811,8 +815,10 @@ auto get_series_node_title(const std::string& series_id) -> std::string
     return "From Input";
   } else if(series_id == "EXTERN.FIELD") {
     return "External Field";
-  } else if(series_id == "OTHER.CALL") {
-    return "Call";
+  } else if(series_id == "CALL.MATCHES") {
+    return "Call Matches";
+  } else if(series_id == "CALL.FIELD") {
+    return "Call Field";
   } else if(series_id == "OPERATOR.ADD") {
     return "Addition";
   } else if(series_id == "OPERATOR.SUBTRACT") {
@@ -1029,7 +1035,8 @@ auto get_series_node_category(const std::string& series_id) -> std::string
     {"VALUE.CONSTANT", "Custom & Input"},
     {"OPERATOR.LOOKBACK", "Custom & Input"},
     {"INPUT.NUMERIC", "Custom & Input"},
-    {"OTHER.CALL", "Custom & Input"},
+    {"CALL.MATCHES", "Custom & Input"},
+    {"CALL.FIELD", "Custom & Input"},
    };
 
   const auto it = category_by_id.find(series_id);
@@ -1121,7 +1128,8 @@ auto get_series_node_combo_entries() -> const std::vector<ui::ComboEntry>&
      "VALUE.CONSTANT",
      "OPERATOR.LOOKBACK",
      "INPUT.NUMERIC",
-     "OTHER.CALL",
+     "CALL.MATCHES",
+     "CALL.FIELD",
     };
 
     auto result = std::vector<ui::ComboEntry>{};
@@ -1141,8 +1149,10 @@ auto get_series_node_combo_entries() -> const std::vector<ui::ComboEntry>&
 auto get_condition_node_id(
  const ErasedNode<backtest::BacktestMethodContext>& node) -> std::string
 {
+  if(node_cast<backtest::CallMatchesNode>(node))
+    return "CALL.MATCHES";
   if(node_cast<backtest::CallNode>(node))
-    return "OTHER.CALL";
+    return "CALL.FIELD";
   if(node_cast<backtest::ExternFieldNode>(node))
     return "EXTERN.FIELD";
   if(node_cast<AllOfNode<backtest::BacktestMethodContext>>(node)) {
@@ -1187,8 +1197,10 @@ auto get_condition_node_id(
 
 auto get_condition_node_title(const std::string& condition_id) -> std::string
 {
-  if(condition_id == "OTHER.CALL")
-    return "Call";
+  if(condition_id == "CALL.MATCHES")
+    return "Call Matches";
+  if(condition_id == "CALL.FIELD")
+    return "Call Field";
   if(condition_id == "EXTERN.FIELD")
     return "External Field";
   if(condition_id == "LOGIC.ALL_OF") {
@@ -1254,7 +1266,8 @@ auto get_condition_node_category(const std::string& condition_id) -> std::string
     {"LOGIC.XOR", "Logic"},
     {"LOGIC.ALWAYS", "Fixed"},
     {"LOGIC.NEVER", "Fixed"},
-    {"OTHER.CALL", "Custom & Input"},
+    {"CALL.MATCHES", "Custom & Input"},
+    {"CALL.FIELD", "Custom & Input"},
     {"EXTERN.FIELD", "Custom & Input"},
    };
 
@@ -1286,7 +1299,8 @@ auto get_condition_node_combo_entries() -> const std::vector<ui::ComboEntry>&
      "LOGIC.XOR",
      "LOGIC.ALWAYS",
      "LOGIC.NEVER",
-     "OTHER.CALL",
+     "CALL.MATCHES",
+     "CALL.FIELD",
      "EXTERN.FIELD",
     };
 
@@ -1307,8 +1321,10 @@ auto get_condition_node_combo_entries() -> const std::vector<ui::ComboEntry>&
 auto get_default_condition_node(const std::string& condition_id)
  -> ErasedNode<backtest::BacktestMethodContext>
 {
-  if(condition_id == "OTHER.CALL")
-    return backtest::CallNode{"field"};
+  if(condition_id == "CALL.MATCHES")
+    return backtest::CallMatchesNode{};
+  if(condition_id == "CALL.FIELD")
+    return backtest::CallNode{"", "field"};
   if(condition_id == "EXTERN.FIELD")
     return get_default_series_node(condition_id);
   if(condition_id == "LOGIC.ALL_OF") {
@@ -2274,12 +2290,12 @@ private:
     self.render_series_node(price, context);
     ImGui::PopID();
     order.price(std::move(price));
-    auto delay = order.delay();
-    ui::field_label("Delay",
-                    "Number of asset candles to look back for the signal.");
-    if(ui::input_uint32("##delay", delay)) {
-      order.delay(delay);
-    }
+    auto lookback = order.asset_lookback();
+    ui::field_label(
+     "Asset Lookback",
+     "Number of real candles to look back for Asset data in the signal.");
+    if(ui::input_uint32("##asset_lookback", lookback))
+      order.asset_lookback(lookback);
   }
 
   auto render_exit_activation(this const auto&,
@@ -2351,29 +2367,20 @@ private:
     if(ui::collapsible_section("Entry")) {
       ImGui::PushID("entry");
       auto entry = position.entry();
-      int source = entry.entry_source() == backtest::EntrySource::Call ? 1 : 0;
-      if(ImGui::Combo("Entry Source", &source, "Signal\0Call\0"))
-        entry.entry_source(source == 1 ? backtest::EntrySource::Call
-                                       : backtest::EntrySource::Signal);
-      if(entry.entry_source() == backtest::EntrySource::Signal) {
-        auto changed_node = self.render_condition_node(entry.signal(), context);
-        entry.signal(std::move(changed_node));
-        self.render_signal_order(entry, context);
-        auto start =
-         entry.price_exits_start() == backtest::PriceExitsStart::CurrentBar ? 0
-                                                                            : 1;
-        ui::field_label(
-         "Price Exits Start",
-         "When stop losses, trailing stops, and take profits become active.");
-        if(ImGui::Combo(
-            "##price_exits_start", &start, "Current Bar\0Next Bar\0")) {
-          entry.price_exits_start(start == 0
-                                   ? backtest::PriceExitsStart::CurrentBar
-                                   : backtest::PriceExitsStart::NextBar);
-        }
-      } else {
-        ImGui::TextWrapped(
-         "Enter at the matching Call candle open within the mapped bounds.");
+      auto changed_node = self.render_condition_node(entry.signal(), context);
+      entry.signal(std::move(changed_node));
+      self.render_signal_order(entry, context);
+      auto start =
+       entry.price_exits_start() == backtest::PriceExitsStart::CurrentBar ? 0
+                                                                          : 1;
+      ui::field_label(
+       "Price Exits Start",
+       "When stop losses, trailing stops, and take profits become active.");
+      if(ImGui::Combo(
+          "##price_exits_start", &start, "Current Bar\0Next Bar\0")) {
+        entry.price_exits_start(start == 0
+                                 ? backtest::PriceExitsStart::CurrentBar
+                                 : backtest::PriceExitsStart::NextBar);
       }
       position.entry(std::move(entry));
       ImGui::PopID();
@@ -2772,6 +2779,7 @@ private:
                 LookbackNode<backtest::BacktestMethodContext>,
                 NumericInputNode,
                 backtest::CallNode,
+                backtest::CallMatchesNode,
 
                 AllOfNode<backtest::BacktestMethodContext>,
                 AnyOfNode<backtest::BacktestMethodContext>,
@@ -3762,15 +3770,34 @@ private:
   }
 
   void render_series_node_params(this StrategiesWindow&,
+                                 backtest::CallMatchesNode& node,
+                                 WindowContext&)
+  {
+    ui::field_label("Tag", "Leave blank to match untagged Call records.");
+    ImGui::InputText("##call_tag", &node.tag);
+  }
+
+  void render_series_node_params(this StrategiesWindow&,
                                  backtest::CallNode& node,
                                  WindowContext&)
   {
+    auto tag = node.tag();
+    ui::field_label("Tag", "Leave blank to match untagged Call records.");
+    if(ImGui::InputText("##call_tag", &tag))
+      node.tag(std::move(tag));
     auto field = node.field();
     ui::field_label(
      "Call field",
-     "The System maps this field to a Calls column for this setup.");
+     "This setup maps the field to a column in the selected Call.");
     if(ImGui::InputText("##call_field", &field))
       node.field(std::move(field));
+    ui::field_label(
+     "Call record",
+     "Automatic uses the entry record while the position is open. "
+     "Current Candle uses the record for the candle being evaluated.");
+    auto source = static_cast<int>(node.source());
+    if(ImGui::Combo("##call_source", &source, "Automatic\0Current Candle\0"))
+      node.source(static_cast<backtest::CallNode::Source>(source));
     ui::field_label("Number format");
     constexpr const char* formats[] = {
      "Decimal", "Signed Integer", "Unsigned Integer"};
@@ -3911,8 +3938,10 @@ private:
       }
     };
 
-    if(condition_id == "OTHER.CALL")
-      return backtest::CallNode{"field"};
+    if(condition_id == "CALL.MATCHES")
+      return backtest::CallMatchesNode{};
+    if(condition_id == "CALL.FIELD")
+      return backtest::CallNode{"", "field"};
     if(condition_id == "EXTERN.FIELD")
       return get_default_series_node(condition_id);
     if(condition_id == "COMPARISON.EQUAL") {
@@ -4121,9 +4150,18 @@ private:
    const ErasedNode<backtest::BacktestMethodContext>& any_condition,
    WindowContext& context) -> ErasedNode<backtest::BacktestMethodContext>
   {
+    if(const auto* match =
+        node_cast<backtest::CallMatchesNode>(any_condition)) {
+      const auto selection = self.draw_condition_node_combo(any_condition);
+      if(selection != "CALL.MATCHES")
+        return get_default_condition_node(selection);
+      auto edited = *match;
+      self.render_series_node_params(edited, context);
+      return edited;
+    }
     if(const auto* call = node_cast<backtest::CallNode>(any_condition)) {
       const auto selection = self.draw_condition_node_combo(any_condition);
-      if(selection != "OTHER.CALL")
+      if(selection != "CALL.FIELD")
         return get_default_condition_node(selection);
       auto edited = *call;
       self.render_series_node_params(edited, context);

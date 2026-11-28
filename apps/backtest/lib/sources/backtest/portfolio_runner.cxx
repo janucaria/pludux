@@ -81,8 +81,9 @@ public:
                        node_to_erased_method<RequestedOrderMethodContext>(
                         comparator.expression(), conversion_context)});
     }
-    uses_calls_ = std::ranges::any_of(
-     backtests_, [](const auto& run) { return run.runner().uses_calls(); });
+    needs_open_market_ = std::ranges::any_of(backtests_, [](const auto& run) {
+      return run.runner().needs_open_market();
+    });
     uses_intrabar_orders_ =
      std::ranges::any_of(backtests_, [](const auto& run) {
        return run.runner().uses_intrabar_orders();
@@ -145,7 +146,8 @@ public:
       return;
     }
 
-    const auto mark_at_open = self.uses_calls_ || self.uses_intrabar_orders_;
+    const auto mark_at_open =
+     self.needs_open_market_ || self.uses_intrabar_orders_;
     auto active = std::vector<std::size_t>{};
     for(auto index = std::size_t{}; index < self.backtests_.size(); ++index) {
       auto& backtest = self.backtests_[index];
@@ -227,15 +229,16 @@ public:
     };
 
     run_exit_phase([&](BacktestRunner& runner, BacktestResults&) {
-      runner.run_open_exits(!self.uses_intrabar_orders_);
+      runner.run_open_exits();
     });
     const auto run_touch_exits = [&](double progress,
                                      bool include_open = false) {
       run_exit_phase(
-       [&](BacktestRunner& runner, BacktestResults&) {
+       [&](BacktestRunner& runner, BacktestResults& results) {
          runner.run_touch_exits(progress,
                                 runner.current_market_price(),
                                 self.intrabar_path_,
+                                results.strategy_series_results(),
                                 include_open);
        },
        false);
@@ -248,8 +251,8 @@ public:
          results.backtests()[index].strategy_series_results(),
          self.intrabar_path_);
       }
-      run_touch_exits(0.0, true);
     }
+    run_touch_exits(0.0, true);
     run_entry_phase([](BacktestRunner& runner, BacktestResults& result) {
       return runner.discover_open_requested_order(
         result.strategy_series_results());
@@ -409,7 +412,7 @@ private:
   double max_drawdown_{};
   std::size_t total_timestamps_{};
   bool is_failed_{};
-  bool uses_calls_{};
+  bool needs_open_market_{};
   bool uses_intrabar_orders_{};
 
   auto requested_order_precedes(this const PortfolioRunner& self,

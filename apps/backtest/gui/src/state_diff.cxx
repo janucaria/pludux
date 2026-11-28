@@ -32,7 +32,7 @@ public:
             Patch<backtest::Broker> broker_patch,
             Patch<backtest::Profile> profile_patch,
             Patch<backtest::PortfolioResults> portfolio_results_patch,
-            Patch<backtest::CallTable> call_patch)
+            Patch<backtest::Call> call_patch)
   : document_state_{std::move(document_state)}
   , store_descriptor_{std::move(store_descriptor)}
   , system_patch_{std::move(system_patch)}
@@ -51,16 +51,26 @@ public:
   auto empty(this const StateDiff& self,
              const ApplicationState& source_state) noexcept -> bool
   {
-    const auto changed = [](const auto& patch) {
-      return patch.inserted_count() != 0 || patch.deleted_count() != 0;
-    };
     return self.document_state_ == source_state.document_state() &&
-           !changed(self.system_patch_) && !changed(self.portfolio_patch_) &&
-           !changed(self.asset_patch_) && !changed(self.strategy_patch_) &&
-           !changed(self.watchlist_patch_) && !changed(self.market_patch_) &&
-           !changed(self.broker_patch_) && !changed(self.profile_patch_) &&
-           !changed(self.portfolio_results_patch_) &&
-           !changed(self.call_patch_);
+           !self.other_resources_changed() && !changed(self.call_patch_) &&
+           !changed(self.portfolio_results_patch_);
+  }
+
+  bool only_calls_changed(const ApplicationState& source) const noexcept
+  {
+    return document_state_.same_other_handles(source.document_state()) &&
+           !other_resources_changed() &&
+           (changed(call_patch_) || document_state_.call_handles() !=
+                                     source.document_state().call_handles());
+  }
+
+  auto apply_calls(ApplicationState& state) const
+   -> std::vector<backtest::PortfolioStoreHandle>
+  {
+    return state.apply_call_resources(
+     document_state_.call_handles(),
+     store_descriptor_.call_resolver(),
+     call_patch_.apply(state.store().arena().calls()));
   }
 
   auto apply(this const StateDiff& self, const ApplicationState& old_state)
@@ -98,6 +108,19 @@ public:
   }
 
 private:
+  static bool changed(const auto& patch) noexcept
+  {
+    return patch.inserted_count() != 0 || patch.deleted_count() != 0;
+  }
+
+  bool other_resources_changed() const noexcept
+  {
+    return changed(system_patch_) || changed(portfolio_patch_) ||
+           changed(asset_patch_) || changed(strategy_patch_) ||
+           changed(watchlist_patch_) || changed(market_patch_) ||
+           changed(broker_patch_) || changed(profile_patch_);
+  }
+
   DocumentState document_state_;
   backtest::StoreDescriptor store_descriptor_;
 
@@ -110,7 +133,7 @@ private:
   Patch<backtest::Broker> broker_patch_;
   Patch<backtest::Profile> profile_patch_;
   Patch<backtest::PortfolioResults> portfolio_results_patch_;
-  Patch<backtest::CallTable> call_patch_;
+  Patch<backtest::Call> call_patch_;
 };
 
 auto create_state_diff(const ApplicationState& old_state,

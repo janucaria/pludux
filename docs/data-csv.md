@@ -1,6 +1,6 @@
 # CSV Data
 
-Pludux imports market data into **Assets** and dated trade instructions into
+Pludux imports market data into **Assets** and dated, tagged records into
 **Calls** from separate CSV files.
 
 Reimporting a CSV replaces the history of the first Asset with the same
@@ -52,9 +52,17 @@ deduplicate mixed-order rows.
 
 ## Calls CSV
 
-In **Calls**, select **Import CSV** to create a trade-call table from a CSV
-file with a header row. Use the same timestamp convention as the Asset data
-when preparing the CSV. Map the imported table in **Systems**. [Calls resource and mapping rules](resources-and-workflows.md#calls)
+In **Calls**, select **Import New Call** and choose a CSV file with a header
+row. To reimport, select the Call and choose **Replace Records**. Map
+**Datetime** and **Asset**. Optionally map a **Tag** column. Unmapped tags
+and blank Tag cells produce records with an empty Tag.
+
+**Import New Call** starts with every named CSV column outside the Datetime,
+Asset, and Tag mappings selected for each tag, including **Untagged**. Uncheck
+any fields you want to omit. The CSV headers become field names. Use the same
+timestamp convention and Asset names as the market data. Select the resulting
+Call in the **Systems** editor.
+[Calls resource and mapping rules](resources-and-workflows.md#calls)
 
 ### Backtest calls with two stop alternatives
 
@@ -63,32 +71,61 @@ The `SL1 Distance`, `SL2 Distance`, and `TP Distance` columns in this example
 are distances from the fill price, in Asset price units.
 
 ```csv
-Date,Symbol,Side,Entry Low,Entry High,SL1 Distance,SL2 Distance,TP Distance
-2025-01-06,ABC,Long,100,103,4,6,8
-2025-01-07,XYZ,Long,170,172,5,7,10
+Date,Symbol,Tag,Entry Low,Entry High,SL1 Distance,SL2 Distance,TP Distance,Score
+2025-01-06,ABC.csv,Buy,100,103,4,6,8,
+2025-01-06,ABC.csv,Research,,,,,,0
+2025-01-07,XYZ.csv,Buy,170,172,5,7,10,
+2025-01-08,ABC.csv,Sell,,,,,,
 ```
 
-1. Import the CSV in **Calls**. In **Systems**, select the table and map `Date` to
-   Datetime, `Symbol` to Asset, and `Side` to Direction. Map both entry bounds.
-2. Create a long Strategy with **Call** as its entry source. Set a one-R
-   stop. Use Call nodes with field `risk_distance` for the risk amount and
-   field `target_distance` for the take-profit amount. The JSON below defines
-   these rules.
-3. Select the Strategy in the System's Main setup. Map `risk_distance` to
-   `SL1 Distance` and `target_distance` to `TP Distance`. Run the Portfolio.
-   To compare the alternative stop, map `risk_distance` to `SL2 Distance`
-   and rerun with the same Portfolio settings.
+1. Import the CSV as a named Call. Map `Date` to Datetime, `Symbol` to Asset, and
+   `Tag` to Tag. Uncheck fields so `Buy` keeps both bounds and all three
+   distances, `Research` keeps `Score`, and `Sell` has no fields.
+2. Import the long Strategy below. Its Signal checks for a `Buy` record and
+   compares the candle open with both mapped bounds. Price is **Open** with
+   **Asset Lookback** 0. The Strategy sets a one-R stop and uses a mapped
+   take-profit distance.
+3. In **Systems**, select the Call and choose the Strategy in Main. Under
+   the `Buy` tag, map `entry_low` and `entry_high` to `Entry Low` and `Entry
+   High`, `risk_distance` to `SL1 Distance`, and `target_distance` to `TP
+   Distance`. Run the Portfolio. To compare the alternative stop, map
+   `risk_distance` to `SL2 Distance` and rerun with the same Portfolio settings.
 
 ```json
 {
   "version": 1,
   "positions": {
     "long": {
-      "entry": { "source": "CALL" },
+      "entry": {
+        "signal": {
+          "method": "LOGIC.ALL_OF",
+          "params": {
+            "items": [
+              { "method": "CALL.MATCHES", "params": { "tag": "Buy" } },
+              {
+                "method": "COMPARISON.GREATER_EQUAL",
+                "params": {
+                  "target": "MARKET_DATA.OPEN",
+                  "threshold": { "method": "CALL.FIELD", "params": { "tag": "Buy", "field": "entry_low" } }
+                }
+              },
+              {
+                "method": "COMPARISON.LESS_EQUAL",
+                "params": {
+                  "target": "MARKET_DATA.OPEN",
+                  "threshold": { "method": "CALL.FIELD", "params": { "tag": "Buy", "field": "entry_high" } }
+                }
+              }
+            ]
+          }
+        },
+        "price": "MARKET_DATA.OPEN",
+        "assetLookback": 0
+      },
       "riskDistance": {
         "method": "RISK_DISTANCE.AMOUNT",
         "params": {
-          "amount": { "method": "OTHER.CALL", "params": { "field": "risk_distance" } }
+          "amount": { "method": "CALL.FIELD", "params": { "tag": "Buy", "field": "risk_distance" } }
         }
       },
       "stopLosses": {
@@ -100,7 +137,7 @@ Date,Symbol,Side,Entry Low,Entry High,SL1 Distance,SL2 Distance,TP Distance
           "targetPrice": {
             "method": "TAKE_PROFIT.AMOUNT",
             "params": {
-              "amount": { "method": "OTHER.CALL", "params": { "field": "target_distance" } }
+              "amount": { "method": "CALL.FIELD", "params": { "tag": "Buy", "field": "target_distance" } }
             }
           }
         }]
@@ -112,9 +149,31 @@ Date,Symbol,Side,Entry Low,Entry High,SL1 Distance,SL2 Distance,TP Distance
 ```
 
 If `ABC.csv` opens at 101 on January 6 and the Portfolio admits the order,
-entry is at 101, with a stop at 97 and a target at 109. If `XYZ.csv` opens at
-174 on January 7, its Call is skipped. Trading through the range later in the
-same candle does not create an entry. [Call entries](execution.md#call-entries)
+entry is at 101, with a stop at 97 and a target at 109. An `XYZ.csv` open of
+174 on January 7 fails the Signal's upper bound. The Strategy checks the
+range at the open. [Call entries](execution.md#call-entries)
+
+### Close a position from a later Call
+
+Use the `Sell` tag in the CSV to close the position. This rule needs only the
+tag match, so the `Sell` record can have zero fields. Add the rule to
+`positions.long.exits.rules`.
+
+```json
+{
+  "enabled": true,
+  "signal": { "method": "CALL.MATCHES", "params": { "tag": "Sell" } },
+  "price": "MARKET_DATA.CLOSE",
+  "assetLookback": 0,
+  "reduce": 1
+}
+```
+
+If `ABC.csv` still has an open long position on January 8, the rule closes it
+at that candle's close. The stop and target rules use **Automatic** to read
+the original `Buy` record while the position is open. To use a field from
+the later `Sell` record in the exit Signal, map it in the setup and select
+**Current Candle** as the field source. [Call Record values](nodes.md#call-record-values)
 
 ## Related docs
 
