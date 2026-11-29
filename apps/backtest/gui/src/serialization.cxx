@@ -954,7 +954,9 @@ struct json_traits<Json, pludux::AssetData> {
       auto data = std::vector<double>{};
       if(json.contains("data")) {
         for(const auto& item : json.at("data").array_range()) {
-          data.push_back(strict_as<double>(item));
+          data.push_back(item.is_null()
+                          ? std::numeric_limits<double>::quiet_NaN()
+                          : strict_as<double>(item));
         }
       }
 
@@ -1077,11 +1079,26 @@ struct json_traits<Json, pludux::backtest::Watchlist> {
   {
     try {
       const auto defaults = value_type{};
+      using namespace pludux::backtest;
+      auto events = std::vector<WatchlistEvent>{};
+      if(json.contains("events")) {
+        for(const auto& event : json.at("events").array_range()) {
+          const auto action = strict_as<std::string>(event.at("action"));
+          if(action != "add" && action != "remove") {
+            throw std::invalid_argument{"Invalid Watchlist event action"};
+          }
+          events.push_back({strict_as<double>(event.at("datetime")),
+                            event.at("asset").template as<AssetStoreHandle>(),
+                            action == "add" ? WatchlistEventAction::Add
+                                            : WatchlistEventAction::Remove});
+        }
+      }
       return result_type{value_type{
        value_or<std::string>(json, "name", defaults.name()),
        json.contains("assets")
-        ? vector_from_json<pludux::backtest::AssetStoreHandle>(json.at("assets"))
-        : defaults.asset_handles()}};
+        ? vector_from_json<AssetStoreHandle>(json.at("assets"))
+        : defaults.asset_handles(),
+       std::move(events)}};
     } catch(...) {
       return conversion_failed<value_type>();
     }
@@ -1094,6 +1111,19 @@ struct json_traits<Json, pludux::backtest::Watchlist> {
     auto json = Json{};
     json["name"] = watchlist.name();
     json["assets"] = vector_to_json<Json>(aset, watchlist.asset_handles());
+    if(!watchlist.events().empty()) {
+      auto events = typename Json::array();
+      for(const auto& event : watchlist.events()) {
+        auto row = Json{};
+        row["datetime"] = event.datetime;
+        set_json(row, aset, "asset", event.asset_handle);
+        row["action"] = event.action == pludux::backtest::WatchlistEventAction::Add
+                         ? "add"
+                         : "remove";
+        events.push_back(std::move(row));
+      }
+      json["events"] = std::move(events);
+    }
     return json;
   }
 };

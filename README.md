@@ -29,7 +29,7 @@ Pludux uses the following resources and results.
   ordered alternate setups. Each setup selects a Strategy, supplies input
   overrides, and has its own Entry Filter. Each alternate also has an
   activation rule.
-- **Watchlist**: an ordered set of Assets used by a System
+- **Watchlist**: an ordered list of Initial Assets and dated membership changes used by a System
 - **Asset**: market data and field mapping
 - **Calls**: named resources containing Call Records with an Asset, Datetime,
   optional Tag, and numeric fields. A System can select one Call and map its

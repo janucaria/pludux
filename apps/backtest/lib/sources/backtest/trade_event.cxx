@@ -25,7 +25,8 @@ public:
     take_profit,
     rejected_maximum_open_trades,
     rejected_maximum_combined_layers,
-    rejected_insufficient_cash
+    rejected_insufficient_cash,
+    watchlist_removal
   };
 
   TradeEvent() = default;
@@ -247,7 +248,7 @@ public:
   auto is_exit(this const TradeEvent& self) noexcept -> bool
   {
     return self.type_ == Type::exit_signal || self.type_ == Type::stop_loss ||
-           self.type_ == Type::take_profit;
+           self.type_ == Type::take_profit || self.type_ == Type::watchlist_removal;
   }
 
   auto is_rejected(this const TradeEvent& self) noexcept -> bool

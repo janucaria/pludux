@@ -301,6 +301,8 @@ public:
         return TradeEvent::Type::stop_loss;
       case TradeExit::Reason::take_profit:
         return TradeEvent::Type::take_profit;
+      case TradeExit::Reason::watchlist_removal:
+        return TradeEvent::Type::watchlist_removal;
       case TradeExit::Reason::signal:
       default:
         return TradeEvent::Type::exit_signal;

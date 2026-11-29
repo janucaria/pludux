@@ -818,8 +818,16 @@ public:
      static_cast<std::time_t>(asset_snapshot.datetime());
     const auto mark_price =
      mark_at_open ? asset_snapshot.open() : asset_snapshot.close();
+    self.active_market_price_ = mark_price;
+    const auto execution_mark = self.watchlist_exit_required_ &&
+                                 !usable_trade_price(mark_price)
+                                ? self.last_execution_mark_
+                                : mark_price;
+    if(usable_trade_price(execution_mark)) {
+      self.last_execution_mark_ = execution_mark;
+    }
     self.execution_session_.begin_market_bar(
-     market_timestamp, mark_price, asset_snapshot.lookback());
+     market_timestamp, execution_mark, asset_snapshot.lookback());
     for(auto index = std::size_t{}; index < self.strategy_count(); ++index) {
       self.activate_strategy(index);
       self.strategy_trade_session_.begin_market_bar(
@@ -840,22 +848,78 @@ public:
 
   void mark_bar_close(this BacktestRunner& self)
   {
-    self.mark_bar_price(self.active_snapshot_->close());
+    const auto close = self.active_snapshot_->close();
+    self.mark_bar_price(close);
+    if(self.watchlist_exit_required_ && usable_trade_price(close)) {
+      self.execution_session_.market_price(close);
+      self.last_execution_mark_ = close;
+    }
   }
 
   auto current_market_price(this const BacktestRunner& self) noexcept -> double
   {
-    return self.execution_session_.market_price();
+    return self.active_market_price_;
   }
 
   void mark_bar_price(this BacktestRunner& self, double price)
   {
-    self.execution_session_.market_price(price);
+    self.active_market_price_ = price;
+    if(!self.watchlist_exit_required_) {
+      self.execution_session_.market_price(price);
+      if(usable_trade_price(price)) {
+        self.last_execution_mark_ = price;
+      }
+    }
     for(std::size_t index = 0; index < self.strategy_count(); ++index) {
       self.activate_strategy(index);
       self.strategy_trade_session_.market_price(price);
       self.strategy_session_.market_price(price);
     }
+  }
+
+  void watchlist_member(this BacktestRunner& self, bool value) noexcept
+  {
+    self.watchlist_member_ = value;
+  }
+
+  void require_watchlist_exit(this BacktestRunner& self) noexcept
+  {
+    if(self.execution_session_.is_open()) {
+      self.watchlist_exit_required_ = true;
+    }
+  }
+
+  auto watchlist_exit_required(this const BacktestRunner& self) noexcept -> bool
+  {
+    return self.watchlist_exit_required_;
+  }
+
+  void run_watchlist_exit(this BacktestRunner& self, bool at_close)
+  {
+    if(!self.watchlist_exit_required_) {
+      return;
+    }
+    const auto open = self.active_snapshot_->open();
+    const auto price = at_close ? self.active_snapshot_->close() : open;
+    if(!usable_trade_price(price) || (at_close && usable_trade_price(open))) {
+      return;
+    }
+    auto exit = self.make_exit_trade(
+     self.execution_session_.open_position()->position_size(),
+     price,
+     TradeExit::Reason::watchlist_removal,
+     1.0);
+    if(!exit) {
+      return;
+    }
+    self.activate_strategy(self.execution_owner_strategy_index_.value_or(0));
+    self.execution_session_.exit_position(*exit,
+                                          self.broker_.calculate_fee(*exit));
+    self.execution_strategy_trade_id_.reset();
+    self.execution_owner_strategy_index_.reset();
+    self.campaign_unit_quantity_.reset();
+    self.executed_layer_count_ = 0;
+    self.watchlist_exit_required_ = false;
   }
 
   void run_open_exits(this BacktestRunner& self)
@@ -1465,6 +1529,11 @@ private:
     return self.evaluate_entry_signal(rule, candle, context, at_open);
   }
 
+  static auto usable_trade_price(double price) noexcept -> bool
+  {
+    return std::isfinite(price) && price > 0.0;
+  }
+
   static auto first_touch(const IntrabarPrices& prices,
                           double price,
                           double start_progress,
@@ -1472,7 +1541,7 @@ private:
                           bool include_start = true) noexcept
    -> std::optional<SignalTouch>
   {
-    if(!std::isfinite(price)) {
+    if(!usable_trade_price(price)) {
       return std::nullopt;
     }
     if(include_start && start_price == price) {
@@ -1815,10 +1884,14 @@ private:
    InsufficientCashPolicy::Reject};
   bool portfolio_open_trade_capacity_available_{true};
   bool portfolio_combined_layer_capacity_available_{true};
+  bool watchlist_member_{true};
+  bool watchlist_exit_required_{};
 
   BacktestAccountState current_account_state_;
   double other_backtests_reserved_notional_{};
   double other_backtests_unrealized_pnl_{};
+  double active_market_price_{NAN};
+  double last_execution_mark_{NAN};
   std::optional<AssetSnapshot> active_snapshot_;
   std::size_t active_timeline_index_{};
   std::optional<bool> closed_position_is_long_;
@@ -2580,7 +2653,7 @@ private:
 
   void sync_execution_position_state(this BacktestRunner& self)
   {
-    if(!self.execution_strategy_trade_id_ ||
+    if(self.watchlist_exit_required_ || !self.execution_strategy_trade_id_ ||
        !self.strategy_trade_session_.open_position() ||
        !self.execution_session_.open_position()) {
       return;
@@ -2612,8 +2685,9 @@ private:
     self.execution_strategy_trade_id_.reset();
     self.entry_filtered_strategy_trade_id_.reset();
     const auto active_index = self.active_strategy_index_.value_or(0);
-    if(!self.execution_owner_strategy_index_ ||
-       *self.execution_owner_strategy_index_ == active_index) {
+    if(!self.watchlist_exit_required_ &&
+       (!self.execution_owner_strategy_index_ ||
+        *self.execution_owner_strategy_index_ == active_index)) {
       self.campaign_unit_quantity_.reset();
       self.executed_layer_count_ = 0;
       self.execution_owner_strategy_index_.reset();
@@ -2650,7 +2724,7 @@ private:
    std::optional<std::size_t> take_profit_index = std::nullopt,
    std::optional<std::size_t> signal_exit_index = std::nullopt)
   {
-    if(!self.execution_strategy_trade_id_ ||
+    if(self.watchlist_exit_required_ || !self.execution_strategy_trade_id_ ||
        !self.execution_session_.open_position()) {
       return;
     }
@@ -2900,7 +2974,8 @@ private:
                           double open,
                           std::optional<bool>& closed_position_is_long) -> bool
   {
-    if(self.active_timeline_index_ < self.price_exits_start_bar_) {
+    if(!usable_trade_price(open) ||
+       self.active_timeline_index_ < self.price_exits_start_bar_) {
       return false;
     }
     auto filled = false;
@@ -2920,7 +2995,8 @@ private:
                              double end,
                              std::optional<bool>& closed_position_is_long)
   {
-    if(self.active_timeline_index_ < self.price_exits_start_bar_) {
+    if(!usable_trade_price(start) || !usable_trade_price(end) ||
+       self.active_timeline_index_ < self.price_exits_start_bar_) {
       return;
     }
     auto current = start;
@@ -2947,7 +3023,7 @@ private:
                            std::optional<bool>& closed_position_is_long) -> bool
   {
     const auto& position = self.strategy_trade_session_.open_position();
-    if(!position) {
+    if(!position || !usable_trade_price(price)) {
       return false;
     }
     const auto was_long = position->is_long_direction();
@@ -3138,6 +3214,9 @@ private:
                             double current_drawdown_ratio,
                             const EntryCalls& calls = {}) -> bool
   {
+    if(!usable_trade_price(price)) {
+      return false;
+    }
     const auto& rule = is_long ? self.long_position_ : self.short_position_;
     const auto direction =
      is_long ? StrategyDirection::Long : StrategyDirection::Short;
@@ -3161,13 +3240,18 @@ private:
     }
     context.bind_calls(&calls, evaluation_snapshot.index());
     const auto preapproved = self.requested_order_preapproved_ != nullptr;
+    const auto watchlist_blocked =
+     !self.watchlist_member_ || self.watchlist_exit_required_;
     const auto execution_blocked =
      !preapproved &&
-     (!self.entry_admission_open_ || self.execution_session_.is_open());
+     (watchlist_blocked || !self.entry_admission_open_ ||
+      self.execution_session_.is_open());
     const auto alternate_inactive =
      !preapproved && !self.active_setup_execution_eligible();
-    if(!preapproved && !self.strategy_states_.empty() &&
-       (execution_blocked || alternate_inactive)) {
+    if(!preapproved &&
+       (watchlist_blocked ||
+        (!self.strategy_states_.empty() &&
+         (execution_blocked || alternate_inactive)))) {
       sizing_decision.outcome =
        execution_blocked ? PositionSizingDecisionOutcome::ShadowOnly
                          : PositionSizingDecisionOutcome::AlternateInactive;
@@ -3279,7 +3363,8 @@ private:
                                  const AssetSnapshot& evaluation_snapshot,
                                  BacktestMethodContext context) -> bool
   {
-    if(!self.strategy_trade_session_.open_position()) {
+    if(!self.strategy_trade_session_.open_position() ||
+       !usable_trade_price(price)) {
       return false;
     }
     const auto is_long =
@@ -3305,7 +3390,8 @@ private:
          .entry_price = price,
          .outcome = PositionSizingDecisionOutcome::ShadowOnly};
 
-    if(!self.execution_strategy_trade_id_ ||
+    if(!self.watchlist_member_ || self.watchlist_exit_required_ ||
+       !self.execution_strategy_trade_id_ ||
        !self.execution_session_.open_position()) {
       const auto& intent = self.commit_strategy_entry(
        is_long, price, rule, true, evaluation_snapshot, context);

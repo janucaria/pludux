@@ -72,7 +72,7 @@ Sizing methods express different limits:
 At each execution point, the Portfolio processes existing exits before fresh
 orders. Entry and pyramiding Requested Orders at the same point are ranked by
 the Portfolio's ordered comparators. Complete ties resolve by the Portfolio's
-ordered System list, then that System's Watchlist Asset order. Separate
+ordered System list, then that System's active Watchlist Asset order. Separate
 Portfolios do not arbitrate with one another.
 
 For a fresh initial entry, Pludux processes the request in this order.
@@ -154,16 +154,42 @@ New Portfolios allow at most 10 open trades by default. The Portfolio editor
 accepts values of 1 or greater. The underlying configuration also permits 0,
 which rejects every initial entry and can be useful for programmatic scenarios.
 
+## Watchlist Membership
+
+Each Watchlist starts with an ordered list of Initial Assets. Add and Remove
+events change membership on their effective dates, before the first order is
+evaluated for that date. Effective dates use the same local calendar as text
+timestamps in imported Asset data. If a run begins later, earlier events
+establish the starting membership. Remaining members keep their relative
+order, and Assets added on the same date join at the end in event order.
+
+Add makes an Asset eligible for new positions and additions to positions.
+Remove blocks both and takes over any open Portfolio position's exit. Pludux
+closes the full remaining position at the Asset's Open. If Open is `NaN`,
+it uses that candle's Close when the Close phase is reached. If there is no
+candle or neither price is available, Pludux applies the same rule to the next
+real candle. Re-adding the Asset preserves the removal exit for the original
+position. The sale uses normal Broker fees and appears as **Watchlist Removal**.
+
+Pludux applies the removal before Strategy orders at the same execution phase.
+A sale at the Close makes cash available at the Close. Until a sale with a
+missing Open can execute, the last known price is used for valuation.
+
+Each setup's hypothetical trades continue under its Strategy rules throughout
+the Asset's available history. Watchlist events act on Portfolio positions.
+When an Asset rejoins, the System can act on a fresh entry under its normal
+Strategy rules.
+
 ## Synchronized Execution
 
 For every timestamp, Pludux executes these phases.
 
-1. Apply open-price exits for every backtest with a real bar.
+1. Settle any Watchlist removals at the Open, then apply other open-price exits.
 2. Rank and process open-price entries and pyramids, including custom prices
    first touched at the open.
 3. Advance through the Portfolio's Intrabar Path, processing protective exits
    and custom entries, signal exits, and pyramids at their modeled touches.
-4. Apply close-price signal exits.
+4. Settle any Watchlist removal using the Close fallback, then apply close-price signal exits.
 5. Rank and process close-price entries and pyramids.
 6. Mark all positions to market and append the Portfolio result.
 

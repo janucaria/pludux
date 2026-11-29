@@ -27,7 +27,7 @@ export import :store_arena;
 export import :store;
 export import :calls;
 export import :call_csv_import;
-import :table_field_parsing;
+export import :table_field_parsing;
 export import :execution_model;
 export import :intrabar_path;
 export import :asset;

@@ -13,6 +13,8 @@ rename it to `BTC.csv` before importing that file.
 
 - The first column is read as the date/time field.
 - Remaining columns are loaded as numeric series.
+- Use `NaN` in the Open field to mark a missing opening price. A Watchlist
+  removal can use that candle's Close. [Watchlist execution](portfolio-backtesting.md#watchlist-membership)
 - The date column may be a numeric timestamp or one of these exact text forms:
   `YYYY-MM-DD`, `YYYY-MM-DDThh:mm`, or `YYYY-MM-DD hh:mm`, optionally followed
   by `:ss`, a fractional-second suffix, and `Z` or `+hh:mm`/`-hh:mm`.

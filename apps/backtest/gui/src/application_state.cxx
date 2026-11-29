@@ -200,7 +200,7 @@ public:
          append_asset_strategies(backtest::AssetStoreHandle{});
         continue;
       }
-      for(const auto asset_handle : watchlist->asset_handles()) {
+      for(const auto asset_handle : watchlist->all_asset_handles()) {
          append_asset_strategies(asset_handle);
       }
     }
@@ -223,7 +223,7 @@ public:
       if(!watchlist) {
         continue;
       }
-      for(const auto asset_handle : watchlist->asset_handles()) {
+      for(const auto asset_handle : watchlist->all_asset_handles()) {
         if(self.store_.get_asset_if_present(asset_handle)) {
             runs.push_back({system_handle, asset_handle});
         }
@@ -545,8 +545,8 @@ public:
           const auto* watchlist =
            self.store_.get_watchlist_if_present(watchlist_handle);
           if(watchlist &&
-             std::ranges::find(watchlist->asset_handles(), handle) !=
-              watchlist->asset_handles().end()) {
+             std::ranges::find(watchlist->all_asset_handles(), handle) !=
+              watchlist->all_asset_handles().end()) {
             self.reset_watchlist(watchlist_handle);
           }
         }
@@ -570,8 +570,9 @@ public:
           self.document_state_.watchlist_handles()) {
         const auto* watchlist =
          self.store_.get_watchlist_if_present(watchlist_handle);
-        if(watchlist && std::ranges::find(watchlist->asset_handles(), handle) !=
-                         watchlist->asset_handles().end()) {
+        if(watchlist &&
+           std::ranges::find(watchlist->all_asset_handles(), handle) !=
+            watchlist->all_asset_handles().end()) {
           self.reset_watchlist(watchlist_handle);
         }
       }
@@ -1216,7 +1217,7 @@ public:
      self.get_watchlist_if_present(system.watchlist_handle());
     if(!watchlist)
       throw std::invalid_argument{"Select a Watchlist for the Call"};
-    for(const auto handle : watchlist->asset_handles()) {
+    for(const auto handle : watchlist->all_asset_handles()) {
       const auto* asset = self.get_asset_if_present(handle);
       if(!asset)
         throw std::invalid_argument{"The Watchlist contains a missing Asset"};
@@ -1333,10 +1334,10 @@ public:
     {
       const auto* watchlist =
        self.get_watchlist_if_present(ready_system.watchlist_handle());
-      if(!watchlist || watchlist->asset_handles().empty()) {
+      if(!watchlist || watchlist->all_asset_handles().empty()) {
         return false;
       }
-      for(const auto asset_handle : watchlist->asset_handles()) {
+      for(const auto asset_handle : watchlist->all_asset_handles()) {
         if(!self.get_asset_if_present(asset_handle)) {
           return false;
         }

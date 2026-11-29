@@ -6,7 +6,7 @@ Pludux stores reusable resources. A Backtest records a System × Asset run.
 | --- | --- | --- |
 | Asset | Name, OHLCV mapping, timestamped numeric history | Watchlist and System references |
 | Call | Name and records containing Asset, Datetime, Tag, and numeric fields | Systems that select the Call |
-| Watchlist | Ordered, duplicate-free Assets | System |
+| Watchlist | Ordered Initial Assets and dated Add and Remove events | System |
 | Strategy | Inputs and defaults, series, long/short rules, execution path, plots | Main and alternate setups |
 | Profile | Sizing, drawdown adjustment, insufficient-cash policy | System |
 | System | Watchlist, Profile, Main setup, ordered alternate setups, performance settings, Calls mappings, external Asset bindings | Portfolio |
@@ -21,7 +21,7 @@ resource leaves its owner incomplete until the reference is repaired.
 ## Recommended workflow
 
 1. Import Assets from CSV and verify OHLCV mapping.
-2. Put Assets into a Watchlist in deterministic order.
+2. Set the Watchlist's Initial Assets in order and record any dated membership changes.
 3. Create a Strategy in **Strategies**, or import Strategy JSON.
 4. Create a Profile and select one of its five sizing methods.
 5. Create a System and select its Watchlist and Profile. Choose a Main Strategy,
@@ -43,8 +43,9 @@ The setup's Entry Filter evaluates the theoretical fresh initial Requested
 Order and decides whether it enters Portfolio ranking. The filter can combine
 standard conditions with `STRATEGY_PERFORMANCE.VALUE`. [Node Reference](nodes.md)
 
-A System expands its Watchlist into per-Asset simulations. All its setups use
-the same Profile and Strategy Performance calculation settings. Each setup
+A System expands the Initial Assets and any Assets added later into per-Asset
+simulations. All its setups use the same Profile and Strategy Performance
+calculation settings. Each setup
 maintains its own theoretical trades and performance history for each Asset.
 [Execution and Position Lifecycle](execution.md)
 

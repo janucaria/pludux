@@ -44,7 +44,9 @@ increasing timestamps.
 ### 2) Create a Watchlist
 
 Open **Watchlists** and create a Watchlist that contains the Assets you want to
-test together. The exact item labels follow the current GUI prompt.
+test together. Put the starting members in **Initial Assets**. To change the
+membership during the run, add dated **Add** or **Remove** events. A removal
+closes any open Portfolio position in that Asset. [Watchlist execution](portfolio-backtesting.md#watchlist-membership)
 
 ### 3) Create a Strategy
 

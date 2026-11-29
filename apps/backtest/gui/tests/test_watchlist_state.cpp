@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -22,6 +23,8 @@ using pludux::backtest::Strategy;
 using pludux::backtest::StrategySetup;
 using pludux::backtest::System;
 using pludux::backtest::Watchlist;
+using pludux::backtest::WatchlistEvent;
+using pludux::backtest::WatchlistEventAction;
 
 auto add_strategy(ApplicationState& state, std::string name = "Strategy")
  -> pludux::backtest::StrategyStoreHandle
@@ -553,6 +556,47 @@ TEST(WatchlistState, PersistsWatchlistStoreAndReusableReferences)
   EXPECT_EQ(loaded.get_system(loaded.get_system_handles().front()).main_setup().strategy_handle(),
             loaded.get_strategy_handles().front());
   EXPECT_EQ(loaded.selected_system_handle(), loaded.get_system_handles().front());
+}
+
+TEST(WatchlistState, PersistsDatedEventsAndMissingOpenFromCsv)
+{
+  auto state = ApplicationState{};
+  state.add_asset(Asset{"Initial"});
+  pludux::apps::LoadAssetCsvAction{
+   "Joining.csv",
+   "Date,Open,High,Low,Close,Volume\n100,NaN,112,95,109,1000\n"}(state);
+  const auto handles = state.get_asset_handles();
+  ASSERT_EQ(handles.size(), 2U);
+  const auto events = std::vector<WatchlistEvent>{
+   {100.0, handles[0], WatchlistEventAction::Remove},
+   {100.0, handles[1], WatchlistEventAction::Add}};
+  const auto watchlist =
+   *state.add_watchlist(Watchlist{"Dated", {handles[0]}, events});
+  const auto system =
+   *state.add_system(System{"System",
+                            watchlist,
+                            add_profile(state),
+                            {},
+                            StrategySetup{add_strategy(state)}});
+  auto stream = std::stringstream{};
+  pludux::apps::save_application_state_json(stream, state);
+
+  auto loaded = pludux::apps::load_application_state_json(stream);
+
+  EXPECT_EQ(loaded.get_watchlist(watchlist).events(), events);
+  ASSERT_EQ(loaded.get_asset(handles[1]).size(), 1U);
+  const auto& fields = loaded.get_asset(handles[1]).history().field_data();
+  EXPECT_TRUE(std::isnan(fields.at("Open")[0]));
+  EXPECT_DOUBLE_EQ(fields.at("Close")[0], 109.0);
+  const auto portfolio =
+   Portfolio{"Portfolio", 1'000, {}, {}, 10, 10, {}, {system}};
+  EXPECT_EQ(loaded.expanded_system_strategies(portfolio),
+            (std::vector<pludux::apps::PortfolioStrategyKey>{
+             {{system, handles[0]}, 0}, {{system, handles[1]}, 0}}));
+  EXPECT_TRUE(loaded.is_system_ready(loaded.get_system(system)));
+  ASSERT_TRUE(loaded.remove_asset(handles[1]));
+  EXPECT_FALSE(loaded.is_system_ready(loaded.get_system(system)));
+  EXPECT_EQ(loaded.get_watchlist(watchlist).events(), events);
 }
 
 } // namespace

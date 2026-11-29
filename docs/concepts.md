@@ -12,7 +12,7 @@
   exits, plots, and input defaults.
 - **Profile**: a reusable sizing and capital policy. It defines position sizing,
   drawdown adjustment, and insufficient-cash handling.
-- **Watchlist**: an ordered set of Assets used by a System.
+- **Watchlist**: an ordered set of Initial Assets and dated membership changes used by a System.
 - **Asset**: market data and its field mapping.
 - **Calls**: a workspace list of named Call resources. A Call holds records
   keyed by Asset, Datetime, and Tag. A System can select one Call so its

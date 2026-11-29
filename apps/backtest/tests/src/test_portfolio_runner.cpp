@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -1781,6 +1782,272 @@ TEST(PortfolioRunnerTest, ClosingTradeReleasesSlotAtSameTimestamp)
   EXPECT_EQ(exit_event.type(), TradeEvent::Type::exit_signal);
   EXPECT_EQ(entry_event.type(), TradeEvent::Type::entry);
   EXPECT_EQ(exit_event.timestamp(), entry_event.timestamp());
+}
+
+TEST(PortfolioRunnerTest, WatchlistRemovalSettlesAtOpenOrFallsBackToClose)
+{
+  const auto market = Market{"Market", 0.0, 0.0};
+  const auto broker = Broker{"Broker",
+                             {{"Exit fee",
+                               BrokerFee::FeeType::Fixed,
+                               BrokerFee::FeePosition::LongAndShort,
+                               BrokerFee::FeeTrigger::Exit,
+                               2.0}}};
+  const auto profile =
+   Profile{"Profile", PositionSizingNode{FixedQuantityPositionSizing{1.0}}};
+  const auto system = SystemStoreHandle{1, 1};
+  const auto removed = AssetStoreHandle{1, 1};
+  const auto at_open = AssetStoreHandle{2, 1};
+  const auto at_close = AssetStoreHandle{3, 1};
+  const auto opens = make_asset("Open order", {200.0});
+  const auto closes = make_asset("Close order", {200.0});
+  const auto watchlist =
+   Watchlist{"Membership",
+             {removed},
+             {{200.0, removed, WatchlistEventAction::Remove},
+              {200.0, at_open, WatchlistEventAction::Add},
+              {200.0, at_close, WatchlistEventAction::Add}}};
+  const auto long_rule = BacktestRunner::PositionRule{
+   BooleanMethod<true>{},
+   {{true, BooleanMethod<true>{}, SignalOrder{OpenMethod{}, 0}, 1.0}},
+   BooleanMethod<false>{},
+   1,
+   0,
+   ValueMethod{10.0},
+   {{ValueMethod{95.0}, true}},
+   SignalOrder{CloseMethod{}, 0}};
+
+  for(const auto open : {120.0, std::numeric_limits<double>::quiet_NaN()}) {
+    const auto use_close = std::isnan(open);
+    SCOPED_TRACE(use_close ? "Close fallback" : "Open fill");
+    const auto asset = Asset{"Removed",
+                             {{"Datetime", {100.0, 200.0}},
+                              {"Open", {100.0, open}},
+                              {"High", {100.0, 125.0}},
+                              {"Low", {100.0, 90.0}},
+                              {"Close", {100.0, 110.0}},
+                              {"Volume", {0.0, 0.0}}}};
+    const auto open_equity = use_close ? 100.0 : 118.0;
+    auto runner = PortfolioRunner{
+     100.0,
+     10,
+     10,
+     {{system,
+       removed,
+       BacktestRunner{asset, market, broker, profile, {}, long_rule, {}}},
+      {system,
+       at_open,
+       make_price_entry_runner(
+        opens,
+        EqualMethod{EquityMethod{}, ValueMethod{open_equity}},
+        OpenMethod{},
+        0,
+        PriceExitsStart::CurrentBar)},
+      {system,
+       at_close,
+       make_entry_runner(
+        closes, market, broker, profile, InsufficientCashPolicy::Reject)}},
+     {},
+     IntrabarPath::CandleDirection,
+     {{system, watchlist}}};
+    auto results = PortfolioResults{};
+
+    ASSERT_EQ(runner.run_batch(results, 2), 2U);
+
+    const auto& timeline = results.backtests()[0].timeline();
+    ASSERT_TRUE(timeline.open_position(0));
+    EXPECT_FALSE(timeline.open_position(1));
+    const auto& trades = timeline.closed_trades(1);
+    ASSERT_EQ(trades.size(), 1U);
+    EXPECT_EQ(trades.front().exit_type(), TradeEvent::Type::watchlist_removal);
+    EXPECT_DOUBLE_EQ(trades.front().exit_price(), use_close ? 110.0 : 120.0);
+    EXPECT_DOUBLE_EQ(trades.front().total_exit_fees(), 2.0);
+    const auto& open_timeline = results.backtests()[1].timeline();
+    ASSERT_EQ(open_timeline.trade_events(0).size(), 1U);
+    EXPECT_EQ(open_timeline.trade_events(0).front().type(),
+              use_close ? TradeEvent::Type::rejected_insufficient_cash
+                        : TradeEvent::Type::entry);
+    EXPECT_EQ(static_cast<bool>(open_timeline.open_position(0)), !use_close);
+    EXPECT_EQ(
+     static_cast<bool>(results.backtests()[2].timeline().open_position(0)),
+     use_close);
+    EXPECT_DOUBLE_EQ(results.timeline().row(1).equity,
+                     use_close ? 108.0 : 118.0);
+    ASSERT_EQ(results.events().size(), 4U);
+    EXPECT_EQ(
+     results.events()[1],
+     (use_close ? PortfolioEventRef{1, 0, 0} : PortfolioEventRef{0, 1, 0}));
+    EXPECT_EQ(
+     results.events()[2],
+     (use_close ? PortfolioEventRef{0, 1, 0} : PortfolioEventRef{1, 0, 0}));
+  }
+}
+
+TEST(PortfolioRunnerTest,
+     RejoiningDuringDataGapKeepsRemovalAndHypotheticalTrade)
+{
+  const auto missing = std::numeric_limits<double>::quiet_NaN();
+  const auto asset = Asset{"Gap",
+                           {{"Datetime", {100.0, 270.0, 300.0, 400.0}},
+                            {"Open", {100.0, missing, 120.0, 130.0}},
+                            {"High", {100.0, 105.0, 120.0, 130.0}},
+                            {"Low", {100.0, 95.0, 100.0, 130.0}},
+                            {"Close", {100.0, missing, 100.0, 130.0}},
+                            {"Volume", {0.0, 0.0, 0.0, 0.0}}}};
+  const auto market = Market{"Market", 0.0, 0.0};
+  const auto broker = Broker{"Broker"};
+  const auto profile =
+   Profile{"Profile", PositionSizingNode{FixedQuantityPositionSizing{1.0}}};
+  const auto system = SystemStoreHandle{1, 1};
+  const auto handle = AssetStoreHandle{1, 1};
+  const auto watchlist =
+   Watchlist{"Membership",
+             {handle},
+             {{200.0, handle, WatchlistEventAction::Remove},
+              {250.0, handle, WatchlistEventAction::Add}}};
+  const auto make_backtest = [&] {
+    return make_performance_history_runner(
+     asset,
+     market,
+     broker,
+     profile,
+     BooleanMethod<true>{},
+     GreaterEqualMethod{CloseMethod{}, ValueMethod{130.0}});
+  };
+  auto runner = PortfolioRunner{1'000.0,
+                                10,
+                                10,
+                                {{system, handle, make_backtest()}},
+                                {},
+                                IntrabarPath::CandleDirection,
+                                {{system, watchlist}}};
+  auto control =
+   PortfolioRunner{1'000.0, 10, 10, {{system, handle, make_backtest()}}};
+  auto results = PortfolioResults{};
+  auto control_results = PortfolioResults{};
+
+  ASSERT_EQ(runner.run_batch(results, 5), 4U);
+  ASSERT_EQ(control.run_batch(control_results, 5), 4U);
+
+  ASSERT_EQ(results.timeline().size(), 4U);
+  EXPECT_DOUBLE_EQ(results.timeline().row(1).timestamp, 270.0);
+  EXPECT_DOUBLE_EQ(results.timeline().row(1).equity, 1'000.0);
+  const auto& timeline = results.backtests()[0].timeline();
+  ASSERT_TRUE(timeline.open_position(0));
+  EXPECT_TRUE(timeline.open_position(1));
+  EXPECT_TRUE(timeline.closed_trades(1).empty());
+  EXPECT_FALSE(timeline.open_position(2));
+  ASSERT_EQ(timeline.closed_trades(2).size(), 1U);
+  EXPECT_EQ(timeline.closed_trades(2).front().exit_type(),
+            TradeEvent::Type::watchlist_removal);
+  EXPECT_DOUBLE_EQ(timeline.closed_trades(2).front().exit_price(), 120.0);
+  EXPECT_TRUE(timeline.strategy_state(2, 0).strategy_open_position);
+  EXPECT_TRUE(timeline.strategy_state(2, 0).strategy_closed_positions.empty());
+  const auto& hypothetical =
+   timeline.strategy_state(3, 0).strategy_closed_positions;
+  const auto& expected = control_results.backtests()[0]
+                          .timeline()
+                          .strategy_state(3, 0)
+                          .strategy_closed_positions;
+  ASSERT_EQ(hypothetical.size(), 1U);
+  ASSERT_EQ(expected.size(), 1U);
+  ASSERT_EQ(hypothetical.front().intents().size(), 2U);
+  EXPECT_DOUBLE_EQ(hypothetical.front().intents().back().price(), 130.0);
+  EXPECT_EQ(hypothetical.front().intents(), expected.front().intents());
+}
+
+TEST(PortfolioRunnerTest, ReplaysMembershipBeforeFirstBarAndRanksByActiveOrder)
+{
+  const auto first = make_asset("Rejoined", {300.0});
+  const auto second = make_asset("Incumbent", {300.0});
+  const auto market = Market{"Market", 0.0, 0.0};
+  const auto broker = Broker{"Broker"};
+  const auto profile =
+   Profile{"Profile", PositionSizingNode{FixedQuantityPositionSizing{1.0}}};
+  const auto system = SystemStoreHandle{1, 1};
+  const auto rejoined = AssetStoreHandle{1, 1};
+  const auto incumbent = AssetStoreHandle{2, 1};
+  const auto watchlist =
+   Watchlist{"Membership",
+             {rejoined, incumbent},
+             {{100.0, rejoined, WatchlistEventAction::Remove},
+              {200.0, rejoined, WatchlistEventAction::Add}}};
+  auto runner = PortfolioRunner{
+   1'000.0,
+   1,
+   10,
+   {{system,
+     rejoined,
+     make_entry_runner(
+      first, market, broker, profile, InsufficientCashPolicy::Reject)},
+    {system,
+     incumbent,
+     make_entry_runner(
+      second, market, broker, profile, InsufficientCashPolicy::Reject)}},
+   {},
+   IntrabarPath::CandleDirection,
+   {{system, watchlist}}};
+  auto results = PortfolioResults{};
+
+  ASSERT_EQ(runner.run_batch(results, 3), 1U);
+
+  EXPECT_FALSE(results.backtests()[0].timeline().open_position(0));
+  EXPECT_TRUE(results.backtests()[1].timeline().open_position(0));
+  ASSERT_EQ(results.events().size(), 2U);
+  EXPECT_EQ(results.events().front(), (PortfolioEventRef{1, 0, 0}));
+}
+
+TEST(PortfolioRunnerTest, HypotheticalTradeCanOpenAndCloseBeforeAssetJoins)
+{
+  const auto first_bar = parse_candle_datetime("2024-06-27 09:30");
+  const auto second_bar = parse_candle_datetime("2024-06-28 09:30");
+  const auto add_date = parse_candle_datetime("2024-07-01");
+  const auto third_bar = parse_candle_datetime("2024-07-01 09:30");
+  const auto asset = Asset{"Joins later",
+                           {{"Datetime", {first_bar, second_bar, third_bar}},
+                            {"Open", {100.0, 120.0, 100.0}},
+                            {"High", {100.0, 120.0, 100.0}},
+                            {"Low", {100.0, 120.0, 100.0}},
+                            {"Close", {100.0, 120.0, 100.0}},
+                            {"Volume", {0.0, 0.0, 0.0}}}};
+  const auto market = Market{"Market", 0.0, 0.0};
+  const auto broker = Broker{"Broker"};
+  const auto profile =
+   Profile{"Profile", PositionSizingNode{FixedQuantityPositionSizing{1.0}}};
+  const auto system = SystemStoreHandle{1, 1};
+  const auto handle = AssetStoreHandle{1, 1};
+  const auto watchlist =
+   Watchlist{"Membership", {}, {{add_date, handle, WatchlistEventAction::Add}}};
+  auto runner =
+   PortfolioRunner{1'000.0,
+                   10,
+                   10,
+                   {{system,
+                     handle,
+                     make_performance_history_runner(
+                      asset,
+                      market,
+                      broker,
+                      profile,
+                      LessEqualMethod{CloseMethod{}, ValueMethod{100.0}},
+                      GreaterEqualMethod{CloseMethod{}, ValueMethod{120.0}})}},
+                   {},
+                   IntrabarPath::CandleDirection,
+                   {{system, watchlist}}};
+  auto results = PortfolioResults{};
+
+  ASSERT_EQ(runner.run_batch(results, 3), 3U);
+
+  const auto& timeline = results.backtests()[0].timeline();
+  EXPECT_FALSE(timeline.open_position(0));
+  EXPECT_TRUE(timeline.trade_events(0).empty());
+  EXPECT_TRUE(timeline.strategy_state(0, 0).strategy_open_position);
+  EXPECT_FALSE(timeline.open_position(1));
+  const auto& hypothetical =
+   timeline.strategy_state(1, 0).strategy_closed_positions;
+  ASSERT_EQ(hypothetical.size(), 1U);
+  EXPECT_DOUBLE_EQ(hypothetical.front().intents().back().price(), 120.0);
+  EXPECT_TRUE(timeline.open_position(2));
 }
 
 TEST(PortfolioRunnerTest, PyramidingRemainsAllowedAtOpenTradeLimit)

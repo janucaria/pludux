@@ -21,11 +21,17 @@ import :portfolio;
 import :portfolio_results;
 import :requested_order_method_context;
 import :store_handle;
+import :watchlist;
 
 export namespace pludux::backtest {
 
 class PortfolioRunner {
 public:
+  struct WatchlistBinding {
+    SystemStoreHandle system_handle;
+    Watchlist watchlist;
+  };
+
   class BacktestRun {
   public:
     BacktestRun(SystemStoreHandle system_handle,
@@ -61,7 +67,8 @@ public:
                   std::size_t maximum_combined_layers,
                   std::vector<BacktestRun> backtests,
                   std::vector<PortfolioEntryComparator> entry_comparators = {},
-                  IntrabarPath intrabar_path = IntrabarPath::CandleDirection)
+                  IntrabarPath intrabar_path = IntrabarPath::CandleDirection,
+                  std::vector<WatchlistBinding> watchlists = {})
   : initial_capital_{initial_capital}
   , account_{initial_capital, 0.0, initial_capital, initial_capital}
   , maximum_open_trades_{maximum_open_trades}
@@ -89,6 +96,7 @@ public:
        return run.runner().uses_intrabar_orders();
      });
     self_validate_assets();
+    initialize_watchlists(std::move(watchlists));
     total_timestamps_ = collect_timestamps().size();
   }
 
@@ -146,26 +154,32 @@ public:
       return;
     }
 
-    const auto mark_at_open =
-     self.needs_open_market_ || self.uses_intrabar_orders_;
+    self.apply_watchlist_events(next_timestamp);
     auto active = std::vector<std::size_t>{};
     for(auto index = std::size_t{}; index < self.backtests_.size(); ++index) {
-      auto& backtest = self.backtests_[index];
-      auto& result = results.backtests()[index];
+      const auto& backtest = self.backtests_[index];
+      const auto& result = results.backtests()[index];
       const auto& asset = backtest.runner().asset();
       if(result.timeline().size() >= asset.size()) {
         continue;
       }
       const auto snapshot = asset.get_snapshot(result.timeline().size());
-      if(snapshot.datetime() != next_timestamp) {
-        continue;
-      }
-      if(!mark_at_open)
-        self.sync_backtest(backtest.runner());
-      if(backtest.runner().begin_bar(result.timeline(), mark_at_open)) {
+      if(snapshot.datetime() == next_timestamp) {
         active.push_back(index);
       }
     }
+    const auto forced_exit = std::ranges::any_of(active, [&](auto index) {
+      return self.backtests_[index].runner().watchlist_exit_required();
+    });
+    const auto mark_at_open =
+     self.needs_open_market_ || self.uses_intrabar_orders_ || forced_exit;
+    std::erase_if(active, [&](auto index) {
+      auto& runner = self.backtests_[index].runner();
+      if(!mark_at_open)
+        self.sync_backtest(runner);
+      return !runner.begin_bar(results.backtests()[index].timeline(),
+                               mark_at_open);
+    });
 
     std::vector<PortfolioEventRef> events;
     const auto record_events = [&](std::size_t index, std::size_t first) {
@@ -228,6 +242,11 @@ public:
       }
     };
 
+    if(forced_exit) {
+      run_exit_phase([](BacktestRunner& runner, BacktestResults&) {
+        runner.run_watchlist_exit(false);
+      });
+    }
     run_exit_phase([&](BacktestRunner& runner, BacktestResults&) {
       runner.run_open_exits();
     });
@@ -320,6 +339,11 @@ public:
       for(const auto index : active)
         self.backtests_[index].runner().mark_bar_close();
     }
+    if(forced_exit) {
+      run_exit_phase([](BacktestRunner& runner, BacktestResults&) {
+        runner.run_watchlist_exit(true);
+      });
+    }
     run_exit_phase([](BacktestRunner& runner, BacktestResults& result) {
        runner.run_close_exits(result.strategy_series_results());
     });
@@ -402,6 +426,13 @@ private:
     std::vector<double> scores;
   };
 
+  struct WatchlistState {
+    Watchlist watchlist;
+    std::vector<AssetStoreHandle> members;
+    std::vector<std::size_t> run_indices;
+    std::size_t next_event{};
+  };
+
   double initial_capital_{};
   BacktestAccountState account_;
   std::size_t maximum_open_trades_{};
@@ -409,6 +440,8 @@ private:
   std::vector<BacktestRun> backtests_;
   IntrabarPath intrabar_path_;
   std::vector<EntryComparator> entry_comparators_;
+  std::vector<WatchlistState> watchlists_;
+  std::vector<std::pair<std::size_t, std::size_t>> entry_priorities_;
   double max_drawdown_{};
   std::size_t total_timestamps_{};
   bool is_failed_{};
@@ -436,7 +469,79 @@ private:
       }
       return lhs.scores[index] < rhs.scores[index];
     }
-    return lhs.backtest_index < rhs.backtest_index;
+    if(self.entry_priorities_.empty()) {
+      return lhs.backtest_index < rhs.backtest_index;
+    }
+    return self.entry_priorities_[lhs.backtest_index] <
+           self.entry_priorities_[rhs.backtest_index];
+  }
+
+  void initialize_watchlists(this PortfolioRunner& self,
+                              std::vector<WatchlistBinding> bindings)
+  {
+    if(bindings.empty()) {
+      return;
+    }
+    auto systems = std::vector<SystemStoreHandle>{};
+    for(std::size_t index = 0; index < self.backtests_.size(); ++index) {
+      const auto handle = self.backtests_[index].key().system_handle;
+      const auto system = std::ranges::find(systems, handle);
+      const auto system_index = std::size_t(system - systems.begin());
+      if(system == systems.end()) {
+        systems.push_back(handle);
+      }
+      self.entry_priorities_.emplace_back(system_index, index);
+    }
+    for(auto& binding : bindings) {
+      auto members = binding.watchlist.asset_handles();
+      auto& state = self.watchlists_.emplace_back(
+       WatchlistState{std::move(binding.watchlist), std::move(members), {}});
+      for(std::size_t index = 0; index < self.backtests_.size(); ++index) {
+        if(self.backtests_[index].key().system_handle == binding.system_handle) {
+          state.run_indices.push_back(index);
+        }
+      }
+      self.refresh_watchlist_membership(state);
+    }
+  }
+
+  void refresh_watchlist_membership(this PortfolioRunner& self,
+                                    const WatchlistState& state)
+  {
+    for(const auto index : state.run_indices) {
+      auto& backtest = self.backtests_[index];
+      const auto member = std::ranges::find(state.members,
+                                            backtest.key().asset_handle);
+      backtest.runner().watchlist_member(member != state.members.end());
+      self.entry_priorities_[index].second =
+       std::size_t(member - state.members.begin());
+    }
+  }
+
+  void apply_watchlist_events(this PortfolioRunner& self, double datetime)
+  {
+    for(auto& state : self.watchlists_) {
+      const auto first_event = state.next_event;
+      const auto& events = state.watchlist.events();
+      while(state.next_event < events.size() &&
+            events[state.next_event].datetime <= datetime) {
+        const auto& event = events[state.next_event++];
+        if(event.action == WatchlistEventAction::Add) {
+          state.members.push_back(event.asset_handle);
+        } else {
+          std::erase(state.members, event.asset_handle);
+          for(const auto index : state.run_indices) {
+            auto& backtest = self.backtests_[index];
+            if(backtest.key().asset_handle == event.asset_handle) {
+              backtest.runner().require_watchlist_exit();
+            }
+          }
+        }
+      }
+      if(state.next_event != first_event) {
+        self.refresh_watchlist_membership(state);
+      }
+    }
   }
 
   void self_validate_assets(this const PortfolioRunner& self)

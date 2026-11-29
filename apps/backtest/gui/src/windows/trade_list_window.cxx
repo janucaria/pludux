@@ -756,6 +756,8 @@ private:
       return "Take profit";
     case backtest::TradeEvent::Type::stop_loss:
       return "Stop loss";
+    case backtest::TradeEvent::Type::watchlist_removal:
+      return "Watchlist Removal";
     default:
       return "Closed";
     }

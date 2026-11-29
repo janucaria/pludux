@@ -490,35 +490,39 @@ private:
       return;
     }
     auto backtests = std::vector<backtest::PortfolioRunner::BacktestRun>{};
-     const auto runs = app_state.expanded_strategy_runs(*portfolio);
+    auto watchlists = std::vector<backtest::PortfolioRunner::WatchlistBinding>{};
+    const auto runs = app_state.expanded_strategy_runs(*portfolio);
     backtests.reserve(runs.size());
-      for(const backtest::SystemStoreHandle system_handle :
-          portfolio->system_handles()) {
-        const backtest::System& system = app_state.get_system(system_handle);
-       const auto& watchlist =
-        app_state.get_watchlist(system.watchlist_handle());
-       const auto calls = app_state.compiled_calls(system);
-       const auto external_data = app_state.compile_external_data(system);
-       for(std::size_t i = 0; i < watchlist.asset_handles().size(); ++i) {
-         const auto asset_handle = watchlist.asset_handles()[i];
-         backtests.emplace_back(system_handle,
-                                asset_handle,
-                                self.make_backtest_runner(app_state,
-                                                          system,
-                                                          asset_handle,
-                                                          *portfolio,
-                                                          calls.get(),
-                                                          external_data,
-                                                          i));
-       }
-     }
+    for(const auto system_handle : portfolio->system_handles()) {
+      const auto& system = app_state.get_system(system_handle);
+      const auto& watchlist = app_state.get_watchlist(system.watchlist_handle());
+      if(!watchlist.events().empty()) {
+        watchlists.push_back({system_handle, watchlist});
+      }
+      const auto calls = app_state.compiled_calls(system);
+      const auto external_data = app_state.compile_external_data(system);
+      const auto& assets = watchlist.all_asset_handles();
+      for(std::size_t i = 0; i < assets.size(); ++i) {
+        const auto asset_handle = assets[i];
+        backtests.emplace_back(system_handle,
+                               asset_handle,
+                               self.make_backtest_runner(app_state,
+                                                         system,
+                                                         asset_handle,
+                                                         *portfolio,
+                                                         calls.get(),
+                                                         external_data,
+                                                         i));
+      }
+    }
     auto runner =
      backtest::PortfolioRunner{portfolio->initial_capital(),
                                portfolio->maximum_open_trades(),
                                portfolio->maximum_combined_layers(),
                                std::move(backtests),
                                portfolio->entry_comparators(),
-                               portfolio->intrabar_path()};
+                               portfolio->intrabar_path(),
+                               std::move(watchlists)};
     const auto total = runner.total_timestamps();
     self.running_portfolios_.insert_or_assign(portfolio_handle,
                                               std::move(runner));
