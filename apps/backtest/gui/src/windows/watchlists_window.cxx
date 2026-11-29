@@ -2,9 +2,12 @@ module;
 
 #include <algorithm>
 #include <cstddef>
-#include <memory>
+#include <ctime>
+#include <format>
+#include <limits>
 #include <optional>
 #include <ranges>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -42,16 +45,47 @@ public:
   }
 
 private:
+  struct EventDraft {
+    std::string date;
+    backtest::AssetStoreHandle asset_handle;
+    backtest::WatchlistEventAction action{backtest::WatchlistEventAction::Add};
+  };
+
+  struct WatchlistDraft {
+    std::string name;
+    std::vector<backtest::AssetStoreHandle> initial_assets;
+    std::vector<EventDraft> events;
+    std::string error;
+  };
+
   std::optional<backtest::WatchlistStoreHandle> editing_handle_;
-  std::shared_ptr<backtest::Watchlist> editing_;
+  std::optional<WatchlistDraft> editing_;
   ImGuiTextFilter filter_;
+
+  static auto event_date_text(double datetime) -> std::string
+  {
+    if(datetime >= static_cast<double>(std::numeric_limits<std::time_t>::min()) &&
+       datetime < static_cast<double>(std::numeric_limits<std::time_t>::max())) {
+      const auto timestamp = static_cast<std::time_t>(datetime);
+      if(const auto* calendar = std::localtime(&timestamp)) {
+        const auto date = std::format("{:04}-{:02}-{:02}",
+                                      calendar->tm_year + 1900,
+                                      calendar->tm_mon + 1,
+                                      calendar->tm_mday);
+        if(backtest::parse_candle_datetime(date) == datetime) {
+          return date;
+        }
+      }
+    }
+    return std::format("{:.17g}", datetime);
+  }
 
   void render_list(this WatchlistsWindow& self, WindowContext& context)
   {
     auto& state = context.app_state();
     if(ImGui::Button(PLUDUX_ICON_ADD " New Watchlist")) {
       self.editing_handle_.reset();
-      self.editing_ = std::make_shared<backtest::Watchlist>();
+      self.editing_.emplace();
       return;
     }
 
@@ -73,14 +107,21 @@ private:
       const auto row_width = ImGui::GetContentRegionAvail().x;
       ImGui::TextUnformatted(
        watchlist->name().empty() ? "Unnamed" : watchlist->name().c_str());
-      ImGui::TextDisabled("%zu asset%s",
+      ImGui::TextDisabled("%zu initial, %zu events",
                           watchlist->asset_handles().size(),
-                          watchlist->asset_handles().size() == 1 ? "" : "s");
+                          watchlist->events().size());
       const auto action = ui::resource_row_actions(
        row_start, row_width, index, handles.size(), true, true);
       if(action == ui::ResourceRowAction::Edit) {
         self.editing_handle_ = handle;
-        self.editing_ = std::make_shared<backtest::Watchlist>(*watchlist);
+        auto& draft = self.editing_.emplace();
+        draft.name = watchlist->name();
+        draft.initial_assets = watchlist->asset_handles();
+        for(const auto& event : watchlist->events()) {
+          draft.events.push_back({event_date_text(event.datetime),
+                                  event.asset_handle,
+                                  event.action});
+        }
       } else if(action == ui::ResourceRowAction::Duplicate) {
         context.push_edit("Duplicate Watchlist", [handle](ApplicationState& s) {
           auto copy = s.get_watchlist(handle);
@@ -115,16 +156,14 @@ private:
   void render_editor(this WatchlistsWindow& self, WindowContext& context)
   {
     auto& state = context.app_state();
+    auto& draft = *self.editing_;
     ImGui::TextUnformatted(self.editing_handle_ ? "Edit Watchlist"
                                                 : "Add New Watchlist");
     ui::field_label("Name");
-    auto name = self.editing_->name();
-    if(ImGui::InputText("##watchlist_name", &name)) {
-      self.editing_->name(std::move(name));
-    }
-    ImGui::SeparatorText("Assets");
+    ImGui::InputText("##watchlist_name", &draft.name);
+    ImGui::SeparatorText("Initial Assets");
 
-    auto selected = self.editing_->asset_handles();
+    auto& selected = draft.initial_assets;
     for(auto index = std::size_t{}; index < selected.size();) {
       const auto handle = selected[index];
       const auto* asset = state.get_asset_if_present(handle);
@@ -165,31 +204,113 @@ private:
       }
       ImGui::EndCombo();
     }
-    self.editing_->asset_handles(std::move(selected));
+    ImGui::SeparatorText("Membership Events");
+    self.render_events(state);
+    if(!draft.error.empty()) {
+      ImGui::TextWrapped("%s", draft.error.c_str());
+    }
 
     ImGui::Spacing();
     if(ImGui::Button(self.editing_handle_ ? "Save Changes"
                                           : "Create Watchlist")) {
-      auto draft = *self.editing_;
-      if(draft.name().empty()) {
-        draft.name("Unnamed");
+      try {
+        auto events = std::vector<backtest::WatchlistEvent>{};
+        events.reserve(draft.events.size());
+        for(const auto& event : draft.events) {
+          if(!event.asset_handle.valid()) {
+            throw std::invalid_argument{"Select an Asset for each event"};
+          }
+          double datetime;
+          try {
+            datetime = backtest::parse_candle_datetime(event.date);
+          } catch(const std::invalid_argument&) {
+            throw std::invalid_argument{std::format(
+             "Enter a valid date for event {} (YYYY-MM-DD)", events.size() + 1)};
+          }
+          events.push_back({datetime, event.asset_handle, event.action});
+        }
+        const auto watchlist = backtest::Watchlist{
+         draft.name.empty() ? "Unnamed" : draft.name,
+         draft.initial_assets,
+         std::move(events)};
+        if(self.editing_handle_) {
+          const auto handle = *self.editing_handle_;
+          context.push_edit("Edit Watchlist",
+                            [handle, watchlist](ApplicationState& s) {
+                              s.update_watchlist(handle, watchlist);
+                            });
+        } else {
+          context.push_edit("Add Watchlist", [watchlist](ApplicationState& s) {
+            s.add_watchlist(watchlist);
+          });
+        }
+        self.discard_draft();
+      } catch(const std::invalid_argument& error) {
+        draft.error = error.what();
       }
-      if(self.editing_handle_) {
-        const auto handle = *self.editing_handle_;
-        context.push_edit("Edit Watchlist",
-                          [handle, draft](ApplicationState& s) {
-                            s.update_watchlist(handle, draft);
-                          });
-      } else {
-        context.push_edit("Add Watchlist", [draft](ApplicationState& s) {
-          s.add_watchlist(draft);
-        });
-      }
-      self.discard_draft();
     }
     ImGui::SameLine();
     if(ImGui::Button("Cancel")) {
       self.discard_draft();
+    }
+  }
+
+  void render_events(this WatchlistsWindow& self, const ApplicationState& state)
+  {
+    using backtest::WatchlistEventAction;
+    auto& events = self.editing_->events;
+    if(!events.empty() && ImGui::BeginTable(
+                           "##events", 4, ImGuiTableFlags_SizingStretchProp)) {
+      ImGui::TableSetupColumn("Effective date");
+      ImGui::TableSetupColumn("Action");
+      ImGui::TableSetupColumn("Asset");
+      ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+      ImGui::TableHeadersRow();
+      for(auto index = std::size_t{}; index < events.size();) {
+        auto& event = events[index];
+        ImGui::PushID(static_cast<int>(index));
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##date", "YYYY-MM-DD", &event.date);
+        ImGui::TableNextColumn();
+        ImGui::SetNextItemWidth(-1);
+        auto action = event.action == WatchlistEventAction::Add ? 0 : 1;
+        if(ImGui::Combo("##action", &action, "Add\0Remove\0")) {
+          event.action = action == 0 ? WatchlistEventAction::Add
+                                     : WatchlistEventAction::Remove;
+        }
+        ImGui::TableNextColumn();
+        ImGui::SetNextItemWidth(-1);
+        const auto* asset = state.get_asset_if_present(event.asset_handle);
+        const auto* label = asset ? asset->name().c_str()
+                                 : event.asset_handle.valid() ? "Missing Asset"
+                                                              : "Select Asset";
+        if(ImGui::BeginCombo("##asset", label)) {
+          for(const auto handle : state.get_asset_handles()) {
+            ImGui::PushID(static_cast<int>(handle.slot_index()));
+            if(ImGui::Selectable(state.get_asset(handle).name().c_str(),
+                                 event.asset_handle == handle)) {
+              event.asset_handle = handle;
+            }
+            ImGui::PopID();
+          }
+          ImGui::EndCombo();
+        }
+        ImGui::TableNextColumn();
+        const auto remove = ui::icon_button(PLUDUX_ICON_DELETE "##remove_event",
+                                            "Delete event");
+        ImGui::PopID();
+        if(remove) {
+          events.erase(events.begin() + static_cast<std::ptrdiff_t>(index));
+        } else {
+          ++index;
+        }
+      }
+      ImGui::EndTable();
+    }
+    if(ImGui::Button(PLUDUX_ICON_ADD " Add Event")) {
+      events.emplace_back();
     }
   }
 };

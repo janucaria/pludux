@@ -6,7 +6,8 @@ enum class IntrabarPath { LowFirst, HighFirst, CandleDirection };
 
 enum class ExitActivation { Simultaneous, AfterPrevious };
 
-enum class SignalTiming { CurrentClose, NextOpen };
+
+enum class PriceExitsStart { CurrentBar, NextBar };
 
 enum class PyramidingRetrigger { EveryEvaluation, AfterFalse };
 

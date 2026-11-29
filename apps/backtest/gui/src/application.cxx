@@ -6,6 +6,7 @@ module;
 #include <fstream>
 #include <functional>
 #include <list>
+#include <memory>
 #include <ranges>
 #include <stdexcept>
 #include <string>
@@ -35,8 +36,10 @@ struct hash<pludux::backtest::PortfolioStoreHandle> {
   auto operator()(const pludux::backtest::PortfolioStoreHandle& handle)
    const noexcept -> size_t
   {
-    const auto slot_hash = std::hash<std::size_t>{}(handle.slot_index());
-    const auto generation_hash = std::hash<std::size_t>{}(handle.generation());
+    const auto slot_hash =
+     std::hash<pludux::backtest::StoreIndex>{}(handle.slot_index());
+    const auto generation_hash =
+     std::hash<pludux::backtest::StoreGeneration>{}(handle.generation());
 
     return slot_hash ^ (generation_hash << 1);
   }
@@ -102,7 +105,7 @@ public:
 
 #endif
 
-    self.sync_stored_strategy_inputs(app_state);
+    app_state.sync_setup_inputs();
     for(const auto portfolio_handle : app_state.get_portfolio_handles()) {
       self.recreate_portfolio_runner(app_state, portfolio_handle);
     }
@@ -229,10 +232,10 @@ public:
       self.dockspace_window_.render(window_context);
       if(self.discard_all_drafts_requested_) {
          self.assets_window_.discard_draft();
+         self.calls_window_.discard_draft();
          self.watchlists_window_.discard_draft();
-          self.models_window_.discard_draft();
-          self.profiles_window_.discard_draft();
           self.strategies_window_.discard_draft();
+          self.profiles_window_.discard_draft();
           self.systems_window_.discard_draft();
          self.markets_window_.discard_draft();
          self.brokers_window_.discard_draft();
@@ -245,10 +248,10 @@ public:
       self.trade_list_window_.render(window_context);
       self.events_window_.render(window_context);
       self.assets_window_.render(window_context);
+      self.calls_window_.render(window_context);
       self.watchlists_window_.render(window_context);
-       self.models_window_.render(window_context);
-       self.profiles_window_.render(window_context);
        self.strategies_window_.render(window_context);
+       self.profiles_window_.render(window_context);
        self.systems_window_.render(window_context);
       self.markets_window_.render(window_context);
       self.brokers_window_.render(window_context);
@@ -259,10 +262,29 @@ public:
     }
 
     try {
-      const auto effect = self.command_executor_.execute(app_state);
+      self.command_executor_.execute(app_state);
+    } catch(const std::exception& e) {
+      alert_messages.push_back(std::format("Error: {}", e.what()));
+    }
+
+    try {
+      const auto effect = self.command_executor_.last_effect();
       if(effect == ExecutionEffect::ApplicationReplaced) {
         const auto& settings = app_state.imgui_ini_settings();
         ImGui::LoadIniSettingsFromMemory(settings.c_str(), settings.size());
+      }
+      if(effect == ExecutionEffect::CallsChanged) {
+        const auto& affected =
+         self.command_executor_.affected_call_portfolios();
+        for(const auto handle : affected) {
+          self.running_portfolios_.erase(handle);
+          self.portfolio_execution_statuses_.erase(handle);
+        }
+        if(std::ranges::find(affected, app_state.selected_portfolio_handle()) !=
+           affected.end())
+          self.backtest_chart_window_.invalidate_results();
+        for(const auto handle : affected)
+          self.recreate_portfolio_runner(app_state, handle);
       }
       if(effect == ExecutionEffect::DocumentChanged ||
           effect == ExecutionEffect::ApplicationReplaced) {
@@ -270,6 +292,7 @@ public:
         // the replacement can consume it, otherwise a new runner resumes an
         // old, partial timeline.
         app_state.reset_all_portfolios();
+        self.backtest_chart_window_.invalidate_results();
         self.running_portfolios_.clear();
         self.portfolio_execution_statuses_.clear();
         for(const auto portfolio_handle : app_state.get_portfolio_handles()) {
@@ -301,44 +324,15 @@ public:
   }
 
 private:
-  void
-   resolve_and_sync_strategy_inputs(this Application& self,
-                                  backtest::Strategy& strategy,
-                                 const backtest::Model& model) noexcept
-  {
-      auto synced_inputs = backtest::collect_model_inputs(model);
-    const auto& previous_inputs = strategy.inputs();
-
-    for(auto index = std::size_t{0}; index < synced_inputs.size(); ++index) {
-      if(index >= previous_inputs.size()) {
-        continue;
-      }
-
-      synced_inputs[index].value(previous_inputs[index].value());
-    }
-
-    strategy.inputs(std::move(synced_inputs));
-  }
-
-  void sync_stored_strategy_inputs(this Application& self,
-                                   ApplicationState& app_state) noexcept
-  {
-    for(const auto strategy_handle : app_state.get_strategy_handles()) {
-      auto* strategy =
-       app_state.store().get_strategy_if_present(strategy_handle);
-      if(!strategy) continue;
-      const auto* model =
-       app_state.get_model_if_present(strategy->model_handle());
-      if(model) self.resolve_and_sync_strategy_inputs(*strategy, *model);
-    }
-  }
-
-  auto make_backtest_runner(this Application& self,
-                            ApplicationState& app_state,
-                              const backtest::System& system,
-                            backtest::AssetStoreHandle asset_handle,
-                            const backtest::Portfolio& portfolio)
-   -> backtest::BacktestRunner
+  auto make_backtest_runner(
+   this Application& self,
+   ApplicationState& app_state,
+   const backtest::System& system,
+   backtest::AssetStoreHandle asset_handle,
+   const backtest::Portfolio& portfolio,
+   const backtest::CompiledCalls* calls,
+   std::shared_ptr<const backtest::ExternalAssetData> external_data,
+   std::size_t asset_index) -> backtest::BacktestRunner
   {
     const auto* asset_ptr = app_state.get_asset_if_present(asset_handle);
     const auto* market_ptr =
@@ -346,7 +340,8 @@ private:
     const auto* broker_ptr =
      app_state.get_broker_if_present(portfolio.broker_handle());
 
-    if(!asset_ptr || !market_ptr || !broker_ptr) {
+    const auto* profile = app_state.get_profile_if_present(system.profile_handle());
+    if(!asset_ptr || !market_ptr || !broker_ptr || !profile) {
       throw std::invalid_argument{"Incomplete Strategy in Portfolio"};
     }
 
@@ -354,22 +349,15 @@ private:
     runner_setups.reserve(system.strategy_count());
     for(auto strategy_index = std::size_t{};
         strategy_index < system.strategy_count(); ++strategy_index) {
-      const auto* configured_strategy = app_state.get_strategy_if_present(
-       system.strategy_handle(strategy_index));
-      if(!configured_strategy) {
-        throw std::invalid_argument{"Missing Strategy setup in Portfolio"};
-      }
-      const auto* model_ptr =
-       app_state.get_model_if_present(configured_strategy->model_handle());
-      const auto* profile_ptr =
-        app_state.get_profile_if_present(configured_strategy->profile_handle());
-      if(!model_ptr || !profile_ptr) {
+      const auto& setup = system.strategy_setup(strategy_index);
+      const auto* strategy_ptr = app_state.get_strategy_if_present(setup.strategy_handle());
+      if(!strategy_ptr) {
         throw std::invalid_argument{"Incomplete Strategy setup in Portfolio"};
       }
 
       auto input_values = std::vector<double>{};
-      input_values.reserve(configured_strategy->inputs().size());
-      for(const auto& input : configured_strategy->inputs()) {
+      input_values.reserve(setup.inputs().size());
+      for(const auto& input : setup.inputs()) {
         input_values.emplace_back(input.value());
       }
 
@@ -377,23 +365,30 @@ private:
       auto series_methods =
        OrderedNamedRegistry<ErasedSeriesMethod<backtest::BacktestMethodContext>>{};
       for(const auto& [series_name, series_node] :
-           model_ptr->series_nodes()) {
+           strategy_ptr->series_nodes()) {
         series_methods.set(series_name,
                            node_to_erased_method<backtest::BacktestMethodContext>(
                             series_node, input_context));
       }
 
       const auto make_position_rule =
-        [&input_context](const backtest::Model::Position& position) {
+       [&input_context](const backtest::Strategy::Position& position) {
+         const auto compile_order =
+          [&input_context](const backtest::Strategy::SignalOrder& order) {
+            return backtest::BacktestRunner::PositionRule::SignalOrder{
+             node_to_erased_method<backtest::BacktestMethodContext>(
+              order.price(), input_context),
+             order.asset_lookback()};
+          };
          auto signal_exits =
           std::vector<backtest::BacktestRunner::PositionRule::SignalExitRule>{};
          signal_exits.reserve(position.exits().size());
          for(const auto& exit : position.exits()) {
            signal_exits.emplace_back(
             exit.enabled(),
-            node_to_erased_method<backtest::BacktestMethodContext>(exit.signal(),
-                                                             input_context),
-            exit.timing(),
+            node_to_erased_method<backtest::BacktestMethodContext>(
+             exit.signal(), input_context),
+            compile_order(exit),
             exit.reduce());
          }
          auto take_profits =
@@ -417,7 +412,7 @@ private:
             stop_loss.trailing(),
             stop_loss.reduce());
          }
-         return backtest::BacktestRunner::PositionRule{
+         auto rule = backtest::BacktestRunner::PositionRule{
           node_to_erased_method<backtest::BacktestMethodContext>(
            position.entry().signal(), input_context),
           std::move(signal_exits),
@@ -428,8 +423,8 @@ private:
           node_to_erased_method<backtest::BacktestMethodContext>(
            position.risk_distance(), input_context),
           std::move(stop_losses),
-          position.entry().timing(),
-          position.pyramiding().timing(),
+          {},
+          compile_order(position.pyramiding()),
           position.pyramiding().favorable_stop_target_reference(),
           position.pyramiding().unfavorable_stop_target_reference(),
           std::move(take_profits),
@@ -437,34 +432,50 @@ private:
           position.stop_losses_activation(),
           position.take_profits_activation(),
           position.pyramiding().retrigger()};
+         const auto& entry = position.entry();
+         auto order = compile_order(entry);
+         rule.configure_entry(std::move(order.price),
+                              order.asset_lookback,
+                              entry.price_exits_start());
+         return rule;
        };
 
       auto entry_filter_conversion_context = NodeToErasedMethodContext{};
       auto entry_filter =
        node_to_erased_method<backtest::EntryFilterMethodContext>(
-         configured_strategy->entry_filter(), entry_filter_conversion_context);
-      const auto failsafe_activation =
+         setup.entry_filter(), entry_filter_conversion_context);
+      const auto alternate_activation =
         strategy_index == 0
-         ? backtest::FailsafeStrategyActivation::Always
-         : system.failsafe_strategies()[strategy_index - 1].activation();
+         ? backtest::AlternateStrategyActivation::Always
+         : system.alternate_strategies()[strategy_index - 1].activation();
       runner_setups.emplace_back(
-       *profile_ptr,
        std::move(series_methods),
-        make_position_rule(model_ptr->long_position()),
-        make_position_rule(model_ptr->short_position()),
-        model_ptr->intrabar_path(),
-         system.model_performance(),
+        make_position_rule(strategy_ptr->long_position()),
+        make_position_rule(strategy_ptr->short_position()),
+         system.strategy_performance(),
        std::move(entry_filter),
-       failsafe_activation);
+       alternate_activation);
+      runner_setups.back().asset_only_signals =
+       backtest::strategy_signal_has_only_asset_inputs(*strategy_ptr);
+      const auto& call_requirements =
+       app_state.call_requirements(setup.strategy_handle());
+      if(calls && !call_requirements.tags.empty()) {
+        runner_setups.back().calls =
+         calls->values.at(strategy_index).at(asset_index);
+        runner_setups.back().call_table_name =
+         app_state.get_call_if_present(system.call_handle())->name();
+      }
     }
 
     return backtest::BacktestRunner{*asset_ptr,
                                     *market_ptr,
                                     *broker_ptr,
+                                    *profile,
                                     std::move(runner_setups),
                                     portfolio.initial_capital(),
                                     false,
-                                    NAN};
+                                    NAN,
+                                    std::move(external_data)};
   }
 
   void
@@ -479,27 +490,39 @@ private:
       return;
     }
     auto backtests = std::vector<backtest::PortfolioRunner::BacktestRun>{};
-     const auto runs = app_state.expanded_strategy_runs(*portfolio);
+    auto watchlists = std::vector<backtest::PortfolioRunner::WatchlistBinding>{};
+    const auto runs = app_state.expanded_strategy_runs(*portfolio);
     backtests.reserve(runs.size());
-      for(const backtest::SystemStoreHandle system_handle :
-          portfolio->system_handles()) {
-        const backtest::System& system = app_state.get_system(system_handle);
-       const auto& watchlist =
-        app_state.get_watchlist(system.watchlist_handle());
-       for(const auto asset_handle : watchlist.asset_handles()) {
-         backtests.emplace_back(
-           system_handle,
-          asset_handle,
-          self.make_backtest_runner(
-           app_state, system, asset_handle, *portfolio));
-       }
-     }
+    for(const auto system_handle : portfolio->system_handles()) {
+      const auto& system = app_state.get_system(system_handle);
+      const auto& watchlist = app_state.get_watchlist(system.watchlist_handle());
+      if(!watchlist.events().empty()) {
+        watchlists.push_back({system_handle, watchlist});
+      }
+      const auto calls = app_state.compiled_calls(system);
+      const auto external_data = app_state.compile_external_data(system);
+      const auto& assets = watchlist.all_asset_handles();
+      for(std::size_t i = 0; i < assets.size(); ++i) {
+        const auto asset_handle = assets[i];
+        backtests.emplace_back(system_handle,
+                               asset_handle,
+                               self.make_backtest_runner(app_state,
+                                                         system,
+                                                         asset_handle,
+                                                         *portfolio,
+                                                         calls.get(),
+                                                         external_data,
+                                                         i));
+      }
+    }
     auto runner =
      backtest::PortfolioRunner{portfolio->initial_capital(),
                                portfolio->maximum_open_trades(),
                                portfolio->maximum_combined_layers(),
                                std::move(backtests),
-                               portfolio->entry_comparators()};
+                               portfolio->entry_comparators(),
+                               portfolio->intrabar_path(),
+                               std::move(watchlists)};
     const auto total = runner.total_timestamps();
     self.running_portfolios_.insert_or_assign(portfolio_handle,
                                               std::move(runner));
@@ -516,10 +539,10 @@ private:
   DockspaceWindow dockspace_window_;
   BacktestChartWindow backtest_chart_window_;
   AssetsWindow assets_window_;
+  CallsWindow calls_window_;
   WatchlistsWindow watchlists_window_;
-   ModelsWindow models_window_;
-   ProfilesWindow profiles_window_;
    StrategiesWindow strategies_window_;
+   ProfilesWindow profiles_window_;
   SystemsWindow systems_window_;
   MarketsWindow markets_window_;
   BrokersWindow brokers_window_;

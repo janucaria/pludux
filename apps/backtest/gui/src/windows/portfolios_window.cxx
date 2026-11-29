@@ -84,31 +84,26 @@ private:
         continue;
       }
 
-      const auto strategy_label = key.strategy_index == 0
-                                   ? std::string{"Main Strategy"}
-                                   : std::format("Failsafe Strategy {}", key.strategy_index);
+      const auto strategy_label =
+       key.strategy_index == 0
+        ? std::string{"Main Strategy"}
+        : std::format("Alternate Strategy {}", key.strategy_index);
       const auto* asset = app_state.get_asset_if_present(key.run.asset_handle);
       const auto* strategy =
        key.strategy_index < system->strategy_count()
         ? app_state.get_strategy_if_present(
          system->strategy_handle(key.strategy_index))
         : nullptr;
-      const auto* model =
-        strategy ? app_state.get_model_if_present(strategy->model_handle())
-             : nullptr;
-      const auto* profile =
-       strategy ? app_state.get_profile_if_present(strategy->profile_handle())
-             : nullptr;
+      const auto* profile = app_state.get_profile_if_present(system->profile_handle());
       rows.push_back(
        {key,
-        std::format("{} — {} — {}: {} — {} / {}",
+        std::format("{} — {} — {}: {} / {}",
                      system->name().empty() ? "Unnamed" : system->name(),
                     asset ? asset->name() : "Missing Asset",
                      strategy_label,
                      strategy ? strategy->name() : "Missing Strategy",
-                     model ? model->name() : "Missing Model",
                     profile ? profile->name() : "Missing Profile"),
-         asset && strategy && model && profile});
+         asset && strategy && profile});
     }
     return rows;
   }
@@ -199,13 +194,13 @@ private:
        std::ranges::any_of(rows, &StrategyRow::valid);
       const auto scope_needs_update =
        selected && selected_setup.has_value() != (open && has_valid_child);
-      const auto action =
-       ui::resource_row_actions(row_start,
-                                row_width,
-                                index,
-                                portfolio_handles.size(),
-                                true,
-                                app_state.is_portfolio_ready(*portfolio));
+      const auto portfolio_ready = app_state.is_portfolio_ready(*portfolio);
+      const auto action = ui::resource_row_actions(row_start,
+                                                   row_width,
+                                                   index,
+                                                   portfolio_handles.size(),
+                                                   true,
+                                                   portfolio_ready);
       if(action == ui::ResourceRowAction::Edit) {
         if(self.editing_handle_ != handle || !self.editing_) {
           self.editing_handle_ = handle;
@@ -246,6 +241,16 @@ private:
              state.select_portfolio_context(handle, open);
            }
          });
+      }
+      if(!portfolio_ready) {
+        for(const auto system_handle : portfolio->system_handles()) {
+          if(const auto* system =
+              app_state.get_system_if_present(system_handle)) {
+            const auto error = app_state.external_configuration_error(*system);
+            if(!error.empty())
+              ui::validation_message(error.c_str());
+          }
+        }
       }
       if(open) {
         const auto* results = app_state.get_portfolio_results_if_present(handle);
@@ -345,32 +350,33 @@ private:
 
     auto maximum_open_trades = portfolio.maximum_open_trades();
     ui::field_label("Maximum open trades");
-    constexpr auto size_type = sizeof(std::size_t) == sizeof(std::uint64_t)
-                                ? ImGuiDataType_U64
-                                : ImGuiDataType_U32;
-    constexpr auto step = std::size_t{1};
+    constexpr auto step = std::uint32_t{1};
     if(ImGui::InputScalar("##portfolio_maximum_open_trades",
-                          size_type,
+                          ImGuiDataType_U32,
                           &maximum_open_trades,
                           &step)) {
-      portfolio.maximum_open_trades(
-       std::max(maximum_open_trades, std::size_t{1}));
+      portfolio.maximum_open_trades(std::max(maximum_open_trades, step));
     }
 
     auto maximum_combined_layers = portfolio.maximum_combined_layers();
     ui::field_label("Maximum combined layers");
     if(ImGui::InputScalar("##portfolio_maximum_combined_layers",
-                          size_type,
+                          ImGuiDataType_U32,
                           &maximum_combined_layers,
                           &step)) {
       portfolio.maximum_combined_layers(
-       std::max(maximum_combined_layers, std::size_t{1}));
+       std::max(maximum_combined_layers, step));
     }
+
+    ui::form_section("Execution",
+                     "Set how price moves through a candle for all Strategies "
+                     "in this Portfolio.");
+    self.intrabar_path_combo(portfolio);
 
     ui::form_section(
      "Entry Comparators",
      "Compare prepared requested orders in sequence using Requested Order "
-     "values, the requesting Strategy's Model Performance snapshot, and asset "
+     "values, the requesting Strategy's Strategy Performance snapshot, and asset "
      "OHLCV or custom DATA. Current Close sees the completed current bar. Next "
      "Open sees the previous completed bar; use Requested Order Price for the "
      "executable open. The first unequal value determines priority; complete "
@@ -729,6 +735,32 @@ private:
       ImGui::PopID();
     }
     ImGui::EndPopup();
+  }
+
+  static void intrabar_path_combo(backtest::Portfolio& portfolio)
+  {
+    using backtest::IntrabarPath;
+    using Choice = std::pair<IntrabarPath, const char*>;
+    constexpr auto choices =
+     std::array{Choice{IntrabarPath::LowFirst, "Low First"},
+                Choice{IntrabarPath::HighFirst, "High First"},
+                Choice{IntrabarPath::CandleDirection, "Candle Direction"}};
+    const auto path = portfolio.intrabar_path();
+    const auto current = std::ranges::find(choices, path, &Choice::first);
+    ui::field_label("Intrabar Path");
+    if(ImGui::BeginCombo("##portfolio_intrabar_path",
+                         current == choices.end() ? "" : current->second)) {
+      for(const auto& [value, label] : choices) {
+        const auto selected = value == path;
+        if(ImGui::Selectable(label, selected)) {
+          portfolio.intrabar_path(value);
+        }
+        if(selected) {
+          ImGui::SetItemDefaultFocus();
+        }
+      }
+      ImGui::EndCombo();
+    }
   }
 
   static void market_combo(const ApplicationState& app_state,

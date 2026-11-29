@@ -7,13 +7,17 @@ in `apps/backtest/gui/`.
 
 ## Configure and build
 
-On Windows with Visual Studio 2022 and the MSVC toolchain configured, use the
-checked-in preset:
+On Windows, use Visual Studio 2026 with the MSVC x64 toolchain and CMake 4.2
+or later.
 
 ```powershell
 cmake --preset msvc-debug
 cmake --build --preset msvc-build-debug -j 1
 ```
+
+After a Visual Studio update replaces the MSVC toolset, run
+`cmake --fresh --preset msvc-debug` (or `cmake --fresh --preset msvc-release`)
+once to clear the cached compiler path. CMake may download dependencies again.
 
 Other configure presets in `CMakePresets.json` are `msvc-release`,
 `clang-debug`, and the Emscripten debug/release presets. Matching build presets
@@ -23,7 +27,15 @@ unlisted libraries ad hoc.
 
 The desktop executable target is `pludux-backtest-gui`. Native builds use
 platform file dialogs. Emscripten builds replace native open/save with browser
-upload/download and embed the Model schema and samples needed by the app.
+upload/download and embed the Strategy schema and samples needed by the app.
+
+The staged Emscripten release is an installable web app. Serve it over HTTPS,
+or use a localhost server for testing. Deploy the entire staged directory
+together, including the web app manifest, icons, and `service-worker.js`. Serve
+the manifest as `application/manifest+json` and `index.wasm` as
+`application/wasm`. The release works at the site root or under a subdirectory
+with a trailing slash. Emscripten debug builds skip install metadata and offline
+registration.
 
 ## Tests
 
@@ -41,15 +53,15 @@ test for every bug fix or changed simulation rule.
 ## Architecture boundaries
 
 - Generic time-series containers and reusable primitives belong in `libs`.
-- Assets, Models, Strategies, Profiles, Systems, Markets, Brokers, Portfolios,
+- Assets, Strategies, Profiles, Systems, Markets, Brokers, Portfolios,
   runner state, accounting, and execution semantics belong in the backtest
   domain library.
 - GUI windows, application state, workspace serialization, file interaction,
   and rendering belong in the GUI application.
-- Model JSON parsing/serialization is a versioned interchange boundary. The
+- Strategy JSON parsing/serialization is a versioned interchange boundary. The
   schema is in `data/backtest/schemas` and examples are in
   `data/backtest/samples`.
-- `.pludux` serialization is full application persistence, not the Model JSON
+- `.pludux` serialization is full application persistence, not the Strategy JSON
   API. See [Workspace Persistence](persistence.md).
 
 ## Domain-change checklist

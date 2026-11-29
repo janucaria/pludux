@@ -1,10 +1,10 @@
 project(pludux-backtest-lib)
 
 SET(JSONCONS_BUILD_TESTS OFF)
-FetchContent_Declare(jsoncons GIT_REPOSITORY https://github.com/danielaparker/jsoncons.git GIT_TAG v1.8.1 GIT_SHALLOW TRUE GIT_PROGRESS TRUE EXCLUDE_FROM_ALL)
-FetchContent_Declare(rapidcsv GIT_REPOSITORY https://github.com/d99kris/rapidcsv.git GIT_TAG v8.99 GIT_SHALLOW TRUE GIT_PROGRESS TRUE)
+FetchContent_Declare(jsoncons GIT_REPOSITORY https://github.com/danielaparker/jsoncons.git GIT_TAG v1.10.0 GIT_SHALLOW TRUE GIT_PROGRESS TRUE EXCLUDE_FROM_ALL)
+FetchContent_Declare(rapidcsv GIT_REPOSITORY https://github.com/d99kris/rapidcsv.git GIT_TAG v9.07 GIT_SHALLOW TRUE GIT_PROGRESS TRUE)
 FetchContent_Declare(ctre GIT_REPOSITORY https://github.com/hanickadot/compile-time-regular-expressions.git GIT_TAG v3.11.0 GIT_SHALLOW TRUE GIT_PROGRESS TRUE PATCH_COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/patch/ctre/ <SOURCE_DIR>/)
-FetchContent_Declare(boost_math GIT_REPOSITORY https://github.com/boostorg/math.git GIT_TAG boost-1.91.0 GIT_SHALLOW TRUE GIT_PROGRESS TRUE EXCLUDE_FROM_ALL SOURCE_SUBDIR _pludux_header_only)
+FetchContent_Declare(boost_math GIT_REPOSITORY https://github.com/boostorg/math.git GIT_TAG boost-1.92.0 GIT_SHALLOW TRUE GIT_PROGRESS TRUE EXCLUDE_FROM_ALL SOURCE_SUBDIR _pludux_header_only)
 FetchContent_MakeAvailable(jsoncons rapidcsv ctre boost_math)
 
 add_library(${PROJECT_NAME})
@@ -49,18 +49,19 @@ target_sources(${PROJECT_NAME}
     sources/backtest/closed_trade.cxx
     sources/backtest/trade_position.cxx
     sources/backtest/trade_session.cxx
-    sources/backtest/model_intent.cxx
-    sources/backtest/model_closed_position.cxx
-    sources/backtest/model_session.cxx
-    sources/backtest/model_performance_model.cxx
-    sources/backtest/model_performance.cxx
+    sources/backtest/strategy_intent.cxx
+    sources/backtest/strategy_closed_position.cxx
+    sources/backtest/strategy_session.cxx
+    sources/backtest/strategy_performance_model.cxx
+    sources/backtest/strategy_performance.cxx
     sources/backtest/entry_filter_method_context.cxx
-    sources/backtest/model_performance_method.cxx
-    sources/backtest/model_performance_node.cxx
+    sources/backtest/strategy_performance_method.cxx
+    sources/backtest/strategy_performance_node.cxx
     sources/backtest/asset.cxx
+    sources/backtest/external_asset_data.cxx
     sources/backtest/watchlist.cxx
-    sources/backtest/model.cxx
-    sources/backtest/model_inputs.cxx
+    sources/backtest/strategy.cxx
+    sources/backtest/strategy_inputs.cxx
     sources/backtest/market.cxx
     sources/backtest/broker.cxx
     sources/backtest/position_sizing.cxx
@@ -82,20 +83,25 @@ target_sources(${PROJECT_NAME}
     sources/backtest/risk_distance_node.cxx
     sources/backtest/position_method.cxx
     sources/backtest/position_node.cxx
+    sources/backtest/call_node.cxx
+    sources/backtest/extern_field_node.cxx
     sources/backtest/stop_target_price_method.cxx
     sources/backtest/stop_target_price_node.cxx
-    sources/backtest/strategy.cxx
+    sources/backtest/strategy_setup.cxx
     sources/backtest/system.cxx
     sources/backtest/portfolio.cxx
     sources/backtest/portfolio_timeline.cxx
     sources/backtest/portfolio_results.cxx
     sources/backtest/store_descriptor.cxx
     sources/backtest/store_arena.cxx
+    sources/backtest/table_field_parsing.cxx
+    sources/backtest/calls.cxx
+    sources/backtest/call_csv_import.cxx
     sources/backtest/store.cxx
     sources/backtest/backtest_runner.cxx
     sources/backtest/portfolio_runner.cxx
     sources/backtest/config_parser.cxx
-    sources/backtest/model_parser.cxx
+    sources/backtest/strategy_parser.cxx
     sources/backtest.cxx
 )
 target_link_libraries(${PROJECT_NAME} PUBLIC pludux::pludux-lib jsoncons rapidcsv ctre::ctre)

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.30)
 project(pludux
-  VERSION 0.8.1
+  VERSION 0.8.2
   HOMEPAGE_URL "https://github.com/janucaria/pludux"
   LANGUAGES CXX
 )
@@ -14,7 +14,7 @@ if(NOT EMSCRIPTEN)
   FetchContent_Declare(
     googletest
     GIT_REPOSITORY https://github.com/google/googletest.git
-    GIT_TAG        v1.17.0
+    GIT_TAG        v1.18.0
     GIT_SHALLOW    TRUE
     GIT_PROGRESS   TRUE
   )

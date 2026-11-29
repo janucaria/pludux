@@ -1,5 +1,7 @@
 module;
 
+#include <map>
+
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -13,7 +15,7 @@ module;
 #include <vector>
 
 #include <jsoncons/json.hpp>
-#include <jsoncons/reflect/json_conv_traits.hpp>
+#include <jsoncons/reflect/json_traits.hpp>
 
 export module pludux.apps.backtest.serialization;
 
@@ -25,6 +27,10 @@ import pludux.apps.backtest.view_state;
 import pludux.apps.backtest.application_state;
 
 namespace {
+
+static_assert(std::numeric_limits<double>::is_iec559 &&
+              std::numeric_limits<double>::digits == 53 &&
+              std::numeric_limits<double>::max_exponent == 1024);
 
 template<typename T>
 auto conversion_failed() -> jsoncons::conversion_result<T>
@@ -95,14 +101,12 @@ auto strict_as(const Json& json) -> T
       throw std::out_of_range{"Floating JSON integer is not lossless"};
     }
     if constexpr(std::is_unsigned_v<T>) {
-      if(value < 0.0 || static_cast<long double>(value) >
-                         static_cast<long double>(std::numeric_limits<T>::max())) {
+      if(value < 0.0 ||
+         value > static_cast<double>(std::numeric_limits<T>::max())) {
         throw std::out_of_range{"JSON integer is out of range"};
       }
-    } else if(static_cast<long double>(value) <
-               static_cast<long double>(std::numeric_limits<T>::min()) ||
-              static_cast<long double>(value) >
-               static_cast<long double>(std::numeric_limits<T>::max())) {
+    } else if(value < static_cast<double>(std::numeric_limits<T>::min()) ||
+              value > static_cast<double>(std::numeric_limits<T>::max())) {
       throw std::out_of_range{"JSON integer is out of range"};
     }
     return static_cast<T>(value);
@@ -122,6 +126,54 @@ auto value_or(const Json& json, const std::string& key, const T& default_value)
  -> T
 {
   return json.contains(key) ? strict_as<T>(json.at(key)) : default_value;
+}
+
+template<typename THandle, typename Json>
+auto optional_handle_or(const Json& json,
+                        const std::string& key,
+                        const THandle& default_value) -> THandle
+{
+  if(!json.contains(key)) {
+    return default_value;
+  }
+  const auto& value = json.at(key);
+  return value.is_null() ? THandle{} : strict_as<THandle>(value);
+}
+
+auto checked_store_index(pludux::backtest::StoreIndex index)
+ -> pludux::backtest::StoreIndex
+{
+  if(index == std::numeric_limits<pludux::backtest::StoreIndex>::max()) {
+    throw std::out_of_range{"Workspace resource index is out of range"};
+  }
+  return index;
+}
+
+template<typename Json>
+auto store_indices_from_json(const Json& json)
+ -> std::vector<pludux::backtest::StoreIndex>
+{
+  if(!json.is_array()) {
+    throw std::invalid_argument{"Expected a JSON array of workspace indices"};
+  }
+  auto indices = std::vector<pludux::backtest::StoreIndex>{};
+  indices.reserve(json.size());
+  for(const auto& value : json.array_range()) {
+    indices.push_back(
+     checked_store_index(strict_as<pludux::backtest::StoreIndex>(value)));
+  }
+  return indices;
+}
+
+template<typename Json>
+auto store_indices_to_json(
+ const std::vector<pludux::backtest::StoreIndex>& indices) -> Json
+{
+  auto json = typename Json::array();
+  for(const auto index : indices) {
+    json.push_back(checked_store_index(index));
+  }
+  return json;
 }
 
 template<typename Json>
@@ -144,7 +196,20 @@ void set_json(Json& json,
               const TValue& value)
 {
   json[key] =
-   jsoncons::reflect::json_conv_traits<Json, TValue>::to_json(aset, value);
+   jsoncons::reflect::json_traits<Json, TValue>::to_json(aset, value);
+}
+
+template<typename Json, typename THandle>
+void set_optional_handle(Json& json,
+                         const auto& aset,
+                         const std::string& key,
+                         const THandle& handle)
+{
+  if(handle.valid()) {
+    set_json(json, aset, key, handle);
+  } else {
+    json[key] = Json::null();
+  }
 }
 
 template<typename Json, typename TValue>
@@ -153,7 +218,7 @@ auto vector_to_json(const auto& aset, const std::vector<TValue>& values) -> Json
   auto json = typename Json::array();
   for(const auto& value : values) {
     json.push_back(
-     jsoncons::reflect::json_conv_traits<Json, TValue>::to_json(aset, value));
+     jsoncons::reflect::json_traits<Json, TValue>::to_json(aset, value));
   }
   return json;
 }
@@ -170,58 +235,86 @@ auto vector_from_json(const Json& json) -> std::vector<TValue>
 }
 
 template<typename Json>
-auto model_entry_to_json(const auto& aset, const pludux::backtest::Model& model)
+auto strategy_entry_to_json(const auto& aset, const pludux::backtest::Strategy& strategy)
  -> Json
 {
   auto json = Json{};
-  json["name"] = model.name();
+  json["name"] = strategy.name();
   json["config"] =
-   jsoncons::reflect::json_conv_traits<Json, pludux::backtest::Model>::to_json(
-    aset, model);
+   jsoncons::reflect::json_traits<Json, pludux::backtest::Strategy>::to_json(
+    aset, strategy);
   return json;
 }
 
-template<typename TModel, typename Json>
-auto model_entry_from_json(const Json& json) -> TModel
+template<typename Json>
+void migrate_workspace_call_nodes(Json& config)
 {
-  auto model = value_or<TModel>(json, "config", TModel{});
-  model.name(value_or<std::string>(json, "name", TModel{}.name()));
-  return model;
+  if(config.is_array()) {
+    for(auto& item : config.array_range()) {
+      migrate_workspace_call_nodes(item);
+    }
+  } else if(config.is_object()) {
+    for(auto& member : config.object_range()) {
+      auto& value = member.value();
+      if(member.key() == "method" && value.is_string() &&
+         value.as_string_view() == "OTHER.CALL") {
+        value = "CALL.FIELD";
+      } else {
+        migrate_workspace_call_nodes(value);
+      }
+    }
+  }
 }
 
 template<typename Json>
-auto models_to_json(const auto& aset,
-                    const std::vector<pludux::backtest::Model>& values) -> Json
+auto strategy_entry_from_json(const Json& json) -> pludux::backtest::Strategy
+{
+  using Strategy = pludux::backtest::Strategy;
+  auto strategy = Strategy{};
+  if(json.contains("config")) {
+    auto config = json.at("config");
+    // Keep the old expression editable with an unset tag after the workspace
+    // opens.
+    migrate_workspace_call_nodes(config);
+    strategy = strict_as<Strategy>(config);
+  }
+  strategy.name(value_or<std::string>(json, "name", Strategy{}.name()));
+  return strategy;
+}
+
+template<typename Json>
+auto strategies_to_json(const auto& aset,
+                    const std::vector<pludux::backtest::Strategy>& values) -> Json
 {
   auto json = typename Json::array();
   for(const auto& value : values) {
-    json.push_back(model_entry_to_json<Json>(aset, value));
+    json.push_back(strategy_entry_to_json<Json>(aset, value));
   }
   return json;
 }
 
 template<typename Json>
-auto models_from_json(const Json& json) -> std::vector<pludux::backtest::Model>
+auto strategies_from_json(const Json& json) -> std::vector<pludux::backtest::Strategy>
 {
-  auto values = std::vector<pludux::backtest::Model>{};
+  auto values = std::vector<pludux::backtest::Strategy>{};
   values.reserve(json.size());
   for(const auto& item : json.array_range()) {
-    values.push_back(model_entry_from_json<pludux::backtest::Model>(item));
+    values.push_back(strategy_entry_from_json(item));
   }
   return values;
 }
 
 template<typename Json>
-auto model_performance_from_json(const Json& json)
- -> pludux::backtest::ModelPerformanceConfig
+auto strategy_performance_from_json(const Json& json)
+ -> pludux::backtest::StrategyPerformanceConfig
 {
   using namespace pludux::backtest;
-  const auto defaults = ModelPerformanceConfig{};
+  const auto defaults = StrategyPerformanceConfig{};
   const auto serialize_break_even = [](auto value) -> std::string {
-    if(value == ModelPerformanceBreakEvenTreatment::Skip) {
+    if(value == StrategyPerformanceBreakEvenTreatment::Skip) {
       return "SKIP";
     }
-    if(value == ModelPerformanceBreakEvenTreatment::CountAsWin) {
+    if(value == StrategyPerformanceBreakEvenTreatment::CountAsWin) {
       return "COUNT_AS_WIN";
     }
     return "COUNT_AS_LOSS";
@@ -232,23 +325,24 @@ auto model_performance_from_json(const Json& json)
    serialize_break_even(defaults.break_even_treatment()));
   const auto break_even_treatment = [&] {
     if(break_even_value == "SKIP") {
-      return ModelPerformanceBreakEvenTreatment::Skip;
+      return StrategyPerformanceBreakEvenTreatment::Skip;
     }
     if(break_even_value == "COUNT_AS_WIN") {
-      return ModelPerformanceBreakEvenTreatment::CountAsWin;
+      return StrategyPerformanceBreakEvenTreatment::CountAsWin;
     }
     if(break_even_value == "COUNT_AS_LOSS") {
-      return ModelPerformanceBreakEvenTreatment::CountAsLoss;
+      return StrategyPerformanceBreakEvenTreatment::CountAsLoss;
     }
     throw std::invalid_argument{"Invalid break-even treatment"};
   }();
   const auto history = object_or_empty(json, "history");
-  const auto mode_value = value_or<int>(
-   history, "mode", static_cast<int>(defaults.history().mode()));
-  if(mode_value < static_cast<int>(ModelPerformanceHistoryMode::All) ||
-     mode_value >
-      static_cast<int>(ModelPerformanceHistoryMode::ExponentialDecay)) {
-    throw std::invalid_argument{"Invalid model-performance history mode"};
+  const auto mode_value = value_or<std::int32_t>(
+   history, "mode", static_cast<std::int32_t>(defaults.history().mode()));
+  if(mode_value <
+      static_cast<std::int32_t>(StrategyPerformanceHistoryMode::All) ||
+     mode_value > static_cast<std::int32_t>(
+                   StrategyPerformanceHistoryMode::ExponentialDecay)) {
+    throw std::invalid_argument{"Invalid strategy-performance history mode"};
   }
   const auto bayesian = object_or_empty(json, "bayesian");
   const auto default_win = BetaBernoulliModelNode{};
@@ -282,47 +376,44 @@ auto model_performance_from_json(const Json& json)
     payoff["method"] = "DISTRIBUTION.GAMMA_INVERSE_GAMMA";
     return payoff;
   };
-  return ModelPerformanceConfig{
-   ModelPerformanceHistoryPolicy{
-    static_cast<ModelPerformanceHistoryMode>(mode_value),
-    value_or<std::size_t>(history,
-                          "rollingWindow",
-                          defaults.history().rolling_window()),
-    value_or<double>(history,
-                     "exponentialDecay",
-                     defaults.history().exponential_decay())},
-   ModelPerformanceBayesianConfig{
+  return StrategyPerformanceConfig{
+   StrategyPerformanceHistoryPolicy{
+    static_cast<StrategyPerformanceHistoryMode>(mode_value),
+    value_or<std::uint32_t>(
+     history, "rollingWindow", defaults.history().rolling_window()),
+    value_or<double>(
+     history, "exponentialDecay", defaults.history().exponential_decay())},
+   StrategyPerformanceBayesianConfig{
     BayesianWinModelNode{BetaBernoulliModelNode{
-     value_or<double>(win_params,
-                      "priorWinProbability",
-                      default_win.prior_probability()),
-     value_or<double>(win_params, "priorStrength", default_win.prior_strength())}},
+     value_or<double>(
+      win_params, "priorWinProbability", default_win.prior_probability()),
+     value_or<double>(
+      win_params, "priorStrength", default_win.prior_strength())}},
     parse_payoff(bayesian.contains("winningPayoff")
                   ? bayesian.at("winningPayoff")
                   : default_payoff()),
-    parse_payoff(bayesian.contains("losingPayoff")
-                  ? bayesian.at("losingPayoff")
-                  : default_payoff())},
+    parse_payoff(bayesian.contains("losingPayoff") ? bayesian.at("losingPayoff")
+                                                   : default_payoff())},
    break_even_treatment};
 }
 
 template<typename Json>
-auto model_performance_to_json(
- const pludux::backtest::ModelPerformanceConfig& config) -> Json
+auto strategy_performance_to_json(
+ const pludux::backtest::StrategyPerformanceConfig& config) -> Json
 {
   auto json = Json{};
   switch(config.break_even_treatment()) {
-  case pludux::backtest::ModelPerformanceBreakEvenTreatment::Skip:
+  case pludux::backtest::StrategyPerformanceBreakEvenTreatment::Skip:
     json["breakEvenTreatment"] = "SKIP";
     break;
-  case pludux::backtest::ModelPerformanceBreakEvenTreatment::CountAsWin:
+  case pludux::backtest::StrategyPerformanceBreakEvenTreatment::CountAsWin:
     json["breakEvenTreatment"] = "COUNT_AS_WIN";
     break;
-  case pludux::backtest::ModelPerformanceBreakEvenTreatment::CountAsLoss:
+  case pludux::backtest::StrategyPerformanceBreakEvenTreatment::CountAsLoss:
     json["breakEvenTreatment"] = "COUNT_AS_LOSS";
     break;
   }
-  json["history"]["mode"] = static_cast<int>(config.history().mode());
+  json["history"]["mode"] = static_cast<std::int32_t>(config.history().mode());
   json["history"]["rollingWindow"] = config.history().rolling_window();
   json["history"]["exponentialDecay"] = config.history().exponential_decay();
   const auto* win_model =
@@ -362,7 +453,7 @@ auto model_performance_to_json(
 export namespace jsoncons::reflect {
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::NumericInputNode> {
+struct json_traits<Json, pludux::NumericInputNode> {
   using value_type = pludux::NumericInputNode;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -379,12 +470,14 @@ struct json_conv_traits<Json, pludux::NumericInputNode> {
   {
     try {
       const auto defaults = value_type{};
-      const auto representation = value_or<int>(
-       json, "representation", static_cast<int>(defaults.representation()));
+      const auto representation = value_or<std::int32_t>(
+       json,
+       "representation",
+       static_cast<std::int32_t>(defaults.representation()));
       if(representation <
-          static_cast<int>(value_type::ValueRepresentation::Decimal) ||
-         representation >
-          static_cast<int>(value_type::ValueRepresentation::UnsignedInteger)) {
+          static_cast<std::int32_t>(value_type::ValueRepresentation::Decimal) ||
+         representation > static_cast<std::int32_t>(
+                           value_type::ValueRepresentation::UnsignedInteger)) {
         throw std::invalid_argument{"Invalid numeric input representation"};
       }
       return result_type{value_type{
@@ -402,14 +495,14 @@ struct json_conv_traits<Json, pludux::NumericInputNode> {
   {
     auto json = Json{};
     json["label"] = input.label();
-    json["representation"] = static_cast<int>(input.representation());
+    json["representation"] = static_cast<std::int32_t>(input.representation());
     json["value"] = input.value();
     return json;
   }
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::PositionSizingNode> {
+struct json_traits<Json, pludux::backtest::PositionSizingNode> {
   using value_type = pludux::backtest::PositionSizingNode;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -452,22 +545,22 @@ struct json_conv_traits<Json, pludux::backtest::PositionSizingNode> {
                           "equityFraction",
                           defaults.equity_fraction())}}};
       }
-      if(method == "POSITION_SIZING.MODEL_PERFORMANCE_BAYESIAN_KELLY") {
-        const auto defaults = ModelPerformanceBayesianKellySizing{};
+      if(method == "POSITION_SIZING.STRATEGY_PERFORMANCE_BAYESIAN_KELLY") {
+        const auto defaults = StrategyPerformanceBayesianKellySizing{};
         const auto estimate_name = value_or<std::string>(
          params,
          "estimate",
          defaults.estimate() ==
-             ModelPerformanceBayesianKellyEstimate::PosteriorMean
+             StrategyPerformanceBayesianKellyEstimate::PosteriorMean
           ? "POSTERIOR_MEAN"
           : "ADVERSE_QUANTILES");
         const auto estimate =
          estimate_name == "POSTERIOR_MEAN"
-          ? ModelPerformanceBayesianKellyEstimate::PosteriorMean
+          ? StrategyPerformanceBayesianKellyEstimate::PosteriorMean
          : estimate_name == "ADVERSE_QUANTILES"
-           ? ModelPerformanceBayesianKellyEstimate::AdverseQuantiles
+           ? StrategyPerformanceBayesianKellyEstimate::AdverseQuantiles
            : throw std::invalid_argument{"Invalid Bayesian Kelly estimate"};
-        return result_type{value_type{ModelPerformanceBayesianKellySizing{
+        return result_type{value_type{StrategyPerformanceBayesianKellySizing{
          estimate,
          value_or<double>(params,
                           "centralCredibleMass",
@@ -508,11 +601,11 @@ struct json_conv_traits<Json, pludux::backtest::PositionSizingNode> {
       json["method"] = "POSITION_SIZING.EQUITY_FRACTION";
       json["params"]["equityFraction"] = value->equity_fraction();
     } else if(const auto* value =
-               position_sizing_node_cast<ModelPerformanceBayesianKellySizing>(
+               position_sizing_node_cast<StrategyPerformanceBayesianKellySizing>(
                 node)) {
-      json["method"] = "POSITION_SIZING.MODEL_PERFORMANCE_BAYESIAN_KELLY";
+      json["method"] = "POSITION_SIZING.STRATEGY_PERFORMANCE_BAYESIAN_KELLY";
       json["params"]["estimate"] =
-       value->estimate() == ModelPerformanceBayesianKellyEstimate::PosteriorMean
+       value->estimate() == StrategyPerformanceBayesianKellyEstimate::PosteriorMean
         ? "POSTERIOR_MEAN"
         : "ADVERSE_QUANTILES";
       json["params"]["centralCredibleMass"] = value->central_credible_mass();
@@ -526,7 +619,7 @@ struct json_conv_traits<Json, pludux::backtest::PositionSizingNode> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::DrawdownAdjustment> {
+struct json_traits<Json, pludux::backtest::DrawdownAdjustment> {
   using value_type = pludux::backtest::DrawdownAdjustment;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -569,7 +662,7 @@ struct json_conv_traits<Json, pludux::backtest::DrawdownAdjustment> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::InsufficientCashPolicy> {
+struct json_traits<Json, pludux::backtest::InsufficientCashPolicy> {
   using value_type = pludux::backtest::InsufficientCashPolicy;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -614,7 +707,7 @@ struct json_conv_traits<Json, pludux::backtest::InsufficientCashPolicy> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::Profile> {
+struct json_traits<Json, pludux::backtest::Profile> {
   using value_type = pludux::backtest::Profile;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -659,7 +752,7 @@ struct json_conv_traits<Json, pludux::backtest::Profile> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::BrokerFee> {
+struct json_traits<Json, pludux::backtest::BrokerFee> {
   using value_type = pludux::backtest::BrokerFee;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -676,16 +769,19 @@ struct json_conv_traits<Json, pludux::backtest::BrokerFee> {
   {
     try {
       const auto defaults = value_type{};
-      const auto fee_type = value_or<std::size_t>(
-       json, "feeType", static_cast<std::size_t>(defaults.fee_type()));
-      const auto fee_position = value_or<std::size_t>(
-       json, "feePosition", static_cast<std::size_t>(defaults.fee_position()));
-      const auto fee_trigger = value_or<std::size_t>(
-       json, "feeTrigger", static_cast<std::size_t>(defaults.fee_trigger()));
-      if(fee_type > static_cast<std::size_t>(value_type::FeeType::Fixed) ||
+      const auto fee_type = value_or<std::uint32_t>(
+       json, "feeType", static_cast<std::uint32_t>(defaults.fee_type()));
+      const auto fee_position = value_or<std::uint32_t>(
+       json,
+       "feePosition",
+       static_cast<std::uint32_t>(defaults.fee_position()));
+      const auto fee_trigger = value_or<std::uint32_t>(
+       json, "feeTrigger", static_cast<std::uint32_t>(defaults.fee_trigger()));
+      if(fee_type > static_cast<std::uint32_t>(value_type::FeeType::Fixed) ||
          fee_position >
-          static_cast<std::size_t>(value_type::FeePosition::LongAndShort) ||
-         fee_trigger > static_cast<std::size_t>(value_type::FeeTrigger::All)) {
+          static_cast<std::uint32_t>(value_type::FeePosition::LongAndShort) ||
+         fee_trigger >
+          static_cast<std::uint32_t>(value_type::FeeTrigger::All)) {
         throw std::invalid_argument{"Invalid broker fee enum value"};
       }
       return result_type{value_type{
@@ -705,16 +801,16 @@ struct json_conv_traits<Json, pludux::backtest::BrokerFee> {
   {
     auto json = Json{};
     json["name"] = fee.name();
-    json["feeType"] = static_cast<std::size_t>(fee.fee_type());
-    json["feePosition"] = static_cast<std::size_t>(fee.fee_position());
-    json["feeTrigger"] = static_cast<std::size_t>(fee.fee_trigger());
+    json["feeType"] = static_cast<std::uint32_t>(fee.fee_type());
+    json["feePosition"] = static_cast<std::uint32_t>(fee.fee_position());
+    json["feeTrigger"] = static_cast<std::uint32_t>(fee.fee_trigger());
     json["feeValue"] = fee.value();
     return json;
   }
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::Broker> {
+struct json_traits<Json, pludux::backtest::Broker> {
   using value_type = pludux::backtest::Broker;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -753,7 +849,7 @@ struct json_conv_traits<Json, pludux::backtest::Broker> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::Market> {
+struct json_traits<Json, pludux::backtest::Market> {
   using value_type = pludux::backtest::Market;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -794,7 +890,7 @@ struct json_conv_traits<Json, pludux::backtest::Market> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::AssetQuoteFieldResolver> {
+struct json_traits<Json, pludux::AssetQuoteFieldResolver> {
   using value_type = pludux::AssetQuoteFieldResolver;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -839,7 +935,7 @@ struct json_conv_traits<Json, pludux::AssetQuoteFieldResolver> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::AssetData> {
+struct json_traits<Json, pludux::AssetData> {
   using value_type = pludux::AssetData;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -858,7 +954,9 @@ struct json_conv_traits<Json, pludux::AssetData> {
       auto data = std::vector<double>{};
       if(json.contains("data")) {
         for(const auto& item : json.at("data").array_range()) {
-          data.push_back(strict_as<double>(item));
+          data.push_back(item.is_null()
+                          ? std::numeric_limits<double>::quiet_NaN()
+                          : strict_as<double>(item));
         }
       }
 
@@ -881,7 +979,7 @@ struct json_conv_traits<Json, pludux::AssetData> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::AssetHistory> {
+struct json_traits<Json, pludux::AssetHistory> {
   using value_type = pludux::AssetHistory;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -925,7 +1023,7 @@ struct json_conv_traits<Json, pludux::AssetHistory> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::Asset> {
+struct json_traits<Json, pludux::backtest::Asset> {
   using value_type = pludux::backtest::Asset;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -965,7 +1063,7 @@ struct json_conv_traits<Json, pludux::backtest::Asset> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::Watchlist> {
+struct json_traits<Json, pludux::backtest::Watchlist> {
   using value_type = pludux::backtest::Watchlist;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -981,11 +1079,26 @@ struct json_conv_traits<Json, pludux::backtest::Watchlist> {
   {
     try {
       const auto defaults = value_type{};
+      using namespace pludux::backtest;
+      auto events = std::vector<WatchlistEvent>{};
+      if(json.contains("events")) {
+        for(const auto& event : json.at("events").array_range()) {
+          const auto action = strict_as<std::string>(event.at("action"));
+          if(action != "add" && action != "remove") {
+            throw std::invalid_argument{"Invalid Watchlist event action"};
+          }
+          events.push_back({strict_as<double>(event.at("datetime")),
+                            event.at("asset").template as<AssetStoreHandle>(),
+                            action == "add" ? WatchlistEventAction::Add
+                                            : WatchlistEventAction::Remove});
+        }
+      }
       return result_type{value_type{
        value_or<std::string>(json, "name", defaults.name()),
        json.contains("assets")
-        ? vector_from_json<pludux::backtest::AssetStoreHandle>(json.at("assets"))
-        : defaults.asset_handles()}};
+        ? vector_from_json<AssetStoreHandle>(json.at("assets"))
+        : defaults.asset_handles(),
+       std::move(events)}};
     } catch(...) {
       return conversion_failed<value_type>();
     }
@@ -998,6 +1111,19 @@ struct json_conv_traits<Json, pludux::backtest::Watchlist> {
     auto json = Json{};
     json["name"] = watchlist.name();
     json["assets"] = vector_to_json<Json>(aset, watchlist.asset_handles());
+    if(!watchlist.events().empty()) {
+      auto events = typename Json::array();
+      for(const auto& event : watchlist.events()) {
+        auto row = Json{};
+        row["datetime"] = event.datetime;
+        set_json(row, aset, "asset", event.asset_handle);
+        row["action"] = event.action == pludux::backtest::WatchlistEventAction::Add
+                         ? "add"
+                         : "remove";
+        events.push_back(std::move(row));
+      }
+      json["events"] = std::move(events);
+    }
     return json;
   }
 };
@@ -1005,14 +1131,14 @@ struct json_conv_traits<Json, pludux::backtest::Watchlist> {
 template<typename Json, typename THandle>
   requires std::same_as<THandle, pludux::backtest::AssetStoreHandle> ||
            std::same_as<THandle, pludux::backtest::WatchlistStoreHandle> ||
-           std::same_as<THandle, pludux::backtest::ModelStoreHandle> ||
+           std::same_as<THandle, pludux::backtest::StrategyStoreHandle> ||
            std::same_as<THandle, pludux::backtest::MarketStoreHandle> ||
            std::same_as<THandle, pludux::backtest::BrokerStoreHandle> ||
            std::same_as<THandle, pludux::backtest::ProfileStoreHandle> ||
-           std::same_as<THandle, pludux::backtest::StrategyStoreHandle> ||
            std::same_as<THandle, pludux::backtest::SystemStoreHandle> ||
-           std::same_as<THandle, pludux::backtest::PortfolioStoreHandle>
-struct json_conv_traits<Json, THandle> {
+           std::same_as<THandle, pludux::backtest::PortfolioStoreHandle> ||
+           std::same_as<THandle, pludux::backtest::CallStoreHandle>
+struct json_traits<Json, THandle> {
   using value_type = THandle;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -1028,9 +1154,10 @@ struct json_conv_traits<Json, THandle> {
                             const Json& json)
   {
     try {
-      return result_type{
-       value_type{required_as<std::size_t>(json, "slotIndex"),
-                  required_as<std::size_t>(json, "generation")}};
+      return result_type{value_type{
+       checked_store_index(
+        required_as<pludux::backtest::StoreIndex>(json, "slotIndex")),
+       required_as<pludux::backtest::StoreGeneration>(json, "generation")}};
     } catch(...) {
       return conversion_failed<value_type>();
     }
@@ -1040,6 +1167,9 @@ struct json_conv_traits<Json, THandle> {
   static Json to_json(const jsoncons::allocator_set<Alloc, TempAlloc>&,
                       const value_type& handle)
   {
+    if(!handle.valid()) {
+      throw std::invalid_argument{"Expected a resource handle"};
+    }
     auto json = Json{};
     json["slotIndex"] = handle.slot_index();
     json["generation"] = handle.generation();
@@ -1048,7 +1178,7 @@ struct json_conv_traits<Json, THandle> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::StoreSlot> {
+struct json_traits<Json, pludux::backtest::StoreSlot> {
   using value_type = pludux::backtest::StoreSlot;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -1064,10 +1194,11 @@ struct json_conv_traits<Json, pludux::backtest::StoreSlot> {
                             const Json& json)
   {
     try {
-      return result_type{
-       value_type{required_as<std::size_t>(json, "valueIndex"),
-                  required_as<std::size_t>(json, "generation"),
-                  required_as<bool>(json, "alive")}};
+      return result_type{value_type{
+       checked_store_index(
+        required_as<pludux::backtest::StoreIndex>(json, "valueIndex")),
+       required_as<pludux::backtest::StoreGeneration>(json, "generation"),
+       required_as<bool>(json, "alive")}};
     } catch(...) {
       return conversion_failed<value_type>();
     }
@@ -1078,7 +1209,7 @@ struct json_conv_traits<Json, pludux::backtest::StoreSlot> {
                       const value_type& slot)
   {
     auto json = Json{};
-    json["valueIndex"] = slot.value_index();
+    json["valueIndex"] = checked_store_index(slot.value_index());
     json["generation"] = slot.generation();
     json["alive"] = slot.alive();
     return json;
@@ -1086,7 +1217,7 @@ struct json_conv_traits<Json, pludux::backtest::StoreSlot> {
 };
 
 template<typename Json, typename TValue, typename THandle>
-struct json_conv_traits<Json,
+struct json_traits<Json,
                         pludux::backtest::StoreDataResolver<TValue, THandle>> {
   using value_type = pludux::backtest::StoreDataResolver<TValue, THandle>;
   using result_type = jsoncons::conversion_result<value_type>;
@@ -1105,8 +1236,8 @@ struct json_conv_traits<Json,
     try {
       return result_type{value_type{
        vector_from_json<pludux::backtest::StoreSlot>(json.at("slots")),
-       required_as<std::vector<std::size_t>>(json, "valueToSlotIndices"),
-       required_as<std::vector<std::size_t>>(json, "freeSlotIndices")}};
+       store_indices_from_json(json.at("valueToSlotIndices")),
+       store_indices_from_json(json.at("freeSlotIndices"))}};
     } catch(...) {
       return conversion_failed<value_type>();
     }
@@ -1118,15 +1249,17 @@ struct json_conv_traits<Json,
   {
     auto json = Json{};
     json["slots"] = vector_to_json<Json>(aset, resolver.slots());
-    json["valueToSlotIndices"] = resolver.value_to_slot_indices();
-    json["freeSlotIndices"] = resolver.free_slot_indices();
+    json["valueToSlotIndices"] =
+     store_indices_to_json<Json>(resolver.value_to_slot_indices());
+    json["freeSlotIndices"] =
+     store_indices_to_json<Json>(resolver.free_slot_indices());
     return json;
   }
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::Strategy> {
-  using value_type = pludux::backtest::Strategy;
+struct json_traits<Json, pludux::backtest::StrategySetup> {
+  using value_type = pludux::backtest::StrategySetup;
   using result_type = jsoncons::conversion_result<value_type>;
 
   static constexpr bool is_compatible = true;
@@ -1141,19 +1274,19 @@ struct json_conv_traits<Json, pludux::backtest::Strategy> {
                             const Json& json)
   {
     try {
+      if(!json.is_object()) return conversion_failed<value_type>();
       const auto defaults = value_type{};
       return result_type{value_type{
-       value_or<std::string>(json, "name", defaults.name()),
-       value_or<pludux::backtest::ModelStoreHandle>(
-        json, "model", defaults.model_handle()),
-       value_or<pludux::backtest::ProfileStoreHandle>(
-        json, "profile", defaults.profile_handle()),
+       optional_handle_or<pludux::backtest::StrategyStoreHandle>(
+        json, "strategy", defaults.strategy_handle()),
        json.contains("inputs")
         ? vector_from_json<pludux::NumericInputNode>(json.at("inputs"))
         : defaults.inputs(),
        json.contains("entryFilter")
         ? pludux::backtest::parse_entry_filter_node(json.at("entryFilter"))
-        : defaults.entry_filter()}};
+        : defaults.entry_filter(),
+       value_or<pludux::backtest::CallMappings>(
+        json, "callFieldMappings", {})}};
     } catch(...) {
       return conversion_failed<value_type>();
     }
@@ -1164,10 +1297,9 @@ struct json_conv_traits<Json, pludux::backtest::Strategy> {
                       const value_type& setup)
   {
     auto json = Json{};
-    json["name"] = setup.name();
-    set_json(json, aset, "model", setup.model_handle());
-    set_json(json, aset, "profile", setup.profile_handle());
+    set_optional_handle(json, aset, "strategy", setup.strategy_handle());
     json["inputs"] = vector_to_json<Json>(aset, setup.inputs());
+    set_json(json, aset, "callFieldMappings", setup.call_mappings());
     json["entryFilter"] =
      pludux::backtest::serialize_entry_filter_node(setup.entry_filter());
     return json;
@@ -1175,8 +1307,9 @@ struct json_conv_traits<Json, pludux::backtest::Strategy> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::SystemFailsafeStrategy> {
-  using value_type = pludux::backtest::SystemFailsafeStrategy;
+struct json_traits<Json, pludux::backtest::SystemAlternateStrategy> {
+  using value_type = pludux::backtest::SystemAlternateStrategy;
+  using Activation = pludux::backtest::AlternateStrategyActivation;
   using result_type = jsoncons::conversion_result<value_type>;
 
   static constexpr bool is_compatible = true;
@@ -1191,24 +1324,22 @@ struct json_conv_traits<Json, pludux::backtest::SystemFailsafeStrategy> {
                             const Json& json)
   {
     try {
+      if(!json.is_object()) return conversion_failed<value_type>();
       const auto defaults = value_type{};
       const auto activation = value_or<std::string>(
        json,
        "activation",
-       defaults.activation() == pludux::backtest::FailsafeStrategyActivation::Always
+       defaults.activation() == Activation::Always
         ? "ALWAYS"
         : "PREVIOUS_STRATEGY_ENTRY_FILTERED_POSITION");
-      auto activation_value =
-       pludux::backtest::FailsafeStrategyActivation::Always;
+      auto activation_value = Activation::Always;
       if(activation == "PREVIOUS_STRATEGY_ENTRY_FILTERED_POSITION") {
-        activation_value = pludux::backtest::FailsafeStrategyActivation::
-         PreviousStrategyEntryFilteredPosition;
+        activation_value = Activation::Failsafe;
       } else if(activation != "ALWAYS") {
-        throw std::invalid_argument{"Invalid failsafe activation"};
+        throw std::invalid_argument{"Invalid alternate activation"};
       }
       return result_type{value_type{
-       value_or<pludux::backtest::StrategyStoreHandle>(
-        json, "strategy", defaults.strategy_handle()),
+       value_or<pludux::backtest::StrategySetup>(json, "setup", defaults.setup()),
        activation_value}};
     } catch(...) {
       return conversion_failed<value_type>();
@@ -1217,21 +1348,99 @@ struct json_conv_traits<Json, pludux::backtest::SystemFailsafeStrategy> {
 
   template<typename Alloc, typename TempAlloc>
   static Json to_json(const jsoncons::allocator_set<Alloc, TempAlloc>& aset,
-                      const value_type& failsafe)
+                      const value_type& alternate)
   {
     auto json = Json{};
-    json["activation"] = failsafe.activation() ==
-                           pludux::backtest::FailsafeStrategyActivation::
-                            PreviousStrategyEntryFilteredPosition
+    json["activation"] = alternate.activation() == Activation::Failsafe
                           ? "PREVIOUS_STRATEGY_ENTRY_FILTERED_POSITION"
                           : "ALWAYS";
-    set_json(json, aset, "strategy", failsafe.strategy_handle());
+    set_json(json, aset, "setup", alternate.setup());
     return json;
   }
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::System> {
+struct json_traits<Json, pludux::backtest::CallRecord> {
+  using value_type = pludux::backtest::CallRecord;
+  using result_type = jsoncons::conversion_result<value_type>;
+  static bool is(const Json& json)
+  {
+    return json.is_object();
+  }
+
+  template<typename Alloc, typename TempAlloc>
+  static result_type try_as(const jsoncons::allocator_set<Alloc, TempAlloc>&,
+                            const Json& json)
+  {
+    try {
+      auto call = value_type{required_as<double>(json, "datetime"),
+                             required_as<std::string>(json, "asset"),
+                             required_as<std::string>(json, "tag"),
+                             {}};
+      for(const auto& [name, value] : json.at("fields").object_range()) {
+        call.fields.emplace(name,
+                            value.is_null()
+                             ? std::numeric_limits<double>::quiet_NaN()
+                             : strict_as<double>(value));
+      }
+      return result_type{std::move(call)};
+    } catch(...) {
+      return conversion_failed<value_type>();
+    }
+  }
+
+  template<typename Alloc, typename TempAlloc>
+  static Json to_json(const jsoncons::allocator_set<Alloc, TempAlloc>&,
+                      const value_type& call)
+  {
+    auto fields = Json{jsoncons::json_object_arg};
+    for(const auto& [name, value] : call.fields)
+      fields[name] = std::isnan(value) ? Json::null() : Json{value};
+    auto result = Json{jsoncons::json_object_arg};
+    result["datetime"] = call.datetime;
+    result["asset"] = call.asset;
+    result["tag"] = call.tag;
+    result["fields"] = std::move(fields);
+    return result;
+  }
+};
+
+template<typename Json>
+struct json_traits<Json, pludux::backtest::Call> {
+  using value_type = pludux::backtest::Call;
+  using result_type = jsoncons::conversion_result<value_type>;
+
+  static bool is(const Json& json)
+  {
+    return json.is_object();
+  }
+
+  template<typename Alloc, typename TempAlloc>
+  static result_type try_as(const jsoncons::allocator_set<Alloc, TempAlloc>&,
+                            const Json& json)
+  {
+    try {
+      return result_type{value_type{
+       required_as<std::string>(json, "name"),
+       vector_from_json<pludux::backtest::CallRecord>(json.at("records"))}};
+    } catch(...) {
+      return conversion_failed<value_type>();
+    }
+  }
+
+  template<typename Alloc, typename TempAlloc>
+  static Json to_json(const jsoncons::allocator_set<Alloc, TempAlloc>& aset,
+                      const value_type& call)
+  {
+    auto json = Json{jsoncons::json_object_arg};
+    json["name"] = call.name();
+    json["records"] = vector_to_json<Json>(aset, call.records());
+    return json;
+  }
+};
+
+template<typename Json>
+struct json_traits<Json, pludux::backtest::System> {
   using value_type = pludux::backtest::System;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -1247,20 +1456,38 @@ struct json_conv_traits<Json, pludux::backtest::System> {
                             const Json& json)
   {
     try {
+      if(!json.is_object()) return conversion_failed<value_type>();
       const auto defaults = value_type{};
-      return result_type{value_type{
+      auto system = value_type{
        value_or<std::string>(json, "name", defaults.name()),
-       value_or<pludux::backtest::WatchlistStoreHandle>(
+       optional_handle_or<pludux::backtest::WatchlistStoreHandle>(
         json, "watchlist", defaults.watchlist_handle()),
-       json.contains("modelPerformance")
-        ? model_performance_from_json(json.at("modelPerformance"))
-        : defaults.model_performance(),
-       value_or<pludux::backtest::StrategyStoreHandle>(
-        json, "mainStrategy", defaults.main_strategy_handle()),
+       optional_handle_or<pludux::backtest::ProfileStoreHandle>(
+        json, "profile", defaults.profile_handle()),
+       json.contains("strategyPerformance")
+        ? strategy_performance_from_json(json.at("strategyPerformance"))
+        : defaults.strategy_performance(),
+       value_or<pludux::backtest::StrategySetup>(
+        json, "mainSetup", defaults.main_setup()),
        json.contains("failsafeStrategies")
-        ? vector_from_json<pludux::backtest::SystemFailsafeStrategy>(
+        ? vector_from_json<pludux::backtest::SystemAlternateStrategy>(
            json.at("failsafeStrategies"))
-        : defaults.failsafe_strategies()}};
+        : defaults.alternate_strategies(),
+       optional_handle_or<pludux::backtest::CallStoreHandle>(
+        json, "call", defaults.call_handle())};
+      if(json.contains("externalBindings")) {
+        const auto& bindings = json.at("externalBindings");
+        if(!bindings.is_object())
+          return conversion_failed<value_type>();
+        for(const auto& [reference, binding] : bindings.object_range()) {
+          if(reference.empty())
+            return conversion_failed<value_type>();
+          system.external_bindings().emplace(
+           reference,
+           binding.template as<pludux::backtest::AssetStoreHandle>());
+        }
+      }
+      return result_type{std::move(system)};
     } catch(...) {
       return conversion_failed<value_type>();
     }
@@ -1272,18 +1499,28 @@ struct json_conv_traits<Json, pludux::backtest::System> {
   {
     auto json = Json{};
     json["name"] = system.name();
-    set_json(json, aset, "watchlist", system.watchlist_handle());
-    json["modelPerformance"] =
-     model_performance_to_json<Json>(system.model_performance());
-    set_json(json, aset, "mainStrategy", system.main_strategy_handle());
+    set_optional_handle(json, aset, "watchlist", system.watchlist_handle());
+    set_optional_handle(json, aset, "profile", system.profile_handle());
+    json["strategyPerformance"] =
+     strategy_performance_to_json<Json>(system.strategy_performance());
+    set_json(json, aset, "mainSetup", system.main_setup());
+    set_optional_handle(json, aset, "call", system.call_handle());
+    // Preserve the JSON field used by existing saved Systems.
     json["failsafeStrategies"] =
-     vector_to_json<Json>(aset, system.failsafe_strategies());
+     vector_to_json<Json>(aset, system.alternate_strategies());
+    if(!system.external_bindings().empty()) {
+      auto bindings = Json{jsoncons::json_object_arg};
+      for(const auto& [reference, handle] : system.external_bindings()) {
+        set_json(bindings, aset, reference, handle);
+      }
+      json["externalBindings"] = std::move(bindings);
+    }
     return json;
   }
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::PortfolioEntryComparatorOrder> {
+struct json_traits<Json, pludux::backtest::PortfolioEntryComparatorOrder> {
   using value_type = pludux::backtest::PortfolioEntryComparatorOrder;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -1322,7 +1559,7 @@ struct json_conv_traits<Json, pludux::backtest::PortfolioEntryComparatorOrder> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::PortfolioEntryComparator> {
+struct json_traits<Json, pludux::backtest::PortfolioEntryComparator> {
   using value_type = pludux::backtest::PortfolioEntryComparator;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -1366,7 +1603,7 @@ struct json_conv_traits<Json, pludux::backtest::PortfolioEntryComparator> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::Portfolio> {
+struct json_traits<Json, pludux::backtest::Portfolio> {
   using value_type = pludux::backtest::Portfolio;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -1386,15 +1623,14 @@ struct json_conv_traits<Json, pludux::backtest::Portfolio> {
       return result_type{value_type{
        value_or<std::string>(json, "name", defaults.name()),
        value_or<double>(json, "initialCapital", defaults.initial_capital()),
-       value_or<pludux::backtest::MarketStoreHandle>(
+       optional_handle_or<pludux::backtest::MarketStoreHandle>(
         json, "market", defaults.market_handle()),
-       value_or<pludux::backtest::BrokerStoreHandle>(
+       optional_handle_or<pludux::backtest::BrokerStoreHandle>(
         json, "broker", defaults.broker_handle()),
-       value_or<std::size_t>(
+       value_or<std::uint32_t>(
         json, "maximumOpenTrades", defaults.maximum_open_trades()),
-       value_or<std::size_t>(json,
-                             "maximumCombinedLayers",
-                             defaults.maximum_combined_layers()),
+       value_or<std::uint32_t>(
+        json, "maximumCombinedLayers", defaults.maximum_combined_layers()),
        json.contains("entryComparators")
         ? vector_from_json<pludux::backtest::PortfolioEntryComparator>(
            json.at("entryComparators"))
@@ -1402,7 +1638,11 @@ struct json_conv_traits<Json, pludux::backtest::Portfolio> {
        json.contains("systems")
         ? vector_from_json<pludux::backtest::SystemStoreHandle>(
            json.at("systems"))
-        : defaults.system_handles()}};
+        : defaults.system_handles(),
+       json.contains("intrabarPath")
+        ? pludux::backtest::parse_intrabar_path(
+           strict_as<std::string>(json.at("intrabarPath")))
+        : defaults.intrabar_path()}};
     } catch(...) {
       return conversion_failed<value_type>();
     }
@@ -1415,10 +1655,12 @@ struct json_conv_traits<Json, pludux::backtest::Portfolio> {
     auto json = Json{};
     json["name"] = portfolio.name();
     json["initialCapital"] = portfolio.initial_capital();
-    set_json(json, aset, "market", portfolio.market_handle());
-    set_json(json, aset, "broker", portfolio.broker_handle());
+    set_optional_handle(json, aset, "market", portfolio.market_handle());
+    set_optional_handle(json, aset, "broker", portfolio.broker_handle());
     json["maximumOpenTrades"] = portfolio.maximum_open_trades();
     json["maximumCombinedLayers"] = portfolio.maximum_combined_layers();
+    json["intrabarPath"] =
+     pludux::backtest::serialize_intrabar_path(portfolio.intrabar_path());
     json["entryComparators"] =
      vector_to_json<Json>(aset, portfolio.entry_comparators());
     json["systems"] = vector_to_json<Json>(aset, portfolio.system_handles());
@@ -1427,7 +1669,7 @@ struct json_conv_traits<Json, pludux::backtest::Portfolio> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::StoreDescriptor> {
+struct json_traits<Json, pludux::backtest::StoreDescriptor> {
   using value_type = pludux::backtest::StoreDescriptor;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -1463,8 +1705,9 @@ struct json_conv_traits<Json, pludux::backtest::StoreDescriptor> {
         pludux::backtest::WatchlistStoreHandle>>(json,
                                                  "watchlistStoreDataResolver"),
        required_as<pludux::backtest::StoreDataResolver<
-        pludux::backtest::Model,
-        pludux::backtest::ModelStoreHandle>>(json, "modelStoreDataResolver"),
+        pludux::backtest::Strategy,
+        pludux::backtest::StrategyStoreHandle>>(json,
+                                                "strategyStoreDataResolver"),
        required_as<pludux::backtest::StoreDataResolver<
         pludux::backtest::Market,
         pludux::backtest::MarketStoreHandle>>(json, "marketStoreDataResolver"),
@@ -1475,11 +1718,11 @@ struct json_conv_traits<Json, pludux::backtest::StoreDescriptor> {
         pludux::backtest::Profile,
         pludux::backtest::ProfileStoreHandle>>(json,
                                                "profileStoreDataResolver"),
-       required_as<pludux::backtest::StoreDataResolver<
-        pludux::backtest::Strategy,
-        pludux::backtest::StrategyStoreHandle>>(json,
-                                                "strategyStoreDataResolver"),
-       std::move(portfolio_results_resolver)}};
+       std::move(portfolio_results_resolver),
+       value_or<
+        pludux::backtest::StoreDataResolver<pludux::backtest::Call,
+                                            pludux::backtest::CallStoreHandle>>(
+        json, "callResourceResolver", {})}};
     } catch(...) {
       return conversion_failed<value_type>();
     }
@@ -1508,8 +1751,8 @@ struct json_conv_traits<Json, pludux::backtest::StoreDescriptor> {
              descriptor.watchlist_store_data_resolver());
     set_json(json,
              aset,
-             "modelStoreDataResolver",
-             descriptor.model_store_data_resolver());
+             "strategyStoreDataResolver",
+             descriptor.strategy_store_data_resolver());
     set_json(json,
              aset,
              "marketStoreDataResolver",
@@ -1522,16 +1765,13 @@ struct json_conv_traits<Json, pludux::backtest::StoreDescriptor> {
              aset,
              "profileStoreDataResolver",
              descriptor.profile_store_data_resolver());
-    set_json(json,
-             aset,
-             "strategyStoreDataResolver",
-             descriptor.strategy_store_data_resolver());
+    set_json(json, aset, "callResourceResolver", descriptor.call_resolver());
     return json;
   }
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::StoreArena> {
+struct json_traits<Json, pludux::backtest::StoreArena> {
   using value_type = pludux::backtest::StoreArena;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -1552,12 +1792,14 @@ struct json_conv_traits<Json, pludux::backtest::StoreArena> {
        vector_from_json<pludux::backtest::Portfolio>(json.at("portfolios")),
        vector_from_json<pludux::backtest::Asset>(json.at("assets")),
        vector_from_json<pludux::backtest::Watchlist>(json.at("watchlists")),
-       models_from_json(json.at("models")),
+       strategies_from_json(json.at("strategies")),
        vector_from_json<pludux::backtest::Market>(json.at("markets")),
        vector_from_json<pludux::backtest::Broker>(json.at("brokers")),
        vector_from_json<pludux::backtest::Profile>(json.at("profiles")),
-       vector_from_json<pludux::backtest::Strategy>(json.at("strategies")),
-       {}}};
+       {},
+       json.contains("callResources")
+        ? vector_from_json<pludux::backtest::Call>(json.at("callResources"))
+        : std::vector<pludux::backtest::Call>{}}};
     } catch(...) {
       return conversion_failed<value_type>();
     }
@@ -1572,17 +1814,17 @@ struct json_conv_traits<Json, pludux::backtest::StoreArena> {
     json["portfolios"] = vector_to_json<Json>(aset, arena.portfolios());
     json["assets"] = vector_to_json<Json>(aset, arena.assets());
     json["watchlists"] = vector_to_json<Json>(aset, arena.watchlists());
-    json["models"] = models_to_json<Json>(aset, arena.models());
+    json["strategies"] = strategies_to_json<Json>(aset, arena.strategies());
     json["markets"] = vector_to_json<Json>(aset, arena.markets());
     json["brokers"] = vector_to_json<Json>(aset, arena.brokers());
     json["profiles"] = vector_to_json<Json>(aset, arena.profiles());
-    json["strategies"] = vector_to_json<Json>(aset, arena.strategies());
+    json["callResources"] = vector_to_json<Json>(aset, arena.calls());
     return json;
   }
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::backtest::Store> {
+struct json_traits<Json, pludux::backtest::Store> {
   using value_type = pludux::backtest::Store;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -1618,7 +1860,7 @@ struct json_conv_traits<Json, pludux::backtest::Store> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::apps::PortfolioStrategySelection> {
+struct json_traits<Json, pludux::apps::PortfolioStrategySelection> {
   using value_type = pludux::apps::PortfolioStrategySelection;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -1638,7 +1880,7 @@ struct json_conv_traits<Json, pludux::apps::PortfolioStrategySelection> {
        required_as<pludux::backtest::PortfolioStoreHandle>(json, "portfolio"),
        {{required_as<pludux::backtest::SystemStoreHandle>(json, "system"),
          required_as<pludux::backtest::AssetStoreHandle>(json, "asset")},
-        required_as<std::size_t>(json, "strategy")},
+        required_as<std::uint32_t>(json, "strategy")},
        value_or<bool>(json, "active", true)}};
     } catch(...) {
       return conversion_failed<value_type>();
@@ -1660,7 +1902,7 @@ struct json_conv_traits<Json, pludux::apps::PortfolioStrategySelection> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::apps::PortfolioStrategySelections> {
+struct json_traits<Json, pludux::apps::PortfolioStrategySelections> {
   using value_type = pludux::apps::PortfolioStrategySelections;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -1692,7 +1934,7 @@ struct json_conv_traits<Json, pludux::apps::PortfolioStrategySelections> {
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::apps::DocumentState> {
+struct json_traits<Json, pludux::apps::DocumentState> {
   using value_type = pludux::apps::DocumentState;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -1717,16 +1959,18 @@ struct json_conv_traits<Json, pludux::apps::DocumentState> {
                    json.at("assetHandles")),
                   vector_from_json<pludux::backtest::WatchlistStoreHandle>(
                    json.at("watchlistHandles")),
-                  vector_from_json<pludux::backtest::ModelStoreHandle>(
-                   json.at("modelHandles")),
+                  vector_from_json<pludux::backtest::StrategyStoreHandle>(
+                   json.at("strategyHandles")),
                   vector_from_json<pludux::backtest::MarketStoreHandle>(
                    json.at("marketHandles")),
                   vector_from_json<pludux::backtest::BrokerStoreHandle>(
                    json.at("brokerHandles")),
                   vector_from_json<pludux::backtest::ProfileStoreHandle>(
                    json.at("profileHandles")),
-                  vector_from_json<pludux::backtest::StrategyStoreHandle>(
-                   json.at("strategyHandles"))}};
+                  json.contains("callResourceHandles")
+                   ? vector_from_json<pludux::backtest::CallStoreHandle>(
+                      json.at("callResourceHandles"))
+                   : std::vector<pludux::backtest::CallStoreHandle>{}}};
     } catch(...) {
       return conversion_failed<value_type>();
     }
@@ -1745,22 +1989,22 @@ struct json_conv_traits<Json, pludux::apps::DocumentState> {
      vector_to_json<Json>(aset, document_state.asset_handles());
     json["watchlistHandles"] =
      vector_to_json<Json>(aset, document_state.watchlist_handles());
-    json["modelHandles"] =
-     vector_to_json<Json>(aset, document_state.model_handles());
+    json["strategyHandles"] =
+     vector_to_json<Json>(aset, document_state.strategy_handles());
     json["marketHandles"] =
      vector_to_json<Json>(aset, document_state.market_handles());
     json["brokerHandles"] =
      vector_to_json<Json>(aset, document_state.broker_handles());
     json["profileHandles"] =
      vector_to_json<Json>(aset, document_state.profile_handles());
-    json["strategyHandles"] =
-     vector_to_json<Json>(aset, document_state.strategy_handles());
+    json["callResourceHandles"] =
+     vector_to_json<Json>(aset, document_state.call_handles());
     return json;
   }
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::apps::ViewState> {
+struct json_traits<Json, pludux::apps::ViewState> {
   using value_type = pludux::apps::ViewState;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -1780,15 +2024,15 @@ struct json_conv_traits<Json, pludux::apps::ViewState> {
       return result_type{value_type{
        value_or<std::string>(
         json, "imguiIniSettings", defaults.imgui_ini_settings()),
-       value_or<pludux::backtest::PortfolioStoreHandle>(
+       optional_handle_or<pludux::backtest::PortfolioStoreHandle>(
         json, "selectedPortfolioHandle", defaults.selected_portfolio_handle()),
        value_or<pludux::apps::PortfolioStrategySelections>(
         json,
         "portfolioStrategySelections",
         defaults.portfolio_strategy_selections()),
-       value_or<pludux::backtest::SystemStoreHandle>(
+       optional_handle_or<pludux::backtest::SystemStoreHandle>(
         json, "selectedSystemHandle", defaults.selected_system_handle()),
-       value_or<pludux::backtest::StrategyStoreHandle>(
+       optional_handle_or<pludux::backtest::StrategyStoreHandle>(
         json, "selectedStrategyHandle", defaults.selected_strategy_handle())}};
     } catch(...) {
       return conversion_failed<value_type>();
@@ -1801,26 +2045,26 @@ struct json_conv_traits<Json, pludux::apps::ViewState> {
   {
     auto json = Json{};
     json["imguiIniSettings"] = view_state.imgui_ini_settings();
-    set_json(json,
-             aset,
-             "selectedPortfolioHandle",
-             view_state.selected_portfolio_handle());
+    set_optional_handle(json,
+                        aset,
+                        "selectedPortfolioHandle",
+                        view_state.selected_portfolio_handle());
     set_json(json,
              aset,
              "portfolioStrategySelections",
              view_state.portfolio_strategy_selections());
-    set_json(
+    set_optional_handle(
      json, aset, "selectedSystemHandle", view_state.selected_system_handle());
-    set_json(json,
-             aset,
-             "selectedStrategyHandle",
-             view_state.selected_strategy_handle());
+    set_optional_handle(json,
+                        aset,
+                        "selectedStrategyHandle",
+                        view_state.selected_strategy_handle());
     return json;
   }
 };
 
 template<typename Json>
-struct json_conv_traits<Json, pludux::apps::ApplicationState> {
+struct json_traits<Json, pludux::apps::ApplicationState> {
   using value_type = pludux::apps::ApplicationState;
   using result_type = jsoncons::conversion_result<value_type>;
 
@@ -1876,8 +2120,8 @@ void save_application_state_json(std::ostream& out_stream,
 {
   auto root = jsoncons::ojson{};
   root["pludux"] =
-   jsoncons::reflect::json_conv_traits<jsoncons::ojson, ApplicationState>::
-    to_json(jsoncons::make_alloc_set(), app_state);
+   jsoncons::reflect::json_traits<jsoncons::ojson, ApplicationState>::to_json(
+    jsoncons::make_alloc_set(), app_state);
 
   out_stream << root.to_string();
 }

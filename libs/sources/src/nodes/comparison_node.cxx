@@ -83,4 +83,67 @@ auto pludux_tag_invoke(NodeToErasedMethod<TContext>,
                                                   std::move(threshold)}};
 }
 
+template<typename TContext, bool ByPercent, ComparisonDirection Direction>
+class OffsetComparisonNode {
+public:
+  OffsetComparisonNode(ErasedNode<TContext> target,
+                       ErasedNode<TContext> reference,
+                       ErasedNode<TContext> amount)
+  : target_{std::move(target)}
+  , reference_{std::move(reference)}
+  , amount_{std::move(amount)}
+  {
+  }
+
+  auto operator==(const OffsetComparisonNode&) const -> bool = default;
+
+  auto target() const noexcept -> const ErasedNode<TContext>&
+  {
+    return target_;
+  }
+  auto reference() const noexcept -> const ErasedNode<TContext>&
+  {
+    return reference_;
+  }
+  auto amount() const noexcept -> const ErasedNode<TContext>&
+  {
+    return amount_;
+  }
+
+private:
+  ErasedNode<TContext> target_;
+  ErasedNode<TContext> reference_;
+  ErasedNode<TContext> amount_;
+};
+
+template<typename TContext, bool ByPercent = false>
+using AboveByNode =
+ OffsetComparisonNode<TContext, ByPercent, ComparisonDirection::Above>;
+
+template<typename TContext>
+using AboveByPercentNode = AboveByNode<TContext, true>;
+
+template<typename TContext, bool ByPercent = false>
+using BelowByNode =
+ OffsetComparisonNode<TContext, ByPercent, ComparisonDirection::Below>;
+
+template<typename TContext>
+using BelowByPercentNode = BelowByNode<TContext, true>;
+
+template<typename TContext, bool ByPercent, ComparisonDirection Direction>
+auto pludux_tag_invoke(
+ NodeToErasedMethod<TContext>,
+ const OffsetComparisonNode<TContext, ByPercent, Direction>& node,
+ NodeToErasedMethodContext& context) -> ErasedSeriesMethod<TContext>
+{
+  auto target = node_to_erased_method<TContext>(node.target(), context);
+  auto reference = node_to_erased_method<TContext>(node.reference(), context);
+  auto amount = node_to_erased_method<TContext>(node.amount(), context);
+  return OffsetComparisonMethod{std::move(target),
+                                std::move(reference),
+                                std::move(amount),
+                                ByPercent,
+                                Direction};
+}
+
 } // namespace pludux

@@ -3,6 +3,7 @@ module;
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -12,6 +13,7 @@ export module pludux.backtest:portfolio;
 
 import pludux;
 
+import :execution_model;
 import :requested_order_method_context;
 import :store_handle;
 
@@ -78,10 +80,11 @@ public:
             double initial_capital,
             MarketStoreHandle market_handle,
             BrokerStoreHandle broker_handle,
-            std::size_t maximum_open_trades,
-            std::size_t maximum_combined_layers,
+            std::uint32_t maximum_open_trades,
+            std::uint32_t maximum_combined_layers,
             std::vector<PortfolioEntryComparator> entry_comparators,
-             std::vector<SystemStoreHandle> system_handles)
+            std::vector<SystemStoreHandle> system_handles,
+            IntrabarPath intrabar_path = IntrabarPath::CandleDirection)
   : name_{std::move(name)}
   , initial_capital_{initial_capital}
   , market_handle_{market_handle}
@@ -89,7 +92,8 @@ public:
   , maximum_open_trades_{maximum_open_trades}
   , maximum_combined_layers_{maximum_combined_layers}
   , entry_comparators_{std::move(entry_comparators)}
-    , system_handles_{std::move(system_handles)}
+  , system_handles_{std::move(system_handles)}
+  , intrabar_path_{intrabar_path}
   {
     self_validate();
   }
@@ -140,25 +144,36 @@ public:
     self.broker_handle_ = value;
   }
 
-  auto maximum_open_trades(this const Portfolio& self) noexcept -> std::size_t
+  auto maximum_open_trades(this const Portfolio& self) noexcept -> std::uint32_t
   {
     return self.maximum_open_trades_;
   }
 
-  void maximum_open_trades(this Portfolio& self, std::size_t value) noexcept
+  void maximum_open_trades(this Portfolio& self, std::uint32_t value) noexcept
   {
     self.maximum_open_trades_ = value;
   }
 
   auto maximum_combined_layers(this const Portfolio& self) noexcept
-   -> std::size_t
+   -> std::uint32_t
   {
     return self.maximum_combined_layers_;
   }
 
-  void maximum_combined_layers(this Portfolio& self, std::size_t value) noexcept
+  void maximum_combined_layers(this Portfolio& self,
+                               std::uint32_t value) noexcept
   {
     self.maximum_combined_layers_ = value;
+  }
+
+  auto intrabar_path(this const Portfolio& self) noexcept -> IntrabarPath
+  {
+    return self.intrabar_path_;
+  }
+
+  void intrabar_path(this Portfolio& self, IntrabarPath value) noexcept
+  {
+    self.intrabar_path_ = value;
   }
 
   auto entry_comparators(this const Portfolio& self) noexcept
@@ -203,6 +218,7 @@ public:
            self.broker_handle_ == other.broker_handle_ &&
            self.maximum_open_trades_ == other.maximum_open_trades_ &&
            self.maximum_combined_layers_ == other.maximum_combined_layers_ &&
+           self.intrabar_path_ == other.intrabar_path_ &&
            self.entry_comparators_ == other.entry_comparators_ &&
             self.system_handles_ == other.system_handles_;
   }
@@ -237,10 +253,11 @@ private:
   double initial_capital_;
   MarketStoreHandle market_handle_;
   BrokerStoreHandle broker_handle_;
-  std::size_t maximum_open_trades_;
-  std::size_t maximum_combined_layers_;
+  std::uint32_t maximum_open_trades_;
+  std::uint32_t maximum_combined_layers_;
   std::vector<PortfolioEntryComparator> entry_comparators_;
   std::vector<SystemStoreHandle> system_handles_;
+  IntrabarPath intrabar_path_;
 };
 
 } // namespace pludux::backtest

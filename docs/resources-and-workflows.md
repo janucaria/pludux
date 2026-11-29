@@ -1,75 +1,113 @@
 # Resources and Workflows
 
-Pludux stores nine reusable setup resources. A Backtest is the result of running
-one System against one Asset; it is not an editable stored resource or GUI
-window.
-
-```text
-Asset <- Watchlist <- System <- Portfolio
-                    /       \
-Model + Profile <- Strategy  Market + Broker
-```
+Pludux stores reusable resources. A Backtest records a System × Asset run.
 
 | Resource | Owns | Used by |
 | --- | --- | --- |
-| Asset | Name, OHLCV mapping, timestamped numeric history | Watchlist |
-| Watchlist | Ordered, duplicate-free Assets | System |
-| Model | Inputs, series, long/short rules, execution path, plots | Strategy |
-| Profile | Sizing, drawdown adjustment, insufficient-cash policy | Strategy |
-| Strategy | Model, Profile, input overrides, Entry Filter | System |
-| System | Watchlist, Main Strategy, ordered Failsafes, shared performance config | Portfolio |
+| Asset | Name, OHLCV mapping, timestamped numeric history | Watchlist and System references |
+| Call | Name and records containing Asset, Datetime, Tag, and numeric fields | Systems that select the Call |
+| Watchlist | Ordered Initial Assets and dated Add and Remove events | System |
+| Strategy | Inputs and defaults, series, long/short rules, execution path, plots | Main and alternate setups |
+| Profile | Sizing, drawdown adjustment, insufficient-cash policy | System |
+| System | Watchlist, Profile, Main setup, ordered alternate setups, performance settings, Calls mappings, external Asset bindings | Portfolio |
 | Market | Minimum quantity and quantity step | Portfolio |
 | Broker | Fixed/percentage fee rules | Portfolio |
 | Portfolio | Capital, constraints, comparators, ordered Systems | Runner/results |
 
-References are shared. Editing a Strategy affects every System that references
-it; duplicate first when making a variant. Deleting a referenced resource makes
-its owner incomplete until the reference is repaired.
+Editing a Strategy changes its rules across all uses. Changing its inputs or
+Entry Filter in a System affects only that setup. Deleting a referenced
+resource leaves its owner incomplete until the reference is repaired.
 
 ## Recommended workflow
 
 1. Import Assets from CSV and verify OHLCV mapping.
-2. Put Assets into a Watchlist in deterministic order.
-3. Create a Model in **Models**, or import Model JSON.
+2. Set the Watchlist's Initial Assets in order and record any dated membership changes.
+3. Create a Strategy in **Strategies**, or import Strategy JSON.
 4. Create a Profile and select one of its five sizing methods.
-5. Create a Strategy that combines Model + Profile, overrides Model inputs, and
-   optionally filters fresh entries.
-6. Create a System with the Watchlist, Main Strategy, and optional ordered
-   Failsafes.
-7. Define Market quantity rules and Broker fees.
-8. Create a Portfolio, add ordered Systems, configure capacity and comparators,
+5. Create a System and select its Watchlist and Profile. Choose a Main Strategy,
+   set its input overrides and Entry Filter, and add Alternate Strategies in
+   evaluation order as needed.
+6. Define Market quantity rules and Broker fees.
+7. Create a Portfolio, add ordered Systems, configure capacity and comparators,
    then run it.
-9. Inspect Chart, Trades, and Overview.
+8. Inspect Chart, Trades, and Overview.
 
-## Model and Strategy
+## Strategies and their setups
 
-A Model defines deterministic trading rules, not necessarily machine learning.
-Its named series can be reused by long/short entry, exit, risk, pyramid, and
-plot expressions. Each Strategy may override the Model's declared numeric
-inputs without modifying the Model.
+The Strategy defines named series for its long/short entry, exit, risk,
+pyramid, and plot expressions. Each Main or alternate setup references a
+Strategy and can override its declared numeric inputs. For example, a System
+can reference a breakout Strategy twice with different channel lengths.
 
-The Strategy Entry Filter evaluates a theoretical fresh initial Requested
-Order. It decides whether that request enters Portfolio ranking; it does not
-create signals or reevaluate pyramid layers. It can combine standard conditions
-with `MODEL_PERFORMANCE.VALUE`. See [Node Reference](nodes.md).
+The setup's Entry Filter evaluates the theoretical fresh initial Requested
+Order and decides whether it enters Portfolio ranking. The filter can combine
+standard conditions with `STRATEGY_PERFORMANCE.VALUE`. [Node Reference](nodes.md)
 
-## System and Failsafes
+A System expands the Initial Assets and any Assets added later into per-Asset
+simulations. All its setups use the same Profile and Strategy Performance
+calculation settings. Each setup
+maintains its own theoretical trades and performance history for each Asset.
+[Execution and Position Lifecycle](execution.md)
 
-A System expands its Watchlist into per-Asset simulations. It owns one Main
-Strategy, optional ordered Failsafe Strategy bindings, and one Model Performance
-configuration shared across those Strategies. Failsafes are described in
-[Execution and Position Lifecycle](execution.md).
+## External Asset references
+
+Use a reference Asset to add a market filter to a traded Asset's Strategy.
+For example, the BBCA Strategy can use IHSG's close in its long-entry rule.
+
+1. Import BBCA and IHSG as Assets with matching candle schedules and timestamp
+   conventions. Check the Close mapping for IHSG.
+2. Create a Watchlist that contains BBCA and select it in a System.
+3. Import the [BBCA–IHSG Strategy](../data/backtest/samples/bbca_ihsg_filter.json)
+   and select it as the System's Main Strategy.
+4. In **External Asset References**, select IHSG for the `market` reference.
+   Save the workspace to keep the binding.
+5. Run a Portfolio containing this System. When IHSG closes above 7,000 and
+   the entry is eligible, BBCA fills at BBCA's own close.
+
+An unbound reference, a deleted Asset, or an unknown field blocks the backtest
+with a configuration error. A gap in a valid reference returns `NaN` for the
+matching bar. The Portfolio's timeline and trading candidates come from its
+Watchlists. [External Asset fields](nodes.md#external-asset-fields)
+
+## Calls
+
+The workspace can contain several named Calls. Each Call holds records with
+an Asset, a Datetime, an optional user-defined Tag, and numeric fields. Each
+Asset, Datetime, and Tag combination can appear once within a Call. Different
+tags, such as `Buy` and `Research`, can appear on the same candle. Two Calls
+can hold records with the same key.
+
+During CSV import, map **Asset** and **Datetime**. If the file supplies tags,
+map **Tag** as well. A blank Tag cell or an unmapped Tag column gives the
+record an empty Tag. Choose which additional columns to keep for each group,
+including **Untagged**. Their headers become field names. Values are stored as
+double-precision numbers. Empty, invalid, non-finite, or out-of-range cells
+become `NaN`. Zero stays zero. A record can match with no selected fields or
+with `NaN` values.
+
+In **Systems**, select the Call to use. Map logical `CALL.FIELD` names to
+fields of that Call by Tag in each Main or Alternate setup. For example, one
+setup can map `Buy` / `Stop Loss` to `SL1` and another can map it to `SL2`.
+The Strategy decides how to act on a matching record.
+
+Pludux validates the CSV structure and keys before updating the selected
+Call. Duplicate keys report both CSV row numbers. A changed reimport replaces
+all records in the selected Call as one workspace edit. Each Portfolio with
+at least one System that selects that Call restarts once in full because its
+Systems share capital. Failed and identical imports leave runs in place.
+Two `NaN` values in the same field count as equal for this comparison.
+[Worked CSV import example](data-csv.md#backtest-calls-with-two-stop-alternatives)
 
 ## Profiles and sizing
 
 Profiles offer five sizing policies:
 
 - **Risk Distance** fits quantity to an equity-risk allowance divided by the
-  Model's one-R price distance, accounting for estimated entry and 1R exit fees.
+  Strategy's one-R price distance, accounting for estimated entry and 1R exit fees.
 - **Fixed Quantity** starts from a configured unit count.
 - **Fixed Budget** converts a configured cash budget to quantity.
 - **Equity Fraction** uses a configured fraction of sizing equity.
-- **Bayesian Kelly** derives a fraction from shared Model Performance; see
+- **Bayesian Kelly** derives a fraction from the requesting setup’s Strategy Performance; see
   [Bayesian Kelly](strategy-performance-bayesian-kelly.md).
 
 Drawdown adjustment can reduce quantity and/or notional sizing equity in steps.
@@ -95,7 +133,7 @@ rules are in [Portfolio Backtesting](portfolio-backtesting.md).
 
 ## Reproducibility
 
-Keep input CSV and exported Model JSON alongside experiment notes. Preserve
+Keep input CSV and exported Strategy JSON alongside experiment notes. Preserve
 Watchlist and System ordering because both are deterministic tie-break inputs.
 Save the `.pludux` workspace for convenient restoration, but do not treat result
 views as persisted experiment output; see [Persistence](persistence.md).

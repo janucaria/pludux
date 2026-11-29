@@ -72,7 +72,8 @@
             }
           }
         },
-        "timing": "NEXT_OPEN"
+        "price": { "method": "MARKET_DATA.OPEN" },
+        "assetLookback": 1
       },
       "exits": {
         "activation": "SIMULTANEOUS",
@@ -91,7 +92,8 @@
                 }
               }
             },
-            "timing": "NEXT_OPEN"
+            "price": { "method": "MARKET_DATA.OPEN" },
+            "assetLookback": 1
           }
         ]
       },
@@ -177,8 +179,5 @@
         }
       ]
     }
-  ],
-  "execution": {
-    "intrabarPath": "CANDLE_DIRECTION"
-  }
+  ]
 }

@@ -13,19 +13,19 @@ export module pludux.backtest:backtest_timeline;
 import :closed_trade;
 import :open_position_snapshot;
 import :position_sizing;
-import :model_closed_position;
-import :model_intent;
-import :model_performance;
-import :model_session;
+import :strategy_closed_position;
+import :strategy_intent;
+import :strategy_performance;
+import :strategy_session;
 import :trade_event;
 
 export namespace pludux::backtest {
 
 struct StrategyTimelineState {
-  std::vector<ModelIntent> model_intents{};
-  std::vector<ModelClosedPosition> model_closed_positions{};
-  std::optional<ModelOpenPositionSnapshot> model_open_position{};
-  ModelPerformanceSnapshot model_performance{};
+  std::vector<StrategyIntent> strategy_intents{};
+  std::vector<StrategyClosedPosition> strategy_closed_positions{};
+  std::optional<StrategyOpenPositionSnapshot> strategy_open_position{};
+  StrategyPerformanceSnapshot strategy_performance{};
   bool entry_filtered_position{};
 
   auto operator==(const StrategyTimelineState&) const noexcept
@@ -37,7 +37,7 @@ public:
   BacktestTimeline() = default;
 
   struct Row {
-    std::time_t market_timestamp{};
+    double market_timestamp{};
     double market_price{};
     std::size_t market_lookback{};
     std::vector<TradeEvent> trade_events{};
@@ -177,7 +177,7 @@ public:
   }
 
   auto market_timestamp(this const BacktestTimeline& self,
-                        std::size_t index) noexcept -> std::time_t
+                        std::size_t index) noexcept -> double
   {
     return self.market_timestamps_[index];
   }
@@ -513,7 +513,7 @@ private:
     }
   }
 
-  std::vector<std::time_t> market_timestamps_;
+  std::vector<double> market_timestamps_;
   std::vector<double> market_prices_;
   std::vector<std::size_t> market_lookbacks_;
   std::vector<std::vector<TradeEvent>> trade_events_;

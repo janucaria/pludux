@@ -1,5 +1,7 @@
 module;
 
+#include <map>
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -10,6 +12,7 @@ module;
 #include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -24,6 +27,7 @@ import :store;
 import :execution_model;
 import :intrabar_path;
 import :asset;
+import :external_asset_data;
 import :profile;
 import :position_sizing;
 import :entry_order_sizing;
@@ -45,9 +49,10 @@ import :entry_filter_method_context;
 import :broker;
 import :market;
 import :system;
-import :model_intent;
-import :model_performance;
-import :model_session;
+import :calls;
+import :strategy_intent;
+import :strategy_performance;
+import :strategy_session;
 
 export namespace pludux::backtest {
 
@@ -55,16 +60,43 @@ class BacktestRunner {
 public:
   class PositionRule {
   public:
+    struct SignalOrder {
+      SignalOrder(StrategyMethod price = OpenMethod{},
+                  std::size_t asset_lookback = 1)
+      : price{std::move(price)}
+      , asset_lookback{asset_lookback}
+      {
+      }
+
+      auto at_open() const noexcept -> bool
+      {
+        return series_method_cast<OpenMethod>(price) != nullptr;
+      }
+
+      auto at_close() const noexcept -> bool
+      {
+        return series_method_cast<CloseMethod>(price) != nullptr;
+      }
+
+      auto uses_touch() const noexcept -> bool
+      {
+        return !at_open() && !at_close();
+      }
+
+      StrategyMethod price;
+      std::size_t asset_lookback;
+    };
+
     class SignalExitRule {
     public:
       SignalExitRule(bool enabled = false,
-                     ErasedSeriesMethod<BacktestMethodContext>
-                      signal_method = BooleanMethod<false>{},
-                     SignalTiming timing = SignalTiming::NextOpen,
+                     ErasedSeriesMethod<BacktestMethodContext> signal_method =
+                      BooleanMethod<false>{},
+                     SignalOrder order = {},
                      double reduce = 1.0)
       : enabled_{enabled}
       , signal_method_{std::move(signal_method)}
-      , timing_{timing}
+      , order_{std::move(order)}
       , reduce_{reduce}
       {
       }
@@ -80,9 +112,9 @@ public:
         return self.signal_method_;
       }
 
-      auto timing(this const SignalExitRule& self) noexcept -> SignalTiming
+      auto order() const noexcept -> const SignalOrder&
       {
-        return self.timing_;
+        return order_;
       }
 
       auto reduce(this const SignalExitRule& self) noexcept -> double
@@ -93,7 +125,7 @@ public:
     private:
       bool enabled_;
       ErasedSeriesMethod<BacktestMethodContext> signal_method_;
-      SignalTiming timing_;
+      SignalOrder order_;
       double reduce_;
     };
 
@@ -183,8 +215,8 @@ public:
      std::size_t pyramiding_cooldown,
      ErasedSeriesMethod<BacktestMethodContext> risk_distance_method,
      std::vector<StopLossRule> stop_losses,
-     SignalTiming entry_timing = SignalTiming::CurrentClose,
-     SignalTiming pyramiding_timing = SignalTiming::NextOpen,
+     SignalOrder entry_order = {CloseMethod{}, 0},
+     SignalOrder pyramiding_order = {},
      StopTargetReferencePrice favorable_stop_target_reference =
       StopTargetReferencePrice::AveragePrice,
      StopTargetReferencePrice unfavorable_stop_target_reference =
@@ -202,8 +234,10 @@ public:
     , pyramiding_cooldown_{pyramiding_cooldown}
     , risk_distance_method_{std::move(risk_distance_method)}
     , stop_losses_{std::move(stop_losses)}
-    , entry_timing_{entry_timing}
-    , pyramiding_timing_{pyramiding_timing}
+    , entry_order_{std::move(entry_order)}
+    , price_exits_start_{!entry_order_.at_close() ? PriceExitsStart::CurrentBar
+                                                  : PriceExitsStart::NextBar}
+    , pyramiding_order_{std::move(pyramiding_order)}
     , favorable_stop_target_reference_{favorable_stop_target_reference}
     , unfavorable_stop_target_reference_{unfavorable_stop_target_reference}
     , take_profits_{std::move(take_profits)}
@@ -256,15 +290,27 @@ public:
       return self.stop_losses_;
     }
 
-    auto entry_timing(this const PositionRule& self) noexcept -> SignalTiming
+    void configure_entry(StrategyMethod price,
+                         std::size_t asset_lookback,
+                         PriceExitsStart start)
     {
-      return self.entry_timing_;
+      entry_order_ = SignalOrder{std::move(price), asset_lookback};
+      price_exits_start_ = start;
     }
 
-    auto pyramiding_timing(this const PositionRule& self) noexcept
-     -> SignalTiming
+    auto entry_order() const noexcept -> const SignalOrder&
     {
-      return self.pyramiding_timing_;
+      return entry_order_;
+    }
+
+    auto price_exits_start() const noexcept -> PriceExitsStart
+    {
+      return price_exits_start_;
+    }
+
+    auto pyramiding_order() const noexcept -> const SignalOrder&
+    {
+      return pyramiding_order_;
     }
 
     auto pyramiding_retrigger(this const PositionRule& self) noexcept
@@ -321,8 +367,9 @@ public:
     ErasedSeriesMethod<BacktestMethodContext> risk_distance_method_{
      ValueMethod{1.0}};
     std::vector<StopLossRule> stop_losses_;
-    SignalTiming entry_timing_{SignalTiming::CurrentClose};
-    SignalTiming pyramiding_timing_{SignalTiming::NextOpen};
+    SignalOrder entry_order_{CloseMethod{}, 0};
+    PriceExitsStart price_exits_start_{PriceExitsStart::NextBar};
+    SignalOrder pyramiding_order_;
     StopTargetReferencePrice favorable_stop_target_reference_{
      StopTargetReferencePrice::AveragePrice};
     StopTargetReferencePrice unfavorable_stop_target_reference_{
@@ -335,60 +382,69 @@ public:
      PyramidingRetrigger::EveryEvaluation};
   };
 
+  using EntrySignal = BacktestMethodContext::SignalResult;
+
+  struct SignalTouch {
+    double progress;
+    double price;
+  };
+
+  struct PositionTouches {
+    std::optional<std::size_t> trade_id;
+    std::vector<std::pair<std::size_t, SignalTouch>> exits;
+    std::optional<SignalTouch> pyramid;
+  };
+
   class CompiledStrategy {
   public:
-    CompiledStrategy(const Profile& profile,
-          OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>
+    CompiledStrategy(OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>
            series_methods,
           PositionRule long_position,
           PositionRule short_position,
-          IntrabarPath intrabar_path = IntrabarPath::CandleDirection,
-           ModelPerformanceConfig model_performance_config = {},
+           StrategyPerformanceConfig strategy_performance_config = {},
           ErasedSeriesMethod<EntryFilterMethodContext> entry_filter =
            BooleanMethod<true>{},
-           FailsafeStrategyActivation failsafe_activation = FailsafeStrategyActivation::Always)
-    : model_performance{std::move(model_performance_config)}
+          AlternateStrategyActivation alternate_activation =
+           AlternateStrategyActivation::Always)
+    : strategy_performance{std::move(strategy_performance_config)}
     , entry_filter{std::move(entry_filter)}
-    , position_sizing{profile.position_sizing().make_method()}
-    , drawdown_adjustment{profile.drawdown_adjustment()}
-    , insufficient_cash_policy{profile.insufficient_cash_policy()}
     , series_methods{std::move(series_methods)}
     , long_position{std::move(long_position)}
     , short_position{std::move(short_position)}
-    , intrabar_path{intrabar_path}
-    , failsafe_activation{failsafe_activation}
+    , alternate_activation{alternate_activation}
     {
     }
 
-    ModelPerformance model_performance;
+    StrategyPerformance strategy_performance;
+    CallValues calls;
+    std::string call_table_name;
+    bool asset_only_signals{};
     ErasedSeriesMethod<EntryFilterMethodContext> entry_filter;
-    PositionSizingMethod position_sizing;
-    DrawdownAdjustment drawdown_adjustment;
-    InsufficientCashPolicy insufficient_cash_policy;
     OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>
      series_methods;
     PositionRule long_position;
     PositionRule short_position;
-    IntrabarPath intrabar_path;
-    FailsafeStrategyActivation failsafe_activation;
+    AlternateStrategyActivation alternate_activation;
   };
 
   class RequestedOrderAction {
   public:
-     RequestedOrderAction(std::size_t strategy_index,
+    RequestedOrderAction(std::size_t strategy_index,
                          RequestedOrder requested_order,
-                         ModelPerformanceSnapshot model_performance,
+                         StrategyPerformanceSnapshot strategy_performance,
                          std::size_t evaluation_lookback,
                          PositionSizingDecision sizing_decision,
                          std::size_t sizing_decision_index,
-                         std::size_t entry_filter_decision_index) noexcept
-     : strategy_index_{strategy_index}
+                         std::size_t entry_filter_decision_index,
+                         EntryCalls calls = {}) noexcept
+    : strategy_index_{strategy_index}
     , requested_order_{std::move(requested_order)}
-    , model_performance_{std::move(model_performance)}
+    , strategy_performance_{std::move(strategy_performance)}
     , evaluation_lookback_{evaluation_lookback}
     , sizing_decision_{std::move(sizing_decision)}
     , sizing_decision_index_{sizing_decision_index}
     , entry_filter_decision_index_{entry_filter_decision_index}
+    , calls_{std::move(calls)}
     {
     }
 
@@ -404,10 +460,10 @@ public:
       return self.requested_order_;
     }
 
-    auto model_performance(this const RequestedOrderAction& self) noexcept
-     -> const ModelPerformanceSnapshot&
+    auto strategy_performance(this const RequestedOrderAction& self) noexcept
+     -> const StrategyPerformanceSnapshot&
     {
-      return self.model_performance_;
+      return self.strategy_performance_;
     }
 
     auto is_long(this const RequestedOrderAction& self) noexcept -> bool
@@ -450,33 +506,39 @@ public:
       return self.entry_filter_decision_index_;
     }
 
+    auto calls() const noexcept -> const EntryCalls&
+    {
+      return calls_;
+    }
+
   private:
     std::size_t strategy_index_;
     RequestedOrder requested_order_;
-    ModelPerformanceSnapshot model_performance_;
+    StrategyPerformanceSnapshot strategy_performance_;
     std::size_t evaluation_lookback_;
     PositionSizingDecision sizing_decision_;
     std::size_t sizing_decision_index_;
     std::size_t entry_filter_decision_index_;
+    EntryCalls calls_;
   };
 
-  BacktestRunner(
-   const Asset& asset,
-   const Market& market,
-   const Broker& broker,
-   const Profile& profile,
-   OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>
-    series_methods,
-   PositionRule long_position,
-   PositionRule short_position,
-   double total_equity = 0.0,
-   std::size_t pyramiding_layers = 0,
-   bool is_failed = false,
-   double peak_equity = NAN,
-   IntrabarPath intrabar_path = IntrabarPath::CandleDirection,
-    ModelPerformanceConfig model_performance_config = {},
-   ErasedSeriesMethod<EntryFilterMethodContext> entry_filter =
-    BooleanMethod<true>{})
+  BacktestRunner(const Asset& asset,
+                 const Market& market,
+                 const Broker& broker,
+                 const Profile& profile,
+                 OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>
+                  series_methods,
+                 PositionRule long_position,
+                 PositionRule short_position,
+                 double total_equity = 0.0,
+                 std::size_t pyramiding_layers = 0,
+                 bool is_failed = false,
+                 double peak_equity = NAN,
+                 IntrabarPath intrabar_path = IntrabarPath::CandleDirection,
+                 StrategyPerformanceConfig strategy_performance_config = {},
+                 ErasedSeriesMethod<EntryFilterMethodContext> entry_filter =
+                  BooleanMethod<true>{},
+                 std::shared_ptr<const ExternalAssetData> external_data = {})
   : asset_{asset}
   , market_{market}
   , broker_{broker}
@@ -496,10 +558,11 @@ public:
   , break_even_count_{0}
   , strategy_trade_session_{}
   , execution_session_{}
-  , model_session_{}
-  , model_performance_{std::move(model_performance_config)}
+  , strategy_session_{}
+  , strategy_performance_{std::move(strategy_performance_config)}
   , entry_filter_{std::move(entry_filter)}
   , position_sizing_{profile.position_sizing().make_method()}
+  , external_data_{std::move(external_data)}
   , series_methods_{std::move(series_methods)}
   , long_position_{std::move(long_position)}
   , short_position_{std::move(short_position)}
@@ -507,18 +570,24 @@ public:
   , is_failed_{is_failed}
   , intrabar_path_{intrabar_path}
   {
+    uses_intrabar_orders_ =
+     uses_touch_orders(long_position_) || uses_touch_orders(short_position_);
   }
 
   BacktestRunner(const Asset& asset,
                  const Market& market,
                  const Broker& broker,
-                  std::vector<CompiledStrategy> strategies,
+                 const Profile& profile,
+                 std::vector<CompiledStrategy> strategies,
                  double total_equity = 0.0,
                  bool is_failed = false,
-                 double peak_equity = NAN)
+                 double peak_equity = NAN,
+                 std::shared_ptr<const ExternalAssetData> external_data = {})
   : asset_{asset}
   , market_{market}
   , broker_{broker}
+  , drawdown_adjustment_{profile.drawdown_adjustment()}
+  , insufficient_cash_policy_{profile.insufficient_cash_policy()}
   , current_account_state_{total_equity,
                            0.0,
                            std::isnan(peak_equity) ? total_equity : peak_equity,
@@ -531,6 +600,8 @@ public:
   , loss_count_{0}
   , cumulative_losses_{0.0}
   , break_even_count_{0}
+  , position_sizing_{profile.position_sizing().make_method()}
+  , external_data_{std::move(external_data)}
   , is_failed_{is_failed}
   {
     if(strategies.empty()) {
@@ -538,13 +609,25 @@ public:
     }
     strategy_states_.reserve(strategies.size());
     for(auto& strategy : strategies) {
+      uses_intrabar_orders_ = uses_intrabar_orders_ ||
+                              uses_touch_orders(strategy.long_position) ||
+                              uses_touch_orders(strategy.short_position);
+      needs_open_market_ = needs_open_market_ ||
+                           has_open_orders(strategy.long_position) ||
+                           has_open_orders(strategy.short_position);
       strategy_states_.emplace_back(std::move(strategy));
     }
-    if(strategy_states_.front().failsafe_activation !=
-        FailsafeStrategyActivation::Always) {
+    if(strategy_states_.front().alternate_activation !=
+        AlternateStrategyActivation::Always) {
       throw std::invalid_argument{"Main strategy must always be active"};
     }
     activate_strategy(0);
+  }
+
+  bool needs_open_market() const noexcept
+  {
+    return needs_open_market_ || has_open_orders(long_position_) ||
+           has_open_orders(short_position_);
   }
 
   auto strategy_count(this const BacktestRunner& self) noexcept -> std::size_t
@@ -636,12 +719,41 @@ public:
            SeriesEvaluationResults& series_evaluation_results,
            BacktestTimeline& timeline)
   {
-    if(!self.begin_bar(timeline)) {
+    const auto mark_at_open =
+     self.needs_open_market() || self.uses_intrabar_orders();
+    if(!self.begin_bar(timeline, mark_at_open)) {
       return;
     }
     self.run_open_exits();
+    if(mark_at_open)
+      self.update_accounting();
+    self.prepare_entry_candidates(series_evaluation_results,
+                                  self.intrabar_path_);
+    if(self.uses_intrabar_orders()) {
+      self.prepare_position_candidates(
+       series_evaluation_results, self.intrabar_path_, 0.0);
+    }
+    self.run_touch_exits(0.0,
+                         self.active_snapshot_->open(),
+                         self.intrabar_path_,
+                         std::span{&series_evaluation_results, 1},
+                         true);
+    self.settle_portfolio_account();
     self.run_open_entries(series_evaluation_results);
-    self.run_intrabar();
+    self.run_signal_path(
+     std::span{&series_evaluation_results, 1},
+     [&](double progress) {
+       self.prepare_position_candidates(
+        series_evaluation_results, self.intrabar_path_, progress);
+     },
+     [&](double progress, bool initial_allowed) {
+       self.run_touch_entries(
+        series_evaluation_results, progress, initial_allowed);
+     });
+    if(mark_at_open) {
+      self.mark_bar_close();
+      self.update_accounting();
+    }
     self.run_close_exits(series_evaluation_results);
     self.run_close_entries(series_evaluation_results);
     self.finish_bar(series_evaluation_results, timeline);
@@ -651,19 +763,46 @@ public:
            std::vector<SeriesEvaluationResults>& setup_series_results,
            BacktestTimeline& timeline)
   {
-    if(!self.begin_bar(timeline)) {
+    const auto mark_at_open =
+     self.needs_open_market() || self.uses_intrabar_orders();
+    if(!self.begin_bar(timeline, mark_at_open)) {
       return;
     }
     self.run_open_exits();
+    if(mark_at_open)
+      self.update_accounting();
+    self.prepare_signal_candidates(setup_series_results, self.intrabar_path_);
+    self.run_touch_exits(0.0,
+                         self.active_snapshot_->open(),
+                         self.intrabar_path_,
+                         setup_series_results,
+                         true);
+    self.settle_portfolio_account();
     self.run_open_entries(setup_series_results);
-    self.run_intrabar();
+    self.run_signal_path(
+     setup_series_results,
+     [&](double progress) {
+       self.prepare_position_candidates(
+        setup_series_results, self.intrabar_path_, progress);
+     },
+     [&](double progress, bool initial_allowed) {
+       if(const auto action = self.discover_touch_requested_order(
+           setup_series_results, progress, initial_allowed)) {
+         self.execute_requested_order(*action, setup_series_results);
+       }
+     });
+    if(mark_at_open) {
+      self.mark_bar_close();
+      self.update_accounting();
+    }
     self.run_close_exits(setup_series_results);
     self.run_close_entries(setup_series_results);
     self.finish_bar(setup_series_results, timeline);
   }
 
-  auto begin_bar(this BacktestRunner& self, const BacktestTimeline& timeline)
-   -> bool
+  auto begin_bar(this BacktestRunner& self,
+                 const BacktestTimeline& timeline,
+                 bool mark_at_open = false) -> bool
   {
     if(self.is_failed() || self.active_snapshot_ ||
        timeline.size() >= self.asset_.size()) {
@@ -672,17 +811,28 @@ public:
     self.active_timeline_index_ = timeline.size();
     self.active_snapshot_.emplace(
      self.asset_.get_snapshot(self.active_timeline_index_));
+    self.entry_touches_.assign(self.strategy_count(), {});
+    self.position_touches_.assign(self.strategy_count(), {});
     const auto& asset_snapshot = *self.active_snapshot_;
     const auto market_timestamp =
      static_cast<std::time_t>(asset_snapshot.datetime());
+    const auto mark_price =
+     mark_at_open ? asset_snapshot.open() : asset_snapshot.close();
+    self.active_market_price_ = mark_price;
+    const auto execution_mark = self.watchlist_exit_required_ &&
+                                 !usable_trade_price(mark_price)
+                                ? self.last_execution_mark_
+                                : mark_price;
+    if(usable_trade_price(execution_mark)) {
+      self.last_execution_mark_ = execution_mark;
+    }
     self.execution_session_.begin_market_bar(
-     market_timestamp, asset_snapshot.close(), asset_snapshot.lookback());
+     market_timestamp, execution_mark, asset_snapshot.lookback());
     for(auto index = std::size_t{}; index < self.strategy_count(); ++index) {
       self.activate_strategy(index);
       self.strategy_trade_session_.begin_market_bar(
-       market_timestamp, asset_snapshot.close(), asset_snapshot.lookback());
-       self.model_session_.begin_market_bar(market_timestamp,
-                                              asset_snapshot.close());
+       market_timestamp, mark_price, asset_snapshot.lookback());
+      self.strategy_session_.begin_market_bar(market_timestamp, mark_price);
       self.closed_position_is_long_.reset();
     }
     self.entry_filter_decisions_.clear();
@@ -696,21 +846,89 @@ public:
     return true;
   }
 
-  void run_open_exits(this BacktestRunner& self)
+  void mark_bar_close(this BacktestRunner& self)
   {
-    for(auto index = std::size_t{}; index < self.strategy_count(); ++index) {
-      self.activate_strategy(index);
-      self.run_open_exits_active();
+    const auto close = self.active_snapshot_->close();
+    self.mark_bar_price(close);
+    if(self.watchlist_exit_required_ && usable_trade_price(close)) {
+      self.execution_session_.market_price(close);
+      self.last_execution_mark_ = close;
     }
   }
 
-  void run_open_exits_active(this BacktestRunner& self)
+  auto current_market_price(this const BacktestRunner& self) noexcept -> double
   {
-    const auto& asset_snapshot = *self.active_snapshot_;
-    self.process_open_price(asset_snapshot.open(),
-                            self.closed_position_is_long_);
-    self.execute_pending_signal_exits(asset_snapshot.open(),
-                                      self.closed_position_is_long_);
+    return self.active_market_price_;
+  }
+
+  void mark_bar_price(this BacktestRunner& self, double price)
+  {
+    self.active_market_price_ = price;
+    if(!self.watchlist_exit_required_) {
+      self.execution_session_.market_price(price);
+      if(usable_trade_price(price)) {
+        self.last_execution_mark_ = price;
+      }
+    }
+    for(std::size_t index = 0; index < self.strategy_count(); ++index) {
+      self.activate_strategy(index);
+      self.strategy_trade_session_.market_price(price);
+      self.strategy_session_.market_price(price);
+    }
+  }
+
+  void watchlist_member(this BacktestRunner& self, bool value) noexcept
+  {
+    self.watchlist_member_ = value;
+  }
+
+  void require_watchlist_exit(this BacktestRunner& self) noexcept
+  {
+    if(self.execution_session_.is_open()) {
+      self.watchlist_exit_required_ = true;
+    }
+  }
+
+  auto watchlist_exit_required(this const BacktestRunner& self) noexcept -> bool
+  {
+    return self.watchlist_exit_required_;
+  }
+
+  void run_watchlist_exit(this BacktestRunner& self, bool at_close)
+  {
+    if(!self.watchlist_exit_required_) {
+      return;
+    }
+    const auto open = self.active_snapshot_->open();
+    const auto price = at_close ? self.active_snapshot_->close() : open;
+    if(!usable_trade_price(price) || (at_close && usable_trade_price(open))) {
+      return;
+    }
+    auto exit = self.make_exit_trade(
+     self.execution_session_.open_position()->position_size(),
+     price,
+     TradeExit::Reason::watchlist_removal,
+     1.0);
+    if(!exit) {
+      return;
+    }
+    self.activate_strategy(self.execution_owner_strategy_index_.value_or(0));
+    self.execution_session_.exit_position(*exit,
+                                          self.broker_.calculate_fee(*exit));
+    self.execution_strategy_trade_id_.reset();
+    self.execution_owner_strategy_index_.reset();
+    self.campaign_unit_quantity_.reset();
+    self.executed_layer_count_ = 0;
+    self.watchlist_exit_required_ = false;
+  }
+
+  void run_open_exits(this BacktestRunner& self)
+  {
+    const auto open = self.active_snapshot_->open();
+    for(auto index = std::size_t{}; index < self.strategy_count(); ++index) {
+      self.activate_strategy(index);
+      self.process_open_price(open, self.closed_position_is_long_);
+    }
   }
 
   void run_open_entries(this BacktestRunner& self,
@@ -718,24 +936,41 @@ public:
   {
     const auto asset_snapshot = *self.active_snapshot_;
     auto context = self.make_context(series_evaluation_results);
-    const auto decision_snapshot =
-     self.active_timeline_index_ > 0 ? asset_snapshot[1] : asset_snapshot;
+    const auto decision_snapshot = self.active_timeline_index_ > 0 ||
+                                     self.needs_open_market() ||
+                                     self.uses_intrabar_orders()
+                                    ? asset_snapshot[1]
+                                    : asset_snapshot;
     const auto current_drawdown_ratio =
      self.current_account_state_.drawdown_ratio();
-    if(self.strategy_trade_session_.is_open() && self.pending_pyramiding_) {
-      self.execute_pyramiding_action(
-       asset_snapshot.open(), decision_snapshot, context);
+    if(const auto& position = self.strategy_trade_session_.open_position()) {
+      const auto& rule = position->is_long_direction() ? self.long_position_
+                                                       : self.short_position_;
+      const auto position_context =
+       self.with_open_position_context(context, *position);
+      if(rule.pyramiding_order().at_open() && !self.pyramiding_is_paused() &&
+         self.pyramiding_signal_triggered(
+          rule, asset_snapshot, position_context, true)) {
+        self.execute_pyramiding_action(
+         asset_snapshot.open(), decision_snapshot, context);
+      } else {
+        self.run_touch_pyramid(0.0, decision_snapshot, context);
+      }
     }
-    self.pending_pyramiding_ = false;
 
     if(self.strategy_trade_session_.is_flat()) {
+      const auto pending_entries =
+       std::array{self.entry_signal_at(
+                   self.long_position_, 0, 0.0, asset_snapshot, context),
+                  self.entry_signal_at(
+                   self.short_position_, 1, 0.0, asset_snapshot, context)};
       self.execute_pending_entry(asset_snapshot.open(),
+                                 pending_entries,
                                  decision_snapshot,
                                  context,
                                  current_drawdown_ratio,
                                  self.closed_position_is_long_);
     }
-    self.pending_entries_.fill(false);
   }
 
   void
@@ -767,24 +1002,208 @@ public:
 
   void run_intrabar(this BacktestRunner& self)
   {
-    for(auto index = std::size_t{}; index < self.strategy_count(); ++index) {
-      self.activate_strategy(index);
-      self.run_intrabar_active();
+    self.run_intrabar(self.intrabar_path_);
+  }
+
+  void run_intrabar(this BacktestRunner& self, IntrabarPath path)
+  {
+    const auto prices = self.intrabar_prices(path);
+    for(auto setup = std::size_t{}; setup < self.strategy_count(); ++setup) {
+      self.activate_strategy(setup);
+      for(auto index = std::size_t{1}; index < prices.size(); ++index) {
+        self.process_price_segment(
+         prices[index - 1], prices[index], self.closed_position_is_long_);
+      }
     }
   }
 
-  void run_intrabar_active(this BacktestRunner& self)
+  auto intrabar_prices(this const BacktestRunner& self,
+                       IntrabarPath path) noexcept -> IntrabarPrices
   {
-    const auto& asset_snapshot = *self.active_snapshot_;
-    const auto prices = make_intrabar_prices(self.intrabar_path_,
-                                             asset_snapshot.open(),
-                                             asset_snapshot.high(),
-                                             asset_snapshot.low(),
-                                             asset_snapshot.close());
-    for(auto index = std::size_t{1}; index < prices.size(); ++index) {
-      self.process_price_segment(
-       prices[index - 1], prices[index], self.closed_position_is_long_);
+    const auto bar = *self.active_snapshot_;
+    return make_intrabar_prices(
+     path, bar.open(), bar.high(), bar.low(), bar.close());
+  }
+
+  auto price_at_progress(this const BacktestRunner& self,
+                         IntrabarPath path,
+                         double progress) noexcept -> double
+  {
+    const auto prices = self.intrabar_prices(path);
+    if(progress == 3.0) {
+      return prices.back();
     }
+    for(const auto& setup : self.entry_touches_) {
+      for(const auto& touch : setup) {
+        if(touch && touch->progress == progress) {
+          return touch->price;
+        }
+      }
+    }
+    for(const auto& setup : self.position_touches_) {
+      if(setup.pyramid && setup.pyramid->progress == progress) {
+        return setup.pyramid->price;
+      }
+      for(const auto& [index, touch] : setup.exits) {
+        if(touch.progress == progress) {
+          return touch.price;
+        }
+      }
+    }
+    const auto leg = static_cast<std::size_t>(progress);
+    return std::lerp(
+     prices[leg], prices[leg + 1], progress - static_cast<double>(leg));
+  }
+
+  auto next_signal_checkpoint(this const BacktestRunner& self,
+                              double previous,
+                              double next) noexcept -> double
+  {
+    const auto consider = [&](const SignalTouch& touch) {
+      if(touch.progress > previous && touch.progress < next) {
+        next = touch.progress;
+      }
+    };
+    for(const auto& setup : self.entry_touches_) {
+      for(const auto& touch : setup) {
+        if(touch)
+          consider(*touch);
+      }
+    }
+    for(const auto& setup : self.position_touches_) {
+      if(setup.pyramid)
+        consider(*setup.pyramid);
+      for(const auto& [index, touch] : setup.exits) {
+        consider(touch);
+      }
+    }
+    return next;
+  }
+
+  void run_intrabar_segment(this BacktestRunner& self, double start, double end)
+  {
+    for(std::size_t setup = 0; setup < self.strategy_count(); ++setup) {
+      self.activate_strategy(setup);
+      self.process_price_segment(start, end, self.closed_position_is_long_);
+    }
+  }
+
+  auto uses_intrabar_orders(this const BacktestRunner& self) noexcept -> bool
+  {
+    return self.uses_intrabar_orders_;
+  }
+
+  void prepare_signal_candidates(
+   this BacktestRunner& self,
+   std::vector<SeriesEvaluationResults>& setup_series_results,
+   IntrabarPath path)
+  {
+    if(!self.uses_intrabar_orders()) {
+      return;
+    }
+    self.validate_setup_result_count(setup_series_results);
+    for(std::size_t index = 0; index < self.strategy_count(); ++index) {
+      self.activate_strategy(index);
+      self.prepare_entry_candidates(setup_series_results[index], path);
+      self.prepare_position_candidates(setup_series_results[index], path, 0.0);
+    }
+  }
+
+  void
+  prepare_position_candidates(this BacktestRunner& self,
+                              std::vector<SeriesEvaluationResults>& results,
+                              IntrabarPath path,
+                              double progress)
+  {
+    for(std::size_t index = 0; index < self.strategy_count(); ++index) {
+      self.activate_strategy(index);
+      self.prepare_position_candidates(results[index], path, progress);
+    }
+  }
+
+  void run_touch_exits(this BacktestRunner& self,
+                       double progress,
+                       double price,
+                       IntrabarPath path,
+                       std::span<SeriesEvaluationResults> results,
+                       bool include_open = false)
+  {
+    for(std::size_t index = 0; index < self.strategy_count(); ++index) {
+      self.activate_strategy(index);
+      auto& touches = self.position_touches_[index];
+      if(!self.strategy_trade_session_.open_position()) {
+        continue;
+      }
+      const auto& position = *self.strategy_trade_session_.open_position();
+      auto fills = std::vector<std::pair<std::size_t, std::optional<double>>>{};
+      if(include_open) {
+        for(const auto exit :
+            self.open_signal_exit_indices(position, results[index])) {
+          fills.emplace_back(exit, std::nullopt);
+        }
+      }
+      if(touches.trade_id == position.trade_id()) {
+        std::erase_if(touches.exits, [&](const auto& exit) {
+          if(exit.second.progress != progress) {
+            return false;
+          }
+          fills.emplace_back(exit.first, exit.second.price);
+          return true;
+        });
+      }
+      std::ranges::sort(fills, {}, [](const auto& fill) { return fill.first; });
+      const auto& rule = position.is_long_direction() ? self.long_position_
+                                                      : self.short_position_;
+      for(const auto& [exit, touch_price] : fills) {
+        const auto& open = self.strategy_trade_session_.open_position();
+        if(!open) {
+          break;
+        }
+        if(touch_price && open->signal_exit_states()[exit].active() &&
+           !self.signal_exit_is_eligible(*open, rule, exit)) {
+          if(const auto later = first_touch(self.intrabar_prices(path),
+                                            *touch_price,
+                                            progress,
+                                            *touch_price,
+                                            false)) {
+            touches.exits.emplace_back(exit, *later);
+          }
+          continue;
+        }
+        if(touch_price) {
+          const auto& rule_exit = rule.signal_exits()[exit];
+          auto context = self.with_open_position_context(
+           self.make_context(results[index]), *open);
+          context.use_touch_view();
+          if(!self.evaluate_rule_signal(rule_exit.signal_method(),
+                                        rule_exit.order(),
+                                        *self.active_snapshot_,
+                                        context))
+            continue;
+        }
+        self.execute_signal_exit(
+         exit, touch_price.value_or(price), self.closed_position_is_long_);
+      }
+    }
+  }
+
+  auto discover_touch_requested_order(
+   this BacktestRunner& self,
+   std::vector<SeriesEvaluationResults>& setup_series_results,
+   double progress,
+   bool initial_allowed = true) -> std::optional<RequestedOrderAction>
+  {
+    self.validate_setup_result_count(setup_series_results);
+    self.entry_admission_open_ = self.execution_session_.is_flat();
+    self.entry_discovery_mode_ = true;
+    self.discovered_requested_order_.reset();
+    for(std::size_t index = 0; index < self.strategy_count(); ++index) {
+      self.activate_strategy(index);
+      self.run_touch_entries(
+       setup_series_results[index], progress, initial_allowed);
+    }
+    self.entry_discovery_mode_ = false;
+    return std::exchange(self.discovered_requested_order_, std::nullopt);
   }
 
   void run_close_exits(this BacktestRunner& self,
@@ -792,8 +1211,7 @@ public:
   {
     const auto asset_snapshot = *self.active_snapshot_;
     auto context = self.make_context(series_evaluation_results);
-    self.execute_signal_exits(SignalTiming::CurrentClose,
-                              asset_snapshot.close(),
+    self.execute_signal_exits(asset_snapshot.close(),
                               asset_snapshot,
                               context,
                               self.closed_position_is_long_);
@@ -825,12 +1243,14 @@ public:
                                                       : self.short_position_;
       const auto position_context =
        self.with_open_position_context(context, position);
-      if(rule.pyramiding_timing() == SignalTiming::CurrentClose &&
-         !self.pyramiding_is_paused() &&
+      const auto& order = rule.pyramiding_order();
+      if(order.at_close() && !self.pyramiding_is_paused() &&
          self.pyramiding_signal_triggered(
           rule, asset_snapshot, position_context)) {
         self.execute_pyramiding_action(
          asset_snapshot.close(), asset_snapshot, context);
+      } else {
+        self.run_touch_pyramid(3.0, asset_snapshot, context);
       }
     }
 
@@ -892,7 +1312,8 @@ public:
                                 action.price(),
                                 evaluation_snapshot,
                                 context,
-                                self.current_account_state_.drawdown_ratio());
+                                self.current_account_state_.drawdown_ratio(),
+                                action.calls());
     }
     self.requested_order_preapproved_ = nullptr;
     self.requested_order_decision_preapproved_ = nullptr;
@@ -923,7 +1344,7 @@ public:
      method,
      self.requested_order_evaluation_snapshot(action),
      RequestedOrderMethodContext{action.requested_order(),
-                                 action.model_performance()});
+                                 action.strategy_performance()});
   }
 
   void settle_portfolio_account(this BacktestRunner& self) noexcept
@@ -938,26 +1359,18 @@ public:
     self.current_strategy_timeline_states_.resize(self.strategy_count());
     const auto asset_snapshot = *self.active_snapshot_;
     auto context = self.make_context(series_evaluation_results);
-    if(self.active_timeline_index_ + 1 < self.asset_.size()) {
-      self.schedule_next_open_actions(asset_snapshot, context);
-    } else {
-      self.pending_entries_.fill(false);
-      self.pending_pyramiding_ = false;
-      self.pending_signal_exit_indices_.clear();
-      self.pending_signal_exit_trade_id_.reset();
-    }
 
     self.current_strategy_timeline_states_[0] =
-       StrategyTimelineState{self.model_session_.intents(),
-                                 self.model_session_.closed_positions(),
-                                 self.model_session_.position(),
-                                 self.model_performance_.snapshot(),
+       StrategyTimelineState{self.strategy_session_.intents(),
+                                 self.strategy_session_.closed_positions(),
+                                 self.strategy_session_.position(),
+                                 self.strategy_performance_.snapshot(),
                                 self.active_entry_filtered_position()};
 
     self.update_accounting();
 
     timeline.append(BacktestTimeline::Row{
-     .market_timestamp = self.execution_session_.market_timestamp(),
+     .market_timestamp = self.active_snapshot_->datetime(),
      .market_price = self.execution_session_.market_price(),
      .market_lookback = self.execution_session_.market_lookback(),
      .trade_events = self.execution_session_.trade_events(),
@@ -965,7 +1378,7 @@ public:
      .open_position = self.execution_session_.open_position_snapshot(),
      .entry_filter_decisions = self.entry_filter_decisions_,
      .position_sizing_decisions = self.position_sizing_decisions_,
-      .strategy_states = self.current_strategy_timeline_states_,
+     .strategy_states = self.current_strategy_timeline_states_,
      .capital = self.current_account_state_.capital(),
      .equity = self.current_account_state_.equity(),
      .peak_equity = self.current_account_state_.peak_equity(),
@@ -983,13 +1396,7 @@ public:
      .unrealized_investment = self.execution_session_.unrealized_investment(),
      .unrealized_duration = self.execution_session_.unrealized_duration()});
 
-    const auto series_context = self.with_open_position_context(context);
-    for(const auto& [series_name, series_method] : self.series_methods_) {
-      const auto series_value =
-       evaluate_series_method(series_method, asset_snapshot, series_context);
-      series_evaluation_results.put(series_method, series_value);
-      series_evaluation_results.alias(series_name, series_method);
-    }
+    self.store_named_series(asset_snapshot, context, series_evaluation_results);
     self.active_snapshot_.reset();
     self.current_strategy_timeline_states_.clear();
   }
@@ -1006,26 +1413,13 @@ public:
     for(auto index = std::size_t{1}; index < self.strategy_count(); ++index) {
       self.activate_strategy(index);
       auto context = self.make_context(setup_series_results[index]);
-      if(self.active_timeline_index_ + 1 < self.asset_.size()) {
-        self.schedule_next_open_actions(asset_snapshot, context);
-      } else {
-        self.pending_entries_.fill(false);
-        self.pending_pyramiding_ = false;
-        self.pending_signal_exit_indices_.clear();
-        self.pending_signal_exit_trade_id_.reset();
-      }
-      const auto series_context = self.with_open_position_context(context);
-      for(const auto& [series_name, series_method] : self.series_methods_) {
-        const auto series_value =
-         evaluate_series_method(series_method, asset_snapshot, series_context);
-        setup_series_results[index].put(series_method, series_value);
-        setup_series_results[index].alias(series_name, series_method);
-      }
+      self.store_named_series(
+       asset_snapshot, context, setup_series_results[index]);
       self.current_strategy_timeline_states_[index] =
-         StrategyTimelineState{self.model_session_.intents(),
-                                   self.model_session_.closed_positions(),
-                                   self.model_session_.position(),
-                                   self.model_performance_.snapshot(),
+         StrategyTimelineState{self.strategy_session_.intents(),
+                                   self.strategy_session_.closed_positions(),
+                                   self.strategy_session_.position(),
+                                   self.strategy_performance_.snapshot(),
                                   self.active_entry_filtered_position()};
     }
     self.activate_strategy(0);
@@ -1033,43 +1427,407 @@ public:
   }
 
 private:
+  static bool is_custom_entry(const PositionRule& rule) noexcept
+  {
+    return rule.entry_order().uses_touch();
+  }
+
+  static auto uses_touch_orders(const PositionRule& rule) noexcept -> bool
+  {
+    return is_custom_entry(rule) ||
+           (rule.pyramiding_max_layers() > 1 &&
+            rule.pyramiding_order().uses_touch()) ||
+           std::ranges::any_of(rule.signal_exits(), [](const auto& exit) {
+             return exit.enabled() && exit.order().uses_touch();
+           });
+  }
+
+  static bool has_open_orders(const PositionRule& rule) noexcept
+  {
+    return (rule.entry_order().at_open() &&
+            !series_method_cast<BooleanMethod<false>>(rule.entry_method())) ||
+           (rule.pyramiding_max_layers() > 1 &&
+            rule.pyramiding_order().at_open()) ||
+           std::ranges::any_of(rule.signal_exits(), [](const auto& exit) {
+             return exit.enabled() && exit.order().at_open();
+           });
+  }
+
+  static auto signal_market_view(const AssetSnapshot& candle,
+                                 const PositionRule::SignalOrder& order,
+                                 bool at_open) noexcept -> AssetSnapshot
+  {
+    if(at_open && order.asset_lookback == 0)
+      return candle.at_open();
+    return candle[order.asset_lookback];
+  }
+
+  auto signal_cache(this BacktestRunner& self,
+                    const AssetSnapshot& market,
+                    SeriesEvaluationResults& scratch)
+   -> SeriesEvaluationResults&
+  {
+    if(!market.open_only() && self.active_strategy_index_) {
+      auto& state = self.strategy_states_[*self.active_strategy_index_];
+      if(state.asset_only_signals)
+        return state.asset_signal_cache;
+    }
+    return scratch;
+  }
+
+  auto evaluate_rule_signal(this BacktestRunner& self,
+                            const StrategyMethod& method,
+                            const PositionRule::SignalOrder& order,
+                            const AssetSnapshot& candle,
+                            BacktestMethodContext context,
+                            bool at_open = false) -> bool
+  {
+    auto scratch = SeriesEvaluationResults{};
+    const auto market = signal_market_view(candle, order, at_open);
+    context.use_signal_view(market, self.signal_cache(market, scratch));
+    return evaluate_signal_method(method, market, context);
+  }
+
+  auto evaluate_entry_signal(this BacktestRunner& self,
+                             const PositionRule& rule,
+                             const AssetSnapshot& candle,
+                             BacktestMethodContext context,
+                             bool at_open = false) -> EntrySignal
+  {
+    auto scratch = SeriesEvaluationResults{};
+    const auto market = signal_market_view(candle, rule.entry_order(), at_open);
+    auto& cache = self.signal_cache(market, scratch);
+    context.use_entry_fields(cache);
+    context.use_signal_view(market, cache);
+    return context.entry_signal(rule.entry_method(), market);
+  }
+
+  auto has_touch(this const BacktestRunner& self,
+                 std::size_t side,
+                 double progress) noexcept -> bool
+  {
+    const auto& touch =
+     self.entry_touches_[self.active_strategy_index_.value_or(0)][side];
+    return touch && touch->progress == progress;
+  }
+
+  auto entry_signal_at(this BacktestRunner& self,
+                       const PositionRule& rule,
+                       std::size_t side,
+                       double progress,
+                       const AssetSnapshot& candle,
+                       BacktestMethodContext context) -> EntrySignal
+  {
+    if(self.has_touch(side, progress)) {
+      context.use_touch_view();
+      return self.evaluate_entry_signal(rule, candle, context);
+    }
+    const auto at_open = progress == 0.0;
+    const auto& order = rule.entry_order();
+    if(!(at_open ? order.at_open() : order.at_close()))
+      return {};
+    return self.evaluate_entry_signal(rule, candle, context, at_open);
+  }
+
+  static auto usable_trade_price(double price) noexcept -> bool
+  {
+    return std::isfinite(price) && price > 0.0;
+  }
+
+  static auto first_touch(const IntrabarPrices& prices,
+                          double price,
+                          double start_progress,
+                          double start_price,
+                          bool include_start = true) noexcept
+   -> std::optional<SignalTouch>
+  {
+    if(!usable_trade_price(price)) {
+      return std::nullopt;
+    }
+    if(include_start && start_price == price) {
+      return SignalTouch{start_progress, price};
+    }
+    for(auto leg = static_cast<std::size_t>(start_progress);
+        leg + 1 < prices.size();
+        ++leg) {
+      const auto end = prices[leg + 1];
+      const auto [low, high] = std::minmax(start_price, end);
+      if(start_price != end && low <= price && price <= high) {
+        const auto progress =
+         static_cast<double>(leg) + (price - prices[leg]) / (end - prices[leg]);
+        if(include_start || progress > start_progress) {
+          return SignalTouch{std::max(start_progress, progress), price};
+        }
+      }
+      start_price = end;
+    }
+    return std::nullopt;
+  }
+
+  void prepare_entry_candidates(this BacktestRunner& self,
+                                SeriesEvaluationResults& committed_results,
+                                IntrabarPath path)
+  {
+    if(!self.uses_intrabar_orders()) {
+      return;
+    }
+    const auto candle = *self.active_snapshot_;
+    const auto prices = self.intrabar_prices(path);
+    const auto account = self.current_account_state_;
+    auto context = BacktestMethodContext{self.series_methods_,
+                                         committed_results,
+                                         candle.index(),
+                                         account,
+                                         self.pyramiding_layers_,
+                                         self.position_calls(),
+                                         nullptr,
+                                         self.external_data_.get(),
+                                         &self.retrospective_cache_};
+    auto& touches =
+     self.entry_touches_[self.active_strategy_index_.value_or(0)];
+    context.use_call_table(self.call_values());
+    context.use_execution_candle(candle);
+    const auto prepare = [&](std::size_t side, const PositionRule& rule) {
+      if(!is_custom_entry(rule))
+        return;
+      auto price_context = context;
+      auto cache = SeriesEvaluationResults{};
+      if(self.call_values())
+        price_context.use_entry_fields(cache);
+      const auto price =
+       evaluate_series_method(rule.entry_order().price, candle, price_context);
+      if(price > 0.0 && candle.low() <= price && price <= candle.high())
+        touches[side] = first_touch(prices, price, 0.0, prices.front());
+    };
+    prepare(0, self.long_position_);
+    prepare(1, self.short_position_);
+  }
+
+  void prepare_position_candidates(this BacktestRunner& self,
+                                   SeriesEvaluationResults& results,
+                                   IntrabarPath path,
+                                   double progress)
+  {
+    auto& touches =
+     self.position_touches_[self.active_strategy_index_.value_or(0)];
+    const auto& position = self.strategy_trade_session_.open_position();
+    if(!position) {
+      touches = {};
+      return;
+    }
+    if(touches.trade_id == position->trade_id()) {
+      return;
+    }
+    // A new position's own signals can only act on the path from its fill.
+    touches = {};
+    touches.trade_id = position->trade_id();
+    const auto& rule =
+     position->is_long_direction() ? self.long_position_ : self.short_position_;
+    const auto candle = *self.active_snapshot_;
+    const auto prices = self.intrabar_prices(path);
+    const auto start_price = self.current_market_price();
+    const auto account = self.current_account_state_;
+    auto cache = SeriesEvaluationResults{};
+    auto context = self.with_open_position_context(
+     BacktestMethodContext{self.series_methods_,
+                           results,
+                           candle.index(),
+                           account,
+                           self.pyramiding_layers_,
+                           self.position_calls(),
+                           nullptr,
+                           self.external_data_.get(),
+                           &cache},
+     *position);
+    context.use_call_table(self.call_values());
+    context.use_execution_candle(candle);
+    context.bind_calls(self.position_calls(), candle.index());
+    const auto locate =
+     [&](const PositionRule::SignalOrder& order) -> std::optional<SignalTouch> {
+      const auto price = evaluate_series_method(order.price, candle, context);
+      return candle.low() <= price && price <= candle.high()
+              ? first_touch(prices, price, progress, start_price)
+              : std::nullopt;
+    };
+    for(std::size_t index = 0; index < rule.signal_exits().size(); ++index) {
+      const auto& exit = rule.signal_exits()[index];
+      const auto& order = exit.order();
+      if(exit.enabled() && order.uses_touch() &&
+         index < position->signal_exit_states().size() &&
+         !position->signal_exit_states()[index].consumed()) {
+        if(const auto touch = locate(order)) {
+          touches.exits.emplace_back(index, *touch);
+        }
+      }
+    }
+    const auto& pyramid = rule.pyramiding_order();
+    if(pyramid.uses_touch() && rule.pyramiding_max_layers() > 1 &&
+       !self.pyramiding_is_paused()) {
+      const auto touch = locate(pyramid);
+      if(touch && touch->price > 0.0) {
+        touches.pyramid = touch;
+      } else if(rule.pyramiding_retrigger() ==
+                PyramidingRetrigger::AfterFalse) {
+        self.pyramiding_signal_triggered(rule, candle, context);
+      }
+    }
+  }
+
+  void run_touch_pyramid(this BacktestRunner& self,
+                         double progress,
+                         const AssetSnapshot& evaluation,
+                         BacktestMethodContext context)
+  {
+    auto& touches =
+     self.position_touches_[self.active_strategy_index_.value_or(0)];
+    const auto& position = self.strategy_trade_session_.open_position();
+    if(position && touches.trade_id == position->trade_id() &&
+       touches.pyramid && touches.pyramid->progress == progress) {
+      const auto price = touches.pyramid->price;
+      touches.pyramid.reset();
+      const auto& rule = position->is_long_direction() ? self.long_position_
+                                                       : self.short_position_;
+      auto signal_context = self.with_open_position_context(context, *position);
+      signal_context.use_touch_view();
+      if(!self.pyramiding_is_paused() &&
+         self.pyramiding_signal_triggered(
+          rule, *self.active_snapshot_, signal_context)) {
+        self.execute_pyramiding_action(price, evaluation, context);
+      }
+    }
+  }
+
+  void run_touch_entries(this BacktestRunner& self,
+                         SeriesEvaluationResults& results,
+                         double progress,
+                         bool initial_allowed)
+  {
+    auto context = self.make_context(results);
+    const auto evaluation = (*self.active_snapshot_)[1];
+    if(!self.strategy_trade_session_.is_flat()) {
+      self.run_touch_pyramid(progress, evaluation, context);
+      return;
+    }
+    if(!initial_allowed) {
+      return;
+    }
+    context.use_touch_view();
+    const auto drawdown = self.current_account_state_.drawdown_ratio();
+    const auto& touches =
+     self.entry_touches_[self.active_strategy_index_.value_or(0)];
+    const auto try_entry = [&](std::size_t side,
+                               bool is_long,
+                               const PositionRule& rule) {
+      if(!self.has_touch(side, progress) ||
+         self.closed_position_is_long_ == is_long)
+        return false;
+      const auto signal =
+       self.evaluate_entry_signal(rule, *self.active_snapshot_, context);
+      return signal.triggered && self.execute_entry_action(is_long,
+                                                           touches[side]->price,
+                                                           evaluation,
+                                                           context,
+                                                           drawdown,
+                                                           signal.calls);
+    };
+    if(!try_entry(0, true, self.long_position_))
+      try_entry(1, false, self.short_position_);
+  }
+
+  void run_signal_path(this BacktestRunner& self,
+                       std::span<SeriesEvaluationResults> results,
+                       auto prepare,
+                       auto admit)
+  {
+    if(!self.uses_intrabar_orders()) {
+      self.run_intrabar();
+      return;
+    }
+    const auto after_entry = [&](double progress, double price) {
+      self.run_intrabar_segment(price, price);
+      self.settle_portfolio_account();
+      prepare(progress);
+      self.run_touch_exits(progress, price, self.intrabar_path_, results);
+      self.settle_portfolio_account();
+      admit(progress, false);
+    };
+    auto start = self.active_snapshot_->open();
+    after_entry(0.0, start);
+    auto previous = 0.0;
+    while(previous < 3.0) {
+      const auto progress =
+       self.next_signal_checkpoint(previous, std::floor(previous) + 1.0);
+      const auto end = self.price_at_progress(self.intrabar_path_, progress);
+      self.run_intrabar_segment(start, end);
+      self.mark_bar_price(end);
+      self.settle_portfolio_account();
+      if(progress < 3.0) {
+        self.run_touch_exits(progress, end, self.intrabar_path_, results);
+        self.settle_portfolio_account();
+        admit(progress, true);
+        after_entry(progress, end);
+      }
+      previous = progress;
+      start = end;
+    }
+  }
+
+  void store_named_series(this const BacktestRunner& self,
+                          AssetSnapshot snapshot,
+                          BacktestMethodContext context,
+                          SeriesEvaluationResults& results)
+  {
+    const auto series_context = self.with_open_position_context(context);
+    for(const auto& [name, method] : self.series_methods_) {
+      const auto values = results.results(method);
+      // Several names can share one method history. Store one value per bar.
+      if(!values || values->get().size() <= self.active_timeline_index_) {
+        results.put(method,
+                    evaluate_series_method(method, snapshot, series_context));
+      }
+      results.alias(name, method);
+    }
+  }
+
   struct StrategyState {
     explicit StrategyState(CompiledStrategy strategy)
-    : model_performance{std::move(strategy.model_performance)}
+    : strategy_performance{std::move(strategy.strategy_performance)}
+    , calls{strategy.calls.empty()
+             ? nullptr
+             : std::make_shared<const CallValues>(std::move(strategy.calls))}
+    , call_table_name{std::move(strategy.call_table_name)}
+    , asset_only_signals{strategy.asset_only_signals}
     , entry_filter{std::move(strategy.entry_filter)}
-    , position_sizing{std::move(strategy.position_sizing)}
-    , drawdown_adjustment{strategy.drawdown_adjustment}
-    , insufficient_cash_policy{strategy.insufficient_cash_policy}
     , series_methods{std::move(strategy.series_methods)}
     , long_position{std::move(strategy.long_position)}
     , short_position{std::move(strategy.short_position)}
-    , intrabar_path{strategy.intrabar_path}
-    , failsafe_activation{strategy.failsafe_activation}
+    , alternate_activation{strategy.alternate_activation}
     {
     }
 
+    EntryCalls opening_calls;
+    SeriesEvaluationResults call_cache;
     TradeSession strategy_trade_session;
-    ModelSession model_session;
-    ModelPerformance model_performance;
+    StrategySession strategy_session;
+    StrategyPerformance strategy_performance;
+    std::shared_ptr<const CallValues> calls;
+    std::string call_table_name;
+    bool asset_only_signals{};
+    SeriesEvaluationResults asset_signal_cache;
     ErasedSeriesMethod<EntryFilterMethodContext> entry_filter;
-    PositionSizingMethod position_sizing;
-    DrawdownAdjustment drawdown_adjustment;
-    InsufficientCashPolicy insufficient_cash_policy;
     OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>
      series_methods;
     PositionRule long_position;
     PositionRule short_position;
     std::size_t pyramiding_layers{};
-    IntrabarPath intrabar_path{IntrabarPath::CandleDirection};
-     FailsafeStrategyActivation failsafe_activation{FailsafeStrategyActivation::Always};
-    std::array<bool, 2> pending_entries{};
-    bool pending_pyramiding{};
+    AlternateStrategyActivation alternate_activation{
+     AlternateStrategyActivation::Always};
+    std::size_t price_exits_start_bar{};
+    SeriesEvaluationResults retrospective_cache;
     bool pyramiding_signal_ready{true};
     std::optional<std::size_t> pyramiding_resume_index;
-    std::vector<std::size_t> pending_signal_exit_indices;
-    std::optional<std::size_t> pending_signal_exit_trade_id;
-    std::optional<std::size_t> execution_model_trade_id;
-    std::optional<std::size_t> entry_filtered_model_trade_id;
+    std::optional<std::size_t> execution_strategy_trade_id;
+    std::optional<std::size_t> entry_filtered_strategy_trade_id;
     std::optional<bool> closed_position_is_long;
   };
 
@@ -1078,34 +1836,27 @@ private:
   {
     using std::swap;
     swap(self.strategy_trade_session_, state.strategy_trade_session);
-    swap(self.model_session_, state.model_session);
-    swap(self.model_performance_, state.model_performance);
+    swap(self.strategy_session_, state.strategy_session);
+    swap(self.strategy_performance_, state.strategy_performance);
     swap(self.entry_filter_, state.entry_filter);
-    swap(self.position_sizing_, state.position_sizing);
-    swap(self.drawdown_adjustment_, state.drawdown_adjustment);
-    swap(self.insufficient_cash_policy_, state.insufficient_cash_policy);
     swap(self.series_methods_, state.series_methods);
     swap(self.long_position_, state.long_position);
     swap(self.short_position_, state.short_position);
     swap(self.pyramiding_layers_, state.pyramiding_layers);
-    swap(self.intrabar_path_, state.intrabar_path);
-    swap(self.pending_entries_, state.pending_entries);
-    swap(self.pending_pyramiding_, state.pending_pyramiding);
+    swap(self.price_exits_start_bar_, state.price_exits_start_bar);
+    swap(self.retrospective_cache_, state.retrospective_cache);
     swap(self.pyramiding_signal_ready_, state.pyramiding_signal_ready);
     swap(self.pyramiding_resume_index_, state.pyramiding_resume_index);
-    swap(self.pending_signal_exit_indices_, state.pending_signal_exit_indices);
-    swap(self.pending_signal_exit_trade_id_,
-         state.pending_signal_exit_trade_id);
-    swap(self.execution_model_trade_id_, state.execution_model_trade_id);
-    swap(self.entry_filtered_model_trade_id_,
-         state.entry_filtered_model_trade_id);
+    swap(self.execution_strategy_trade_id_, state.execution_strategy_trade_id);
+    swap(self.entry_filtered_strategy_trade_id_,
+         state.entry_filtered_strategy_trade_id);
     swap(self.closed_position_is_long_, state.closed_position_is_long);
   }
 
   void activate_strategy(this BacktestRunner& self, std::size_t index)
   {
     if(self.strategy_states_.empty()) {
-      self.model_session_.strategy_index(0);
+      self.strategy_session_.strategy_index(0);
       self.execution_session_.strategy_index(0);
       return;
     }
@@ -1121,7 +1872,7 @@ private:
     }
     self.swap_active_strategy(self.strategy_states_[index]);
     self.active_strategy_index_ = index;
-    self.model_session_.strategy_index(index);
+    self.strategy_session_.strategy_index(index);
     self.execution_session_.strategy_index(index);
   }
 
@@ -1133,10 +1884,14 @@ private:
    InsufficientCashPolicy::Reject};
   bool portfolio_open_trade_capacity_available_{true};
   bool portfolio_combined_layer_capacity_available_{true};
+  bool watchlist_member_{true};
+  bool watchlist_exit_required_{};
 
   BacktestAccountState current_account_state_;
   double other_backtests_reserved_notional_{};
   double other_backtests_unrealized_pnl_{};
+  double active_market_price_{NAN};
+  double last_execution_mark_{NAN};
   std::optional<AssetSnapshot> active_snapshot_;
   std::size_t active_timeline_index_{};
   std::optional<bool> closed_position_is_long_;
@@ -1157,19 +1912,22 @@ private:
 
   TradeSession strategy_trade_session_;
   TradeSession execution_session_;
-   ModelSession model_session_;
-   ModelPerformance model_performance_;
+   StrategySession strategy_session_;
+   StrategyPerformance strategy_performance_;
   ErasedSeriesMethod<EntryFilterMethodContext> entry_filter_;
   std::vector<EntryFilterDecision> entry_filter_decisions_;
   PositionSizingMethod position_sizing_{PositionSizingNode{}.make_method()};
   std::vector<PositionSizingDecision> position_sizing_decisions_;
-   std::optional<std::size_t> execution_model_trade_id_;
-   std::optional<std::size_t> entry_filtered_model_trade_id_;
+   std::optional<std::size_t> execution_strategy_trade_id_;
+   std::optional<std::size_t> entry_filtered_strategy_trade_id_;
   std::optional<double> campaign_unit_quantity_;
   std::optional<std::size_t> execution_owner_strategy_index_;
   std::optional<std::size_t> active_strategy_index_;
+  std::shared_ptr<const ExternalAssetData> external_data_;
   std::vector<StrategyState> strategy_states_;
   bool entry_admission_open_{};
+  bool needs_open_market_{};
+  bool uses_intrabar_orders_{};
   bool entry_discovery_mode_{};
   const RequestedOrder* requested_order_preapproved_{};
   const PositionSizingDecision* requested_order_decision_preapproved_{};
@@ -1186,14 +1944,14 @@ private:
   std::size_t executed_layer_count_{};
 
   bool is_failed_;
-  IntrabarPath intrabar_path_;
+  IntrabarPath intrabar_path_{IntrabarPath::CandleDirection};
 
-  std::array<bool, 2> pending_entries_{};
-  bool pending_pyramiding_{};
+  std::vector<std::array<std::optional<SignalTouch>, 2>> entry_touches_;
+  std::vector<PositionTouches> position_touches_;
+  std::size_t price_exits_start_bar_{};
+  SeriesEvaluationResults retrospective_cache_;
   bool pyramiding_signal_ready_{true};
   std::optional<std::size_t> pyramiding_resume_index_;
-  std::vector<std::size_t> pending_signal_exit_indices_;
-  std::optional<std::size_t> pending_signal_exit_trade_id_;
 
   struct PriceExitTrigger {
     TradeExit::Reason reason;
@@ -1220,15 +1978,43 @@ private:
     }
   }
 
+  auto position_calls(this const BacktestRunner& self) noexcept
+   -> const EntryCalls*
+  {
+    if(!self.active_strategy_index_ || self.strategy_trade_session_.is_flat())
+      return nullptr;
+    const auto& state = self.strategy_states_[*self.active_strategy_index_];
+    return &state.opening_calls;
+  }
+
+  auto call_values(this const BacktestRunner& self) noexcept
+   -> const CallValues*
+  {
+    if(!self.active_strategy_index_)
+      return nullptr;
+    return self.strategy_states_[*self.active_strategy_index_].calls.get();
+  }
+
   auto make_context(this BacktestRunner& self,
                     SeriesEvaluationResults& series_evaluation_results)
    -> BacktestMethodContext
   {
-    return BacktestMethodContext{self.series_methods_,
-                                 series_evaluation_results,
-                                 self.active_timeline_index_,
-                                 self.current_account_state_,
-                                 self.pyramiding_layers_};
+    auto context = BacktestMethodContext{
+     self.series_methods_,
+     series_evaluation_results,
+     self.active_timeline_index_,
+     self.current_account_state_,
+     self.pyramiding_layers_,
+     self.position_calls(),
+     self.active_strategy_index_
+      ? &self.strategy_states_[*self.active_strategy_index_].call_cache
+      : nullptr,
+     self.external_data_.get()};
+    context.use_call_table(self.call_values());
+    context.use_execution_candle(*self.active_snapshot_);
+    if(self.strategy_trade_session_.is_open())
+      context.bind_calls(self.position_calls(), self.active_timeline_index_);
+    return context;
   }
 
   auto with_open_position_context(this const BacktestRunner& self,
@@ -1260,10 +2046,14 @@ private:
   auto pyramiding_signal_triggered(this BacktestRunner& self,
                                    const PositionRule& rule,
                                    const AssetSnapshot& snapshot,
-                                   BacktestMethodContext context) -> bool
+                                   BacktestMethodContext context,
+                                   bool at_open = false) -> bool
   {
-    const auto signal = static_cast<bool>(
-     evaluate_series_method(rule.pyramiding_signal(), snapshot, context));
+    const auto signal = self.evaluate_rule_signal(rule.pyramiding_signal(),
+                                                  rule.pyramiding_order(),
+                                                  snapshot,
+                                                  context,
+                                                  at_open);
     if(rule.pyramiding_retrigger() == PyramidingRetrigger::EveryEvaluation) {
       return signal;
     }
@@ -1443,7 +2233,7 @@ private:
    const AssetSnapshot& evaluation_snapshot,
    BacktestMethodContext context,
    double current_drawdown_ratio,
-    const ModelPerformanceSnapshot& performance_snapshot,
+    const StrategyPerformanceSnapshot& performance_snapshot,
    PositionSizingDecision& decision) -> std::optional<EntryOrderSizingRequest>
   {
     const auto direction = is_long ? 1.0 : -1.0;
@@ -1863,7 +2653,7 @@ private:
 
   void sync_execution_position_state(this BacktestRunner& self)
   {
-    if(!self.execution_model_trade_id_ ||
+    if(self.watchlist_exit_required_ || !self.execution_strategy_trade_id_ ||
        !self.strategy_trade_session_.open_position() ||
        !self.execution_session_.open_position()) {
       return;
@@ -1881,9 +2671,9 @@ private:
 
   void observe_strategy_closure(this BacktestRunner& self)
   {
-    if(!self.model_session_.closed_positions().empty()) {
-      self.model_performance_.observe(
-       self.model_session_.closed_positions().back());
+    if(!self.strategy_session_.closed_positions().empty()) {
+      self.strategy_performance_.observe(
+       self.strategy_session_.closed_positions().back());
     }
   }
 
@@ -1892,11 +2682,12 @@ private:
     self.pyramiding_layers_ = 0;
     self.pyramiding_signal_ready_ = true;
     self.pyramiding_resume_index_.reset();
-    self.execution_model_trade_id_.reset();
-    self.entry_filtered_model_trade_id_.reset();
+    self.execution_strategy_trade_id_.reset();
+    self.entry_filtered_strategy_trade_id_.reset();
     const auto active_index = self.active_strategy_index_.value_or(0);
-    if(!self.execution_owner_strategy_index_ ||
-       *self.execution_owner_strategy_index_ == active_index) {
+    if(!self.watchlist_exit_required_ &&
+       (!self.execution_owner_strategy_index_ ||
+        *self.execution_owner_strategy_index_ == active_index)) {
       self.campaign_unit_quantity_.reset();
       self.executed_layer_count_ = 0;
       self.execution_owner_strategy_index_.reset();
@@ -1912,15 +2703,15 @@ private:
     const auto type = [&] {
       switch(reason) {
       case TradeExit::Reason::stop_loss:
-        return ModelIntentType::StopLoss;
+        return StrategyIntentType::StopLoss;
       case TradeExit::Reason::take_profit:
-        return ModelIntentType::TakeProfit;
+        return StrategyIntentType::TakeProfit;
       case TradeExit::Reason::signal:
       default:
-        return ModelIntentType::SignalExit;
+        return StrategyIntentType::SignalExit;
       }
     }();
-    self.model_session_.exit(type, price, reduce, rule_index);
+    self.strategy_session_.exit(type, price, reduce, rule_index);
     self.observe_strategy_closure();
   }
 
@@ -1933,7 +2724,7 @@ private:
    std::optional<std::size_t> take_profit_index = std::nullopt,
    std::optional<std::size_t> signal_exit_index = std::nullopt)
   {
-    if(!self.execution_model_trade_id_ ||
+    if(self.watchlist_exit_required_ || !self.execution_strategy_trade_id_ ||
        !self.execution_session_.open_position()) {
       return;
     }
@@ -2183,6 +2974,10 @@ private:
                           double open,
                           std::optional<bool>& closed_position_is_long) -> bool
   {
+    if(!usable_trade_price(open) ||
+       self.active_timeline_index_ < self.price_exits_start_bar_) {
+      return false;
+    }
     auto filled = false;
     while(const auto trigger = self.immediate_price_exit(open)) {
       filled =
@@ -2200,6 +2995,10 @@ private:
                              double end,
                              std::optional<bool>& closed_position_is_long)
   {
+    if(!usable_trade_price(start) || !usable_trade_price(end) ||
+       self.active_timeline_index_ < self.price_exits_start_bar_) {
+      return;
+    }
     auto current = start;
     while(self.strategy_trade_session_.is_open()) {
       self.activate_trailing_stops(current);
@@ -2218,75 +3017,73 @@ private:
     }
   }
 
-  auto execute_signal_exit_indices(this BacktestRunner& self,
-                                   const std::vector<std::size_t>& indices,
-                                   double price,
-                                   std::optional<bool>& closed_position_is_long)
-   -> bool
+  auto execute_signal_exit(this BacktestRunner& self,
+                           std::size_t index,
+                           double price,
+                           std::optional<bool>& closed_position_is_long) -> bool
   {
-    auto filled = false;
-    for(const auto index : indices) {
-      if(!self.strategy_trade_session_.open_position()) {
-        break;
-      }
-      const auto& position = *self.strategy_trade_session_.open_position();
-      const auto was_long = position.is_long_direction();
-      const auto& rule = was_long ? self.long_position_ : self.short_position_;
-      if(index >= rule.signal_exits().size() ||
-         !self.signal_exit_is_eligible(position, rule, index)) {
-        continue;
-      }
-      const auto reduce = rule.signal_exits()[index].reduce();
-      auto exit = self.make_strategy_exit_trade(position.position_size(),
-                                                price,
-                                                TradeExit::Reason::signal,
-                                                reduce,
-                                                std::nullopt,
-                                                std::nullopt,
-                                                index);
-      if(!exit) {
-        continue;
-      }
-      self.strategy_trade_session_.exit_position(*exit);
-      self.record_strategy_exit(
-       TradeExit::Reason::signal, price, reduce, index);
-      self.mirror_execution_exit(price,
-                                 TradeExit::Reason::signal,
-                                 reduce,
-                                 std::nullopt,
-                                 std::nullopt,
-                                 index);
-      filled = true;
-      if(self.strategy_trade_session_.is_flat()) {
-        closed_position_is_long = was_long;
-        self.reset_pyramiding_campaign();
-      }
+    const auto& position = self.strategy_trade_session_.open_position();
+    if(!position || !usable_trade_price(price)) {
+      return false;
     }
-    return filled;
+    const auto was_long = position->is_long_direction();
+    const auto& rule = was_long ? self.long_position_ : self.short_position_;
+    if(index >= rule.signal_exits().size() ||
+       !self.signal_exit_is_eligible(*position, rule, index)) {
+      return false;
+    }
+    const auto reduce = rule.signal_exits()[index].reduce();
+    const auto exit = self.make_strategy_exit_trade(position->position_size(),
+                                                    price,
+                                                    TradeExit::Reason::signal,
+                                                    reduce,
+                                                    std::nullopt,
+                                                    std::nullopt,
+                                                    index);
+    if(!exit) {
+      return false;
+    }
+    self.strategy_trade_session_.exit_position(*exit);
+    self.record_strategy_exit(TradeExit::Reason::signal, price, reduce, index);
+    self.mirror_execution_exit(price,
+                               TradeExit::Reason::signal,
+                               reduce,
+                               std::nullopt,
+                               std::nullopt,
+                               index);
+    if(self.strategy_trade_session_.is_flat()) {
+      closed_position_is_long = was_long;
+      self.reset_pyramiding_campaign();
+    }
+    return true;
   }
 
-  auto
-  execute_pending_signal_exits(this BacktestRunner& self,
-                               double price,
-                               std::optional<bool>& closed_position_is_long)
-   -> bool
+  auto open_signal_exit_indices(this BacktestRunner& self,
+                                const TradePosition& position,
+                                SeriesEvaluationResults& results)
+   -> std::vector<std::size_t>
   {
-    auto valid = self.strategy_trade_session_.open_position() &&
-                 self.pending_signal_exit_trade_id_ &&
-                 self.strategy_trade_session_.open_position()->trade_id() ==
-                  *self.pending_signal_exit_trade_id_;
-    auto filled = false;
-    if(valid) {
-      filled = self.execute_signal_exit_indices(
-       self.pending_signal_exit_indices_, price, closed_position_is_long);
+    const auto& rule =
+     position.is_long_direction() ? self.long_position_ : self.short_position_;
+    auto context =
+     self.with_open_position_context(self.make_context(results), position);
+    auto indices = std::vector<std::size_t>{};
+    for(std::size_t i = 0; i < rule.signal_exits().size(); ++i) {
+      const auto& exit = rule.signal_exits()[i];
+      if(i < position.signal_exit_states().size() &&
+         position.signal_exit_states()[i].active() && exit.order().at_open() &&
+         self.evaluate_rule_signal(exit.signal_method(),
+                                   exit.order(),
+                                   *self.active_snapshot_,
+                                   context,
+                                   true)) {
+        indices.push_back(i);
+      }
     }
-    self.pending_signal_exit_indices_.clear();
-    self.pending_signal_exit_trade_id_.reset();
-    return filled;
+    return indices;
   }
 
   auto execute_signal_exits(this BacktestRunner& self,
-                            SignalTiming timing,
                             double price,
                             const AssetSnapshot& snapshot,
                             BacktestMethodContext context,
@@ -2301,21 +3098,45 @@ private:
      position.is_long_direction() ? self.long_position_ : self.short_position_;
     const auto position_context =
      self.with_open_position_context(context, position);
-    auto indices = std::vector<std::size_t>{};
+    const auto& touches =
+     self.position_touches_[self.active_strategy_index_.value_or(0)];
+    auto fills = std::vector<std::pair<std::size_t, double>>{};
     for(auto index = std::size_t{0}; index < rule.signal_exits().size();
         ++index) {
       const auto& signal_exit = rule.signal_exits()[index];
-      if(signal_exit.timing() == timing &&
-         index < position.signal_exit_states().size() &&
-         position.signal_exit_states()[index].enabled() &&
-         !position.signal_exit_states()[index].consumed() &&
-         static_cast<bool>(evaluate_series_method(
-          signal_exit.signal_method(), snapshot, position_context))) {
-        indices.push_back(index);
+      const auto& order = signal_exit.order();
+      if(index >= position.signal_exit_states().size() ||
+         !position.signal_exit_states()[index].enabled() ||
+         position.signal_exit_states()[index].consumed()) {
+        continue;
+      }
+      const auto close_signal =
+       order.at_close() &&
+       self.evaluate_rule_signal(
+        signal_exit.signal_method(), order, snapshot, position_context);
+      if(close_signal) {
+        fills.emplace_back(index, price);
+      } else if(touches.trade_id == position.trade_id()) {
+        const auto touch =
+         std::ranges::find_if(touches.exits, [&](const auto& event) {
+           return event.first == index && event.second.progress == 3.0;
+         });
+        if(touch != touches.exits.end()) {
+          auto touch_context = position_context;
+          touch_context.use_touch_view();
+          if(self.evaluate_rule_signal(
+              signal_exit.signal_method(), order, snapshot, touch_context))
+            fills.emplace_back(index, touch->second.price);
+        }
       }
     }
-    return self.execute_signal_exit_indices(
-     indices, price, closed_position_is_long);
+    auto filled = false;
+    for(const auto& [index, fill_price] : fills) {
+      filled =
+       self.execute_signal_exit(index, fill_price, closed_position_is_long) ||
+       filled;
+    }
+    return filled;
   }
 
   auto commit_strategy_entry(this BacktestRunner& self,
@@ -2325,10 +3146,16 @@ private:
                              bool is_pyramiding,
                              const AssetSnapshot& evaluation_snapshot,
                              BacktestMethodContext context)
-   -> const ModelIntent&
+   -> const StrategyIntent&
   {
     if(!is_pyramiding) {
       self.pyramiding_signal_ready_ = true;
+      self.price_exits_start_bar_ =
+       self.active_timeline_index_ +
+       (rule.price_exits_start() == PriceExitsStart::NextBar);
+      if(self.active_strategy_index_)
+        self.strategy_states_[*self.active_strategy_index_].opening_calls =
+         context.bound_calls() ? *context.bound_calls() : EntryCalls{};
     }
     const auto strategy_entry = TradeEntry{is_long ? 1.0 : -1.0, price};
     self.strategy_trade_session_.entry_position(strategy_entry);
@@ -2347,17 +3174,17 @@ private:
     }
     self.restart_pyramiding_cooldown(rule);
     const auto direction =
-     is_long ? ModelDirection::Long : ModelDirection::Short;
-    return self.model_session_.enter(direction, price, is_pyramiding);
+     is_long ? StrategyDirection::Long : StrategyDirection::Short;
+    return self.strategy_session_.enter(direction, price, is_pyramiding);
   }
 
   auto active_entry_filtered_position(this const BacktestRunner& self) noexcept
    -> bool
   {
-    const auto position = self.model_session_.position();
-    return position && self.entry_filtered_model_trade_id_ &&
-           position->model_trade_id() ==
-            *self.entry_filtered_model_trade_id_;
+    const auto position = self.strategy_session_.position();
+    return position && self.entry_filtered_strategy_trade_id_ &&
+           position->strategy_trade_id() ==
+            *self.entry_filtered_strategy_trade_id_;
   }
 
   auto active_setup_execution_eligible(this const BacktestRunner& self) noexcept
@@ -2368,15 +3195,15 @@ private:
       return true;
     }
     const auto index = *self.active_strategy_index_;
-    if(self.strategy_states_[index].failsafe_activation ==
-        FailsafeStrategyActivation::Always) {
+    if(self.strategy_states_[index].alternate_activation ==
+        AlternateStrategyActivation::Always) {
       return true;
     }
     const auto& previous = self.strategy_states_[index - 1];
-    const auto previous_position = previous.model_session.position();
-    return previous_position && previous.entry_filtered_model_trade_id &&
-           previous_position->model_trade_id() ==
-            *previous.entry_filtered_model_trade_id;
+    const auto previous_position = previous.strategy_session.position();
+    return previous_position && previous.entry_filtered_strategy_trade_id &&
+           previous_position->strategy_trade_id() ==
+            *previous.entry_filtered_strategy_trade_id;
   }
 
   auto execute_entry_action(this BacktestRunner& self,
@@ -2384,12 +3211,16 @@ private:
                             double price,
                             const AssetSnapshot& evaluation_snapshot,
                             BacktestMethodContext context,
-                            double current_drawdown_ratio) -> bool
+                            double current_drawdown_ratio,
+                            const EntryCalls& calls = {}) -> bool
   {
+    if(!usable_trade_price(price)) {
+      return false;
+    }
     const auto& rule = is_long ? self.long_position_ : self.short_position_;
     const auto direction =
-     is_long ? ModelDirection::Long : ModelDirection::Short;
-    const auto performance_snapshot = self.model_performance_.snapshot();
+     is_long ? StrategyDirection::Long : StrategyDirection::Short;
+    const auto performance_snapshot = self.strategy_performance_.snapshot();
     auto sizing_decision =
      self.requested_order_decision_preapproved_
       ? *self.requested_order_decision_preapproved_
@@ -2400,21 +3231,34 @@ private:
          .method = std::string{self.position_sizing_.name()},
          .entry_price = price,
          .outcome = PositionSizingDecisionOutcome::EntryFiltered};
+    if(self.active_strategy_index_ && !calls.empty()) {
+      auto& state = self.strategy_states_[*self.active_strategy_index_];
+      if(state.opening_calls != calls)
+        state.call_cache.clear();
+      sizing_decision.call_table = state.call_table_name;
+      sizing_decision.call_row = calls.front()->row;
+    }
+    context.bind_calls(&calls, evaluation_snapshot.index());
     const auto preapproved = self.requested_order_preapproved_ != nullptr;
+    const auto watchlist_blocked =
+     !self.watchlist_member_ || self.watchlist_exit_required_;
     const auto execution_blocked =
      !preapproved &&
-     (!self.entry_admission_open_ || self.execution_session_.is_open());
-    const auto failsafe_inactive =
+     (watchlist_blocked || !self.entry_admission_open_ ||
+      self.execution_session_.is_open());
+    const auto alternate_inactive =
      !preapproved && !self.active_setup_execution_eligible();
-    if(!preapproved && !self.strategy_states_.empty() &&
-       (execution_blocked || failsafe_inactive)) {
+    if(!preapproved &&
+       (watchlist_blocked ||
+        (!self.strategy_states_.empty() &&
+         (execution_blocked || alternate_inactive)))) {
       sizing_decision.outcome =
        execution_blocked ? PositionSizingDecisionOutcome::ShadowOnly
-                         : PositionSizingDecisionOutcome::FailsafeInactive;
+                         : PositionSizingDecisionOutcome::AlternateInactive;
       const auto& intent = self.commit_strategy_entry(
        is_long, price, rule, false, evaluation_snapshot, context);
       sizing_decision.intent_id = intent.intent_id();
-      sizing_decision.model_trade_id = intent.model_trade_id();
+      sizing_decision.strategy_trade_id = intent.strategy_trade_id();
       self.position_sizing_decisions_.push_back(std::move(sizing_decision));
       return true;
     }
@@ -2441,8 +3285,8 @@ private:
       const auto& intent = self.commit_strategy_entry(
        is_long, price, rule, false, evaluation_snapshot, context);
       sizing_decision.intent_id = intent.intent_id();
-      sizing_decision.model_trade_id = intent.model_trade_id();
-      self.execution_model_trade_id_.reset();
+      sizing_decision.strategy_trade_id = intent.strategy_trade_id();
+      self.execution_strategy_trade_id_.reset();
       self.position_sizing_decisions_.push_back(std::move(sizing_decision));
       return true;
     }
@@ -2461,27 +3305,25 @@ private:
       const auto& intent = self.commit_strategy_entry(
        is_long, price, rule, false, evaluation_snapshot, context);
       sizing_decision.intent_id = intent.intent_id();
-      sizing_decision.model_trade_id = intent.model_trade_id();
+      sizing_decision.strategy_trade_id = intent.strategy_trade_id();
       self.entry_filter_decisions_.emplace_back(
         intent.intent_id(), false, self.active_strategy_index_.value_or(0));
-      self.entry_filtered_model_trade_id_ = intent.model_trade_id();
-      self.execution_model_trade_id_.reset();
+      self.entry_filtered_strategy_trade_id_ = intent.strategy_trade_id();
+      self.execution_strategy_trade_id_.reset();
       self.position_sizing_decisions_.push_back(std::move(sizing_decision));
       return true;
     }
 
     if(self.entry_discovery_mode_ && requested_order) {
       self.discovered_requested_order_.emplace(
-        self.active_strategy_index_.value_or(0),
+       self.active_strategy_index_.value_or(0),
        std::move(*requested_order),
        performance_snapshot,
-       self.active_timeline_index_ > 0 &&
-         evaluation_snapshot.datetime() != self.active_snapshot_->datetime()
-        ? 1U
-        : 0U,
+       evaluation_snapshot.lookback() - self.active_snapshot_->lookback(),
        std::move(sizing_decision),
        self.position_sizing_decisions_.size(),
-       self.entry_filter_decisions_.size());
+       self.entry_filter_decisions_.size(),
+       calls);
       return true;
     }
     const auto entry =
@@ -2496,11 +3338,11 @@ private:
     const auto& intent = self.commit_strategy_entry(
      is_long, price, rule, false, evaluation_snapshot, context);
     sizing_decision.intent_id = intent.intent_id();
-    sizing_decision.model_trade_id = intent.model_trade_id();
+    sizing_decision.strategy_trade_id = intent.strategy_trade_id();
     self.entry_filter_decisions_.emplace_back(
       intent.intent_id(), true, self.active_strategy_index_.value_or(0));
     if(!entry) {
-      self.execution_model_trade_id_.reset();
+      self.execution_strategy_trade_id_.reset();
       self.position_sizing_decisions_.push_back(std::move(sizing_decision));
       return true;
     }
@@ -2508,7 +3350,7 @@ private:
     self.execution_session_.entry_position(*entry, fee);
     self.campaign_unit_quantity_ = std::abs(entry->position_size());
     self.executed_layer_count_ = 1;
-    self.execution_model_trade_id_ = intent.model_trade_id();
+    self.execution_strategy_trade_id_ = intent.strategy_trade_id();
     self.execution_owner_strategy_index_ =
      self.active_strategy_index_.value_or(0);
     self.sync_execution_position_state();
@@ -2521,7 +3363,8 @@ private:
                                  const AssetSnapshot& evaluation_snapshot,
                                  BacktestMethodContext context) -> bool
   {
-    if(!self.strategy_trade_session_.open_position()) {
+    if(!self.strategy_trade_session_.open_position() ||
+       !usable_trade_price(price)) {
       return false;
     }
     const auto is_long =
@@ -2531,15 +3374,15 @@ private:
       return false;
     }
     const auto direction =
-     is_long ? ModelDirection::Long : ModelDirection::Short;
-    const auto performance_snapshot = self.model_performance_.snapshot();
-    const auto model_position = self.model_session_.position();
+     is_long ? StrategyDirection::Long : StrategyDirection::Short;
+    const auto performance_snapshot = self.strategy_performance_.snapshot();
+    const auto strategy_position = self.strategy_session_.position();
     auto sizing_decision =
      self.requested_order_decision_preapproved_
       ? *self.requested_order_decision_preapproved_
       : PositionSizingDecision{
-         .model_trade_id =
-          model_position ? model_position->model_trade_id() : 0,
+         .strategy_trade_id =
+          strategy_position ? strategy_position->strategy_trade_id() : 0,
           .strategy_index = self.active_strategy_index_.value_or(0),
          .direction = direction,
          .pyramiding = true,
@@ -2547,12 +3390,13 @@ private:
          .entry_price = price,
          .outcome = PositionSizingDecisionOutcome::ShadowOnly};
 
-    if(!self.execution_model_trade_id_ ||
+    if(!self.watchlist_member_ || self.watchlist_exit_required_ ||
+       !self.execution_strategy_trade_id_ ||
        !self.execution_session_.open_position()) {
       const auto& intent = self.commit_strategy_entry(
        is_long, price, rule, true, evaluation_snapshot, context);
       sizing_decision.intent_id = intent.intent_id();
-      sizing_decision.model_trade_id = intent.model_trade_id();
+      sizing_decision.strategy_trade_id = intent.strategy_trade_id();
       self.position_sizing_decisions_.push_back(std::move(sizing_decision));
       return true;
     }
@@ -2568,13 +3412,10 @@ private:
     if(self.entry_discovery_mode_ && requested_order) {
       if(!self.discovered_requested_order_) {
         self.discovered_requested_order_.emplace(
-          self.active_strategy_index_.value_or(0),
+         self.active_strategy_index_.value_or(0),
          std::move(*requested_order),
          performance_snapshot,
-         self.active_timeline_index_ > 0 &&
-           evaluation_snapshot.datetime() != self.active_snapshot_->datetime()
-          ? 1U
-          : 0U,
+         evaluation_snapshot.lookback() - self.active_snapshot_->lookback(),
          std::move(sizing_decision),
          self.position_sizing_decisions_.size(),
          self.entry_filter_decisions_.size());
@@ -2593,7 +3434,7 @@ private:
     const auto& intent = self.commit_strategy_entry(
      is_long, price, rule, true, evaluation_snapshot, context);
     sizing_decision.intent_id = intent.intent_id();
-    sizing_decision.model_trade_id = intent.model_trade_id();
+    sizing_decision.strategy_trade_id = intent.strategy_trade_id();
     if(!entry) {
       self.position_sizing_decisions_.push_back(std::move(sizing_decision));
       return true;
@@ -2608,21 +3449,30 @@ private:
 
   void execute_pending_entry(this BacktestRunner& self,
                              double price,
+                             const std::array<EntrySignal, 2>& pending_entries,
                              const AssetSnapshot& evaluation_snapshot,
                              BacktestMethodContext context,
                              double current_drawdown_ratio,
                              std::optional<bool> closed_position_is_long)
   {
-    if(self.pending_entries_[0] &&
+    if(pending_entries[0].triggered &&
        (!closed_position_is_long || !*closed_position_is_long) &&
-       self.execute_entry_action(
-        true, price, evaluation_snapshot, context, current_drawdown_ratio)) {
+       self.execute_entry_action(true,
+                                 price,
+                                 evaluation_snapshot,
+                                 context,
+                                 current_drawdown_ratio,
+                                 pending_entries[0].calls)) {
       return;
     }
-    if(self.pending_entries_[1] &&
+    if(pending_entries[1].triggered &&
        (!closed_position_is_long || *closed_position_is_long)) {
-      self.execute_entry_action(
-       false, price, evaluation_snapshot, context, current_drawdown_ratio);
+      self.execute_entry_action(false,
+                                price,
+                                evaluation_snapshot,
+                                context,
+                                current_drawdown_ratio,
+                                pending_entries[1].calls);
     }
   }
 
@@ -2633,70 +3483,17 @@ private:
                                    double current_drawdown_ratio,
                                    std::optional<bool> closed_position_is_long)
   {
-    const auto can_enter = [&](const PositionRule& rule) {
-      return rule.entry_timing() == SignalTiming::CurrentClose &&
-             static_cast<bool>(
-              evaluate_series_method(rule.entry_method(), snapshot, context));
-    };
-    if((!closed_position_is_long || !*closed_position_is_long) &&
-       can_enter(self.long_position_) &&
-       self.execute_entry_action(
-        true, price, snapshot, context, current_drawdown_ratio)) {
-      return;
-    }
-    if((!closed_position_is_long || *closed_position_is_long) &&
-       can_enter(self.short_position_)) {
-      self.execute_entry_action(
-       false, price, snapshot, context, current_drawdown_ratio);
-    }
+    const auto pending_entries = std::array{
+     self.entry_signal_at(self.long_position_, 0, 3.0, snapshot, context),
+     self.entry_signal_at(self.short_position_, 1, 3.0, snapshot, context)};
+    self.execute_pending_entry(price,
+                               pending_entries,
+                               snapshot,
+                               context,
+                               current_drawdown_ratio,
+                               closed_position_is_long);
   }
 
-  void schedule_next_open_actions(this BacktestRunner& self,
-                                  const AssetSnapshot& snapshot,
-                                  BacktestMethodContext context)
-  {
-    self.pending_entries_[0] =
-     self.long_position_.entry_timing() == SignalTiming::NextOpen &&
-     static_cast<bool>(evaluate_series_method(
-      self.long_position_.entry_method(), snapshot, context));
-    self.pending_entries_[1] =
-     self.short_position_.entry_timing() == SignalTiming::NextOpen &&
-     static_cast<bool>(evaluate_series_method(
-      self.short_position_.entry_method(), snapshot, context));
-
-    self.pending_pyramiding_ = false;
-    self.pending_signal_exit_indices_.clear();
-    self.pending_signal_exit_trade_id_.reset();
-    if(!self.strategy_trade_session_.open_position()) {
-      self.pyramiding_signal_ready_ = true;
-      self.pyramiding_resume_index_.reset();
-      return;
-    }
-    const auto& position = *self.strategy_trade_session_.open_position();
-    const auto& rule =
-     position.is_long_direction() ? self.long_position_ : self.short_position_;
-    const auto position_context =
-     self.with_open_position_context(context, position);
-    self.pending_pyramiding_ =
-     rule.pyramiding_timing() == SignalTiming::NextOpen &&
-     !self.pyramiding_is_paused() &&
-     self.pyramiding_signal_triggered(rule, snapshot, position_context);
-    for(auto index = std::size_t{0}; index < rule.signal_exits().size();
-        ++index) {
-      const auto& signal_exit = rule.signal_exits()[index];
-      if(signal_exit.timing() == SignalTiming::NextOpen &&
-         index < position.signal_exit_states().size() &&
-         position.signal_exit_states()[index].enabled() &&
-         !position.signal_exit_states()[index].consumed() &&
-         static_cast<bool>(evaluate_series_method(
-          signal_exit.signal_method(), snapshot, position_context))) {
-        self.pending_signal_exit_indices_.push_back(index);
-      }
-    }
-    if(!self.pending_signal_exit_indices_.empty()) {
-      self.pending_signal_exit_trade_id_ = position.trade_id();
-    }
-  }
 };
 
 } // namespace pludux::backtest

@@ -19,14 +19,16 @@ export module pludux.backtest:config_parser;
 
 import pludux;
 
+import :call_node;
 import :drawdown_node;
 import :equity_node;
+import :extern_field_node;
 import :position_node;
 import :pyramiding_layer_node;
 import :requested_order_node;
 import :risk_distance_node;
 import :stop_target_price_node;
-import :model_performance_node;
+import :strategy_performance_node;
 
 export namespace pludux::backtest {
 
@@ -202,7 +204,7 @@ private:
   bool use_series_params_{true};
 };
 
-auto make_backtest_model_config_parser() -> ConfigParser<BacktestMethodContext>;
+auto make_backtest_strategy_config_parser() -> ConfigParser<BacktestMethodContext>;
 
 auto make_requested_order_comparator_config_parser()
  -> ConfigParser<RequestedOrderMethodContext>;
@@ -307,15 +309,12 @@ static auto strict_param_as(const jsoncons::ojson& value) -> T
       throw std::out_of_range{"Floating JSON integer is not lossless"};
     }
     if constexpr(std::is_unsigned_v<T>) {
-      if(result < 0.0 || static_cast<long double>(result) >
-                          static_cast<long double>(
-                           std::numeric_limits<T>::max())) {
+      if(result < 0.0 ||
+         result > static_cast<double>(std::numeric_limits<T>::max())) {
         throw std::out_of_range{"JSON integer is out of range"};
       }
-    } else if(static_cast<long double>(result) <
-               static_cast<long double>(std::numeric_limits<T>::min()) ||
-              static_cast<long double>(result) >
-               static_cast<long double>(std::numeric_limits<T>::max())) {
+    } else if(result < static_cast<double>(std::numeric_limits<T>::min()) ||
+              result > static_cast<double>(std::numeric_limits<T>::max())) {
       throw std::out_of_range{"JSON integer is out of range"};
     }
     return static_cast<T>(result);
@@ -394,92 +393,92 @@ static auto serialize_kc_band_node_type(KcBandNodeType value) -> std::string
 
 enum class EntryFilterNodeKind { Scalar, Boolean };
 
-static auto parse_model_performance_metric(const std::string& value)
- -> ModelPerformanceMetric
+static auto parse_strategy_performance_metric(const std::string& value)
+ -> StrategyPerformanceMetric
 {
   static const auto metrics =
-   std::unordered_map<std::string, ModelPerformanceMetric>{
-    {"LIFETIME_COUNT", ModelPerformanceMetric::LifetimeCount},
-    {"EFFECTIVE_COUNT", ModelPerformanceMetric::EffectiveCount},
-    {"WIN_RATE", ModelPerformanceMetric::WinRate},
-    {"BREAK_EVEN_RATE", ModelPerformanceMetric::BreakEvenRate},
-    {"LOSS_RATE", ModelPerformanceMetric::LossRate},
-    {"CURRENT_WINNING_STREAK", ModelPerformanceMetric::CurrentWinningStreak},
-    {"CURRENT_LOSING_STREAK", ModelPerformanceMetric::CurrentLosingStreak},
-    {"MAXIMUM_WINNING_STREAK", ModelPerformanceMetric::MaximumWinningStreak},
-    {"MAXIMUM_LOSING_STREAK", ModelPerformanceMetric::MaximumLosingStreak},
-    {"MEAN_RETURN", ModelPerformanceMetric::MeanReturn},
+   std::unordered_map<std::string, StrategyPerformanceMetric>{
+    {"LIFETIME_COUNT", StrategyPerformanceMetric::LifetimeCount},
+    {"EFFECTIVE_COUNT", StrategyPerformanceMetric::EffectiveCount},
+    {"WIN_RATE", StrategyPerformanceMetric::WinRate},
+    {"BREAK_EVEN_RATE", StrategyPerformanceMetric::BreakEvenRate},
+    {"LOSS_RATE", StrategyPerformanceMetric::LossRate},
+    {"CURRENT_WINNING_STREAK", StrategyPerformanceMetric::CurrentWinningStreak},
+    {"CURRENT_LOSING_STREAK", StrategyPerformanceMetric::CurrentLosingStreak},
+    {"MAXIMUM_WINNING_STREAK", StrategyPerformanceMetric::MaximumWinningStreak},
+    {"MAXIMUM_LOSING_STREAK", StrategyPerformanceMetric::MaximumLosingStreak},
+    {"MEAN_RETURN", StrategyPerformanceMetric::MeanReturn},
     {"RETURN_STANDARD_DEVIATION",
-     ModelPerformanceMetric::ReturnStandardDeviation},
+     StrategyPerformanceMetric::ReturnStandardDeviation},
     {"BAYESIAN_WIN_PROBABILITY",
-     ModelPerformanceMetric::BayesianWinProbability},
+     StrategyPerformanceMetric::BayesianWinProbability},
     {"BAYESIAN_WIN_PROBABILITY_LOWER_95",
-     ModelPerformanceMetric::BayesianWinProbabilityLower95},
+     StrategyPerformanceMetric::BayesianWinProbabilityLower95},
     {"BAYESIAN_WIN_PROBABILITY_UPPER_95",
-     ModelPerformanceMetric::BayesianWinProbabilityUpper95},
-    {"BAYESIAN_WINNING_PAYOFF", ModelPerformanceMetric::BayesianWinningPayoff},
+     StrategyPerformanceMetric::BayesianWinProbabilityUpper95},
+    {"BAYESIAN_WINNING_PAYOFF", StrategyPerformanceMetric::BayesianWinningPayoff},
     {"BAYESIAN_WINNING_PAYOFF_LOWER_95",
-     ModelPerformanceMetric::BayesianWinningPayoffLower95},
+     StrategyPerformanceMetric::BayesianWinningPayoffLower95},
     {"BAYESIAN_WINNING_PAYOFF_UPPER_95",
-     ModelPerformanceMetric::BayesianWinningPayoffUpper95},
-    {"BAYESIAN_LOSING_PAYOFF", ModelPerformanceMetric::BayesianLosingPayoff},
+     StrategyPerformanceMetric::BayesianWinningPayoffUpper95},
+    {"BAYESIAN_LOSING_PAYOFF", StrategyPerformanceMetric::BayesianLosingPayoff},
     {"BAYESIAN_LOSING_PAYOFF_LOWER_95",
-     ModelPerformanceMetric::BayesianLosingPayoffLower95},
+     StrategyPerformanceMetric::BayesianLosingPayoffLower95},
     {"BAYESIAN_LOSING_PAYOFF_UPPER_95",
-     ModelPerformanceMetric::BayesianLosingPayoffUpper95}};
+     StrategyPerformanceMetric::BayesianLosingPayoffUpper95}};
 
   if(const auto metric = metrics.find(value); metric != metrics.end()) {
     return metric->second;
   }
-  throw std::invalid_argument{"Model Performance metric is invalid"};
+  throw std::invalid_argument{"Strategy Performance metric is invalid"};
 }
 
-static auto serialize_model_performance_metric(ModelPerformanceMetric metric)
+static auto serialize_strategy_performance_metric(StrategyPerformanceMetric metric)
  -> std::string
 {
   switch(metric) {
-  case ModelPerformanceMetric::LifetimeCount:
+  case StrategyPerformanceMetric::LifetimeCount:
     return "LIFETIME_COUNT";
-  case ModelPerformanceMetric::EffectiveCount:
+  case StrategyPerformanceMetric::EffectiveCount:
     return "EFFECTIVE_COUNT";
-  case ModelPerformanceMetric::WinRate:
+  case StrategyPerformanceMetric::WinRate:
     return "WIN_RATE";
-  case ModelPerformanceMetric::BreakEvenRate:
+  case StrategyPerformanceMetric::BreakEvenRate:
     return "BREAK_EVEN_RATE";
-  case ModelPerformanceMetric::LossRate:
+  case StrategyPerformanceMetric::LossRate:
     return "LOSS_RATE";
-  case ModelPerformanceMetric::CurrentWinningStreak:
+  case StrategyPerformanceMetric::CurrentWinningStreak:
     return "CURRENT_WINNING_STREAK";
-  case ModelPerformanceMetric::CurrentLosingStreak:
+  case StrategyPerformanceMetric::CurrentLosingStreak:
     return "CURRENT_LOSING_STREAK";
-  case ModelPerformanceMetric::MaximumWinningStreak:
+  case StrategyPerformanceMetric::MaximumWinningStreak:
     return "MAXIMUM_WINNING_STREAK";
-  case ModelPerformanceMetric::MaximumLosingStreak:
+  case StrategyPerformanceMetric::MaximumLosingStreak:
     return "MAXIMUM_LOSING_STREAK";
-  case ModelPerformanceMetric::MeanReturn:
+  case StrategyPerformanceMetric::MeanReturn:
     return "MEAN_RETURN";
-  case ModelPerformanceMetric::ReturnStandardDeviation:
+  case StrategyPerformanceMetric::ReturnStandardDeviation:
     return "RETURN_STANDARD_DEVIATION";
-  case ModelPerformanceMetric::BayesianWinProbability:
+  case StrategyPerformanceMetric::BayesianWinProbability:
     return "BAYESIAN_WIN_PROBABILITY";
-  case ModelPerformanceMetric::BayesianWinProbabilityLower95:
+  case StrategyPerformanceMetric::BayesianWinProbabilityLower95:
     return "BAYESIAN_WIN_PROBABILITY_LOWER_95";
-  case ModelPerformanceMetric::BayesianWinProbabilityUpper95:
+  case StrategyPerformanceMetric::BayesianWinProbabilityUpper95:
     return "BAYESIAN_WIN_PROBABILITY_UPPER_95";
-  case ModelPerformanceMetric::BayesianWinningPayoff:
+  case StrategyPerformanceMetric::BayesianWinningPayoff:
     return "BAYESIAN_WINNING_PAYOFF";
-  case ModelPerformanceMetric::BayesianWinningPayoffLower95:
+  case StrategyPerformanceMetric::BayesianWinningPayoffLower95:
     return "BAYESIAN_WINNING_PAYOFF_LOWER_95";
-  case ModelPerformanceMetric::BayesianWinningPayoffUpper95:
+  case StrategyPerformanceMetric::BayesianWinningPayoffUpper95:
     return "BAYESIAN_WINNING_PAYOFF_UPPER_95";
-  case ModelPerformanceMetric::BayesianLosingPayoff:
+  case StrategyPerformanceMetric::BayesianLosingPayoff:
     return "BAYESIAN_LOSING_PAYOFF";
-  case ModelPerformanceMetric::BayesianLosingPayoffLower95:
+  case StrategyPerformanceMetric::BayesianLosingPayoffLower95:
     return "BAYESIAN_LOSING_PAYOFF_LOWER_95";
-  case ModelPerformanceMetric::BayesianLosingPayoffUpper95:
+  case StrategyPerformanceMetric::BayesianLosingPayoffUpper95:
     return "BAYESIAN_LOSING_PAYOFF_UPPER_95";
   }
-  throw std::invalid_argument{"Model Performance metric is invalid"};
+  throw std::invalid_argument{"Strategy Performance metric is invalid"};
 }
 
 struct ParsedEntryFilterNode {
@@ -527,7 +526,7 @@ static auto parse_entry_filter_child(const jsoncons::ojson& config)
   if(method == "PORTFOLIO.DRAWDOWN") {
     return {ErasedNode<Context>{DrawdownNode{}}, EntryFilterNodeKind::Scalar};
   }
-  if(method == "MODEL_PERFORMANCE.VALUE") {
+  if(method == "STRATEGY_PERFORMANCE.VALUE") {
     if(!config.contains("params") || !config.at("params").is_object() ||
        !config.at("params").contains("metric") ||
        !config.at("params").at("metric").is_string()) {
@@ -535,7 +534,7 @@ static auto parse_entry_filter_child(const jsoncons::ojson& config)
        "EntryFilter strategy-performance metric is invalid"};
     }
     return {
-     ErasedNode<Context>{ModelPerformanceNode{parse_model_performance_metric(
+     ErasedNode<Context>{StrategyPerformanceNode{parse_strategy_performance_metric(
       config.at("params").at("metric").as<std::string>())}},
      EntryFilterNodeKind::Scalar};
   }
@@ -684,10 +683,10 @@ serialize_entry_filter_child(const ErasedNode<EntryFilterMethodContext>& node)
   if(node_cast<DrawdownNode>(node)) {
     return {object("PORTFOLIO.DRAWDOWN"), EntryFilterNodeKind::Scalar};
   }
-  if(const auto* performance = node_cast<ModelPerformanceNode>(node)) {
-    auto config = object("MODEL_PERFORMANCE.VALUE");
+  if(const auto* performance = node_cast<StrategyPerformanceNode>(node)) {
+    auto config = object("STRATEGY_PERFORMANCE.VALUE");
     config["params"]["metric"] =
-     serialize_model_performance_metric(performance->metric());
+     serialize_strategy_performance_metric(performance->metric());
     return {std::move(config), EntryFilterNodeKind::Scalar};
   }
 
@@ -808,7 +807,7 @@ auto serialize_entry_filter_node(
 }
 
 template<typename TContext>
-auto make_model_config_parser_for() -> ConfigParser<TContext>
+auto make_strategy_config_parser_for() -> ConfigParser<TContext>
 {
   using Parser = ConfigParser<TContext>;
   using Node = ErasedNode<TContext>;
@@ -833,6 +832,21 @@ auto make_model_config_parser_for() -> ConfigParser<TContext>
    },
    [](typename Parser::Parser, const jsoncons::ojson& params) -> Node {
      return DataNode{strict_param_as<std::string>(params.at("field"))};
+   });
+
+  parser.register_node_parser(
+   "EXTERN.FIELD",
+   [](const Parser&, const Node& node) -> jsoncons::ojson {
+     const auto* external = node_cast<ExternFieldNode>(node);
+     return external
+             ? jsoncons::ojson::object{{"reference", external->reference()},
+                                       {"field", external->field()}}
+             : jsoncons::ojson::null();
+   },
+   [](typename Parser::Parser, const jsoncons::ojson& params) -> Node {
+     return ExternFieldNode{
+      strict_param_as<std::string>(params.at("reference")),
+      strict_param_as<std::string>(params.at("field"))};
    });
 
   const auto register_parameterless = [&]<typename TNode>(const char* name) {
@@ -945,6 +959,37 @@ auto make_model_config_parser_for() -> ConfigParser<TContext>
    "COMPARISON.EQUAL");
   register_comparison.template operator()<NotEqualNode<TContext>>(
    "COMPARISON.NOT_EQUAL");
+
+  const auto register_offset_comparison = [&]<typename TNode>(
+                                           const char* name,
+                                           const char* amount_key) {
+    parser.register_node_parser(
+     name,
+     [amount_key](const Parser& parser, const Node& node) -> jsoncons::ojson {
+       const auto* comparison = node_cast<TNode>(node);
+       if(!comparison) {
+         return jsoncons::ojson::null();
+       }
+       return jsoncons::ojson::object{
+        {"target", parser.serialize_node(comparison->target())},
+        {"reference", parser.serialize_node(comparison->reference())},
+        {amount_key, parser.serialize_node(comparison->amount())}};
+     },
+     [amount_key](typename Parser::Parser parser,
+                  const jsoncons::ojson& params) -> Node {
+       return TNode{parser.parse_node(params.at("target")),
+                    parser.parse_node(params.at("reference")),
+                    parser.parse_node(params.at(amount_key))};
+     });
+  };
+  register_offset_comparison.template operator()<AboveByNode<TContext>>(
+   "COMPARISON.ABOVE_BY", "gap");
+  register_offset_comparison.template operator()<AboveByPercentNode<TContext>>(
+   "COMPARISON.ABOVE_BY_PERCENT", "percent");
+  register_offset_comparison.template operator()<BelowByNode<TContext>>(
+   "COMPARISON.BELOW_BY", "gap");
+  register_offset_comparison.template operator()<BelowByPercentNode<TContext>>(
+   "COMPARISON.BELOW_BY_PERCENT", "percent");
 
   const auto register_cross = [&]<typename TNode>(const char* name) {
     parser.register_node_parser(
@@ -1060,50 +1105,90 @@ auto make_model_config_parser_for() -> ConfigParser<TContext>
   register_atr_distance.template operator()<TpAtrNode<TContext>>(
    "TAKE_PROFIT.ATR");
 
+  using Representation = NumericInputNode::ValueRepresentation;
+  const auto representation_name = [](Representation value) -> const char* {
+    switch(value) {
+    case Representation::SignedInteger:
+      return "SignedInteger";
+    case Representation::UnsignedInteger:
+      return "UnsignedInteger";
+    default:
+      return "Decimal";
+    }
+  };
+  const auto parse_representation = [](const jsoncons::ojson& params) {
+    const auto name =
+     get_param_or<std::string>(params, "representation", "Decimal");
+    if(name == "Decimal")
+      return Representation::Decimal;
+    if(name == "SignedInteger")
+      return Representation::SignedInteger;
+    if(name == "UnsignedInteger")
+      return Representation::UnsignedInteger;
+    throw std::invalid_argument{"Invalid numeric input representation"};
+  };
   parser.register_node_parser(
    "INPUT.NUMERIC",
-   [](const Parser&, const Node& node) -> jsoncons::ojson {
+   [representation_name](const Parser&, const Node& node) -> jsoncons::ojson {
      const auto* input = node_cast<NumericInputNode>(node);
      if(!input) {
        return jsoncons::ojson::null();
      }
-     const auto representation =
-      input->representation() ==
-        NumericInputNode::ValueRepresentation::SignedInteger
-       ? "SignedInteger"
-      : input->representation() ==
-         NumericInputNode::ValueRepresentation::UnsignedInteger
-        ? "UnsignedInteger"
-        : "Decimal";
-     return jsoncons::ojson::object{{"label", input->label()},
-                                    {"representation", representation},
-                                    {"value", input->value()}};
+     return jsoncons::ojson::object{
+      {"label", input->label()},
+      {"representation", representation_name(input->representation())},
+      {"value", input->value()}};
    },
-   [](typename Parser::Parser, const jsoncons::ojson& params) -> Node {
+   [parse_representation](typename Parser::Parser,
+                          const jsoncons::ojson& params) -> Node {
      const auto defaults = NumericInputNode{};
-     const auto representation =
-      get_param_or<std::string>(
-       params,
-       "representation",
-       defaults.representation() ==
-           NumericInputNode::ValueRepresentation::SignedInteger
-        ? "SignedInteger"
-       : defaults.representation() ==
-          NumericInputNode::ValueRepresentation::UnsignedInteger
-        ? "UnsignedInteger"
-        : "Decimal");
-     if(representation != "Decimal" && representation != "SignedInteger" &&
-        representation != "UnsignedInteger") {
-       throw std::invalid_argument{"Invalid numeric input representation"};
-     }
      return NumericInputNode{
       get_param_or<std::string>(params, "label", defaults.label()),
-      representation == "SignedInteger"
-       ? NumericInputNode::ValueRepresentation::SignedInteger
-      : representation == "UnsignedInteger"
-        ? NumericInputNode::ValueRepresentation::UnsignedInteger
-        : NumericInputNode::ValueRepresentation::Decimal,
+      parse_representation(params),
       get_param_or<double>(params, "value", defaults.value())};
+   });
+
+  parser.register_node_parser(
+   "CALL.MATCHES",
+   [](const Parser&, const Node& node) -> jsoncons::ojson {
+     const auto* match = node_cast<CallMatchesNode>(node);
+     return match
+             ? jsoncons::ojson{jsoncons::ojson::object{{"tag", match->tag}}}
+             : jsoncons::ojson::null();
+   },
+   [](typename Parser::Parser, const jsoncons::ojson& params) -> Node {
+     return CallMatchesNode{get_param_or<std::string>(params, "tag", {})};
+   });
+
+  parser.register_node_parser(
+   "CALL.FIELD",
+   [representation_name](const Parser&, const Node& node) -> jsoncons::ojson {
+     const auto* call = node_cast<CallNode>(node);
+     if(!call) {
+       return jsoncons::ojson::null();
+     }
+     auto params = jsoncons::ojson{jsoncons::json_object_arg};
+     params["tag"] = call->tag();
+     params["field"] = call->field();
+     params["representation"] = representation_name(call->representation());
+     if(call->source() == CallNode::Source::CurrentCandle)
+       params["source"] = "CURRENT_CANDLE";
+     return params;
+   },
+   [parse_representation](typename Parser::Parser,
+                          const jsoncons::ojson& params) -> Node {
+     auto field = strict_param_as<std::string>(params.at("field"));
+     if(field.empty())
+       throw std::invalid_argument{"CALL.FIELD requires a field name"};
+     const auto source = get_param_or<std::string>(params, "source", "AUTO");
+     if(source != "AUTO" && source != "CURRENT_CANDLE")
+       throw std::invalid_argument{"Invalid CALL.FIELD source"};
+     return CallNode{get_param_or<std::string>(params, "tag", {}),
+                     std::move(field),
+                     parse_representation(params),
+                     source == "CURRENT_CANDLE"
+                      ? CallNode::Source::CurrentCandle
+                      : CallNode::Source::Automatic};
    });
 
   parser.register_node_parser(
@@ -1121,7 +1206,7 @@ auto make_model_config_parser_for() -> ConfigParser<TContext>
      return LookbackNode<TContext>{
       params.contains("source") ? parser.parse_node(params.at("source"))
                                 : defaults.source(),
-      get_param_or<std::size_t>(params, "period", defaults.period())};
+      get_param_or<std::uint32_t>(params, "period", defaults.period())};
    });
 
   const auto register_ta = [&]<typename TNode>(const char* name) {
@@ -1586,9 +1671,9 @@ auto make_model_config_parser_for() -> ConfigParser<TContext>
   return parser;
 }
 
-auto make_backtest_model_config_parser() -> ConfigParser<BacktestMethodContext>
+auto make_backtest_strategy_config_parser() -> ConfigParser<BacktestMethodContext>
 {
-  return make_model_config_parser_for<BacktestMethodContext>();
+  return make_strategy_config_parser_for<BacktestMethodContext>();
 }
 
 auto make_requested_order_comparator_config_parser()
@@ -1620,17 +1705,17 @@ auto make_requested_order_comparator_config_parser()
      return DataNode{strict_param_as<std::string>(params.at("field"))};
    });
   parser.register_node_parser(
-   "MODEL_PERFORMANCE.VALUE",
+   "STRATEGY_PERFORMANCE.VALUE",
    [](const Parser&, const Node& node) -> jsoncons::ojson {
-     const auto* performance = node_cast<ModelPerformanceNode>(node);
+     const auto* performance = node_cast<StrategyPerformanceNode>(node);
      return performance
              ? jsoncons::ojson::object{{
                 "metric",
-                serialize_model_performance_metric(performance->metric())}}
+                serialize_strategy_performance_metric(performance->metric())}}
              : jsoncons::ojson::null();
    },
    [](Parser::Parser, const jsoncons::ojson& params) -> Node {
-     return ModelPerformanceNode{parse_model_performance_metric(
+     return StrategyPerformanceNode{parse_strategy_performance_metric(
       strict_param_as<std::string>(params.at("metric")))};
    });
 
@@ -1696,7 +1781,7 @@ auto make_requested_order_comparator_config_parser()
      return LookbackNode<Context>{
       params.contains("source") ? parser.parse_node(params.at("source"))
                                 : defaults.source(),
-      get_param_or<std::size_t>(params, "period", defaults.period())};
+      get_param_or<std::uint32_t>(params, "period", defaults.period())};
    });
 
   const auto register_binary = [&]<typename TNode>(const char* name,

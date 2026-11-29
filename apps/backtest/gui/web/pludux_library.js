@@ -58,6 +58,21 @@ mergeInto(LibraryManager.library, {
       };
 
       fileSelector.click();
+    },
+
+    openNamedTextFileDialog: function (acceptPtr, multiple, userCallback, userData) {
+      pluduxJsHelpers.openTransientTextFileDialog(
+        UTF8ToString(acceptPtr),
+        multiple,
+        function (fileName, decodedData) {
+          Module._pludux_apps_backtest_js_opened_file_content_ready(
+            stringToNewUTF8(fileName),
+            stringToNewUTF8(decodedData),
+            userCallback,
+            userData
+          );
+        }
+      );
     }
   },
 
@@ -110,23 +125,14 @@ mergeInto(LibraryManager.library, {
     );
   },
 
-  pludux_js_open_multiple_text_files__deps: ['$pluduxJsHelpers', '$stringToNewUTF8'],
-  pludux_js_open_multiple_text_files: function (acceptPtr, userCallback, userData) {
-    pluduxJsHelpers.openTransientTextFileDialog(
-      UTF8ToString(acceptPtr),
-      true,
-      function (fileName, decodedData) {
-        var namePtr = stringToNewUTF8(fileName);
-        var dataPtr = stringToNewUTF8(decodedData);
+  pludux_js_open_named_text_file__deps: ['$pluduxJsHelpers'],
+  pludux_js_open_named_text_file: function (acceptPtr, userCallback, userData) {
+    pluduxJsHelpers.openNamedTextFileDialog(acceptPtr, false, userCallback, userData);
+  },
 
-        Module._pludux_apps_backtest_js_opened_file_content_ready(
-          namePtr,
-          dataPtr,
-          userCallback,
-          userData
-        );
-      }
-    );
+  pludux_js_open_multiple_text_files__deps: ['$pluduxJsHelpers'],
+  pludux_js_open_multiple_text_files: function (acceptPtr, userCallback, userData) {
+    pluduxJsHelpers.openNamedTextFileDialog(acceptPtr, true, userCallback, userData);
   },
 
   pludux_js_save_file__deps: ['$UTF8ToString'],
@@ -203,6 +209,7 @@ mergeInto(LibraryManager.library, {
       overlay.addEventListener('transitionend', function () {
         overlay.remove();
       }, { once: true });
+      Module.onPluduxReady?.();
     });
   },
 

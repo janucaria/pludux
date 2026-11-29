@@ -11,7 +11,7 @@ export namespace pludux::backtest {
 
 class TradeExit {
 public:
-  enum class Reason { signal, stop_loss, take_profit };
+  enum class Reason { signal, stop_loss, take_profit, watchlist_removal };
 
   TradeExit(double position_size,
             double price,

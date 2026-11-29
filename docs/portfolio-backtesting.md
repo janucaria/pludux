@@ -5,69 +5,58 @@ For a complete multi-market configuration example, see
 
 ## Terminology
 
-Pludux treats a **Model** as deterministic entry/exit/indicator logic; a
-**Strategy** as a named, reusable stored resource of Model, Profile, model input
-overrides, and Entry Filter; a **System** as a reusable Watchlist, Main
-Strategy, ordered Failsafe Strategy bindings with activation, and one shared
-Model Performance config; and a **Portfolio** as the account that executes
-ordered Systems with shared capital.
-
-- A Strategy contains one Model, one Profile, model input overrides, and an
-  Entry Filter. It is reusable across Systems.
-- A System selects a Watchlist and contains one Main Strategy plus ordered
-  Failsafe Strategy bindings and activation rules. It also shares one Model
-  Performance calculation policy across those Strategy references.
-- A Portfolio owns initial capital, one Market, one Broker, aggregate capacity
-  limits, and an ordered collection of Systems. The Market is the trading venue
-  or market context and provides venue-specific rules such as minimum order
-  quantity and quantity step. The Broker represents the Market's broker or
-  execution provider and provides its fee and execution-cost rules. Each
-  Strategy Profile owns its drawdown adjustment and insufficient-cash response.
+- A Strategy defines deterministic entry and exit rules, indicators, and
+  input defaults. Systems may reference the same Strategy more than once.
+- A System selects one Watchlist and one Profile. Its Main setup and ordered
+  alternate setups each reference a Strategy and own their input overrides and
+  Entry Filter. Each alternate also has an activation rule. The System shares one
+  Strategy Performance calculation policy across its setups.
+- A Portfolio owns initial capital, one Market, one Broker, the Intrabar Path,
+  aggregate capacity limits, and an ordered collection of Systems. The Market
+  is the trading venue or market context and provides venue-specific rules such
+  as minimum order quantity and quantity step. The Broker represents the
+  Market's broker or execution provider and provides its fee and execution-cost
+  rules. Each System's Profile defines drawdown adjustment and the
+  insufficient-cash response.
 - Running a Portfolio simulates all of its Systems. A single-asset simulation
   is a Portfolio containing one System × Asset Backtest.
 
 The same System configuration may be referenced by different Portfolios.
-Runtime positions, indicator results, and Model Performance evidence are
+Runtime positions, indicator results, and Strategy Performance evidence are
 isolated within each Portfolio run.
 
 ## Ownership
 
-A Strategy decides when it wants to trade and how large its Profile wants the
-position to be. The Portfolio decides whether the shared account can execute
-that request.
+The Strategy defines when to request an entry. The System's Profile sizes it,
+the setup's Entry Filter screens it, and the Portfolio arbitrates eligible
+requests against shared cash and capacity.
 
 ```text
 Portfolio
 |- Initial capital and account equity
-|- Market rules
-|- Broker fees
-|- Maximum open trades
-|- Maximum combined layers
+|- Market rules and Broker fees
+|- Intrabar Path
+|- Maximum open trades and maximum combined layers
 |- Entry comparators
 `- Ordered Systems
-    |- Watchlist
-    `- Strategy references
-       |- Main Strategy
-       |- Failsafe Strategy bindings
-       |- Model and inputs
-       |- Entry filter
-       `- Profile
-           |- Position sizing
-           |- Drawdown adjustment
-           `- Insufficient-cash policy
+   |- Watchlist
+   |- Profile (position sizing, drawdown adjustment, insufficient-cash policy)
+   |- Strategy Performance calculation settings
+   |- Main setup (Strategy, input overrides, Entry Filter)
+   `- Ordered alternate setups (Strategy, input overrides, Entry Filter, activation)
 ```
 
 Position sizing and Entry Filters read the current Portfolio equity and
-drawdown. Each Strategy maintains independent theoretical Model Performance,
-so Bayesian or Kelly sizing uses only that Strategy's history within the current
+drawdown. Each setup maintains its own theoretical Strategy Performance per Asset.
+Bayesian or Kelly sizing reads that setup’s history for that Asset in the current
 Portfolio run. Shared reservations do not change a Profile's sizing intent;
 they constrain the later cash decision.
 
 When an accepted initial order opens a real position, that position permanently
-belongs to the requesting Strategy. Pyramids, partial exits, snapshots, the
+belongs to the requesting setup. Pyramids, partial exits, snapshots, the
 final closed trade, and position-related execution events retain that owner even
 if a different Strategy is active later. A rejected initial order is
-attributed to the Strategy that requested it.
+attributed to the setup that requested it.
 
 Sizing methods express different limits:
 
@@ -80,51 +69,60 @@ Sizing methods express different limits:
 
 ## Shared-Capital Arbitration
 
-At a market timestamp, risk-reducing work is processed before risk-increasing
-work. Entry and pyramiding Requested Orders that occur in the same phase are
-ranked by the Portfolio's ordered comparators. Complete ties resolve by the
-Portfolio's ordered System list, then that System's Watchlist Asset order.
-Separate Portfolios do not arbitrate with one another.
+At each execution point, the Portfolio processes existing exits before fresh
+orders. Entry and pyramiding Requested Orders at the same point are ranked by
+the Portfolio's ordered comparators. Complete ties resolve by the Portfolio's
+ordered System list, then that System's active Watchlist Asset order. Separate
+Portfolios do not arbitrate with one another.
 
-For each risk-increasing request, Pludux performs these steps:
+For a fresh initial entry, Pludux processes the request in this order.
 
-1. Capture the setup's theoretical Model Performance snapshot.
-2. Evaluate its Profile sizing constraint and drawdown adjustment.
+1. Capture the setup's theoretical Strategy Performance snapshot.
+2. Evaluate the System Profile’s sizing constraint and drawdown adjustment.
 3. Use the shared Market and Broker to create an immutable Requested Order with
    normalized quantity, notional, fees, and risk values.
-4. Evaluate the setup's Entry Filter against Model Performance, Requested
+4. Evaluate the setup's Entry Filter against Strategy Performance, Requested
    Order values, and current account metrics. An entry-filtered Main Strategy
-   may allow the next eligible Failsafe binding to produce its own fresh entry.
+   may allow the next eligible Alternate Strategy to produce its own fresh entry.
 5. Rank every accepted Requested Order using the Portfolio comparators.
 6. Enforce maximum-open-trade and maximum-combined-layer capacity.
 7. Compare the fee-inclusive requested cost with available shared cash.
 8. Reject the request or cap it to the largest affordable valid quantity using
-   the owning Profile's insufficient-cash policy.
+   the System Profile's insufficient-cash policy.
+
+Pyramids use the frozen unit size of the actual position. They join the same
+Portfolio ranking, capacity, and cash checks as initial orders.
+
+An entry triggered by a Call uses its Strategy's Price and Asset Lookback.
+It joins ranking at the corresponding execution point under the same Market,
+Broker, and admission rules as other entries. Opposing signals from one setup
+at the same open follow the usual Strategy entry order. [Call entries](execution.md#call-entries)
 
 ### Entry comparator data
 
 Portfolio Entry Comparators can combine immutable Requested Order values with
 the order's asset OHLCV fields, custom `DATA` fields, and
-`MODEL_PERFORMANCE.VALUE`. They support numeric constants, basic scalar math,
+`STRATEGY_PERFORMANCE.VALUE`. They support numeric constants, basic scalar math,
 and lookback. They intentionally do not expose Strategy named series or
-technical-indicator nodes: Model and Profile logic has already produced the
+technical-indicator nodes: Strategy and Profile logic has already produced the
 Requested Order before Portfolio ranking begins.
 
-For each initial or pyramiding request, `MODEL_PERFORMANCE.VALUE` reads the
-immutable Model Performance snapshot captured from the requesting Strategy
+For each initial or pyramiding request, `STRATEGY_PERFORMANCE.VALUE` reads the
+immutable Strategy Performance snapshot captured from the requesting Strategy
 binding during request discovery. The snapshot contains only evidence visible
 in that execution phase and cannot change while accepted requests are ranked.
-Each candidate therefore uses its own Strategy binding's current theoretical
+Each candidate therefore uses its own Strategy setup's current theoretical
 history without introducing look-ahead or ranking-order effects.
 
-Model Performance may already affect Bayesian or Kelly position sizing. Using
+Strategy Performance may already affect Bayesian or Kelly position sizing. Using
 it again in a comparator is valid, but can intentionally or accidentally give
 the same performance evidence additional influence over capital allocation.
 
-Asset data is phase-safe. A Current Close order sees the completed current bar.
-A Next Open order sees the previous completed bar, because the current bar's
-high, low, close, and volume do not yet exist. Use Requested Order Price when a
-Next Open comparison needs the executable open price.
+At the close, a comparator can read the completed current candle. At the open
+or an intrabar touch, it reads the previous completed candle. Use Requested
+Order Price to compare executable fill prices at any point. Custom signal
+orders have their own rules for reading the execution candle.
+[Signal prices and Asset Lookback](execution.md#signal-prices-and-asset-lookback)
 
 A direction-adjusted strength comparator can rank historical price movement in
 units of the order's risk distance:
@@ -156,21 +154,53 @@ New Portfolios allow at most 10 open trades by default. The Portfolio editor
 accepts values of 1 or greater. The underlying configuration also permits 0,
 which rejects every initial entry and can be useful for programmatic scenarios.
 
+## Watchlist Membership
+
+Each Watchlist starts with an ordered list of Initial Assets. Add and Remove
+events change membership on their effective dates, before the first order is
+evaluated for that date. Effective dates use the same local calendar as text
+timestamps in imported Asset data. If a run begins later, earlier events
+establish the starting membership. Remaining members keep their relative
+order, and Assets added on the same date join at the end in event order.
+
+Add makes an Asset eligible for new positions and additions to positions.
+Remove blocks both and takes over any open Portfolio position's exit. Pludux
+closes the full remaining position at the Asset's Open. If Open is `NaN`,
+it uses that candle's Close when the Close phase is reached. If there is no
+candle or neither price is available, Pludux applies the same rule to the next
+real candle. Re-adding the Asset preserves the removal exit for the original
+position. The sale uses normal Broker fees and appears as **Watchlist Removal**.
+
+Pludux applies the removal before Strategy orders at the same execution phase.
+A sale at the Close makes cash available at the Close. Until a sale with a
+missing Open can execute, the last known price is used for valuation.
+
+Each setup's hypothetical trades continue under its Strategy rules throughout
+the Asset's available history. Watchlist events act on Portfolio positions.
+When an Asset rejoins, the System can act on a fresh entry under its normal
+Strategy rules.
+
 ## Synchronized Execution
 
-For every timestamp, Pludux executes these phases:
+For every timestamp, Pludux executes these phases.
 
-1. Apply open-price exits for every backtest with a real bar.
-2. Process open-price entries and pyramids in Portfolio order.
-3. Apply each active backtest's configured intrabar path and price exits.
-4. Apply close-price signal exits for every active backtest.
-5. Process close-price entries and pyramids in Portfolio order.
-6. Schedule next-open actions for each backtest's next real bar.
-7. Mark all positions to market and append the Portfolio result.
+1. Settle any Watchlist removals at the Open, then apply other open-price exits.
+2. Rank and process open-price entries and pyramids, including custom prices
+   first touched at the open.
+3. Advance through the Portfolio's Intrabar Path, processing protective exits
+   and custom entries, signal exits, and pyramids at their modeled touches.
+4. Settle any Watchlist removal using the Close fallback, then apply close-price signal exits.
+5. Rank and process close-price entries and pyramids.
+6. Mark all positions to market and append the Portfolio result.
 
-Capital released by an exit is available to later entry phases at the same
-timestamp. A pending next-open action waits for that backtest's next real bar,
-not merely the next timestamp produced by another asset.
+With intrabar signal prices, Pludux aligns corresponding legs of each Asset's
+modeled path and orders events by progress along each leg. At each point it
+settles exits, ranks simultaneous entry and pyramid requests, then starts any
+Current Bar protective orders from their fills. This provides an execution
+order for candles that lack intrabar timestamps. [Intrabar Path](execution.md#intrabar-path)
+
+Capital released by an exit is available to later entries at the same
+timestamp. Asset Lookback counts real candles on the backtest's own Asset.
 
 ## Union Timeline and Missing Bars
 
@@ -190,6 +220,11 @@ backtest stale. Before its first price, a backtest is unavailable.
 
 Pludux never manufactures candles to fill missing timestamps.
 
+Call signals check the selected Call for a record with the requested tag at a
+real candle's exact Asset and Datetime. The Portfolio clock remains the union
+of real Asset candles, including when a Call contains unmatched records.
+[Calls resource and mapping rules](resources-and-workflows.md#calls)
+
 ## Results and Charts
 
 `PortfolioTimeline` records shared capital, available capital, equity, peak
@@ -202,8 +237,15 @@ Setup × Asset row onto a compact axis:
 
 - Every X index represents one real bar from the selected System × Asset run,
   so its candles and volume remain consecutive.
-- Portfolio equity and drawdown are sampled from the union timeline only at
-  those backtest timestamps and plotted at the corresponding backtest index.
+- The Equity and Drawdown top plots sample Portfolio account values from the
+  union timeline at the selected backtest's timestamps.
+- Net P&L adds the selected setup's cumulative realized P&L, including partial
+  exits, to the unrealized P&L of its remaining position. Both include applicable
+  Broker fees. The chart divides that total by Portfolio initial capital and
+  shows both the amount and percentage in the legend.
+- P&L Drawdown subtracts the current Net P&L percentage from its running peak,
+  starting with a peak of zero. If initial capital is zero, the percentage
+  legends display “—”.
 - Portfolio-only timestamps are omitted from this chart view. They remain in
   the stored `PortfolioTimeline` and reappear when a backtest containing those
   timestamps is selected.
@@ -218,9 +260,9 @@ Setup × Asset row onto a compact axis:
 - The Trades view filters actual open and closed trades by their permanent setup
   owner. Its Hypothetical source reads only the selected setup's theoretical
   positions.
-- Portfolio equity, drawdown, account metrics, execution status, and Overview
-  remain aggregate because main and failsafe setups still execute together with
-  shared Portfolio capital.
+- The Portfolio Chart shows account Equity and Drawdown on the union timeline.
+  Hovering or pinning selects one union timestamp for both legends. Main and
+  alternate setups execute together with shared Portfolio capital.
 
 ### Events
 
@@ -239,14 +281,14 @@ layers). A cash rejection also shows the required and available amounts.
 
 The event-type filter defaults to all events within the selected setup. Use it
 to inspect, for example, stop-loss fills. A partial exit with a recorded cause
-matches both Scale out and its exit cause, with one row in the timeline. Hypothetical Model activity is available in the Trades window.
+matches both Scale out and its exit cause, with one row in the timeline. Hypothetical Strategy activity is available in the Trades window.
 
 ## Portfolio Hierarchy and Chart Selection
 
 The Portfolios window is an expandable tree. Each top-level Portfolio contains
 a flat Setup × Asset list. Rows are ordered by Portfolio System order, then
-Watchlist asset order, then Main setup followed by its ordered Failsafes. Each
-row identifies the Strategy, Asset, setup role, Model, and Profile.
+Watchlist asset order, then Main setup followed by its ordered alternate
+setups. Each row identifies the Strategy, Asset, setup role, and System Profile.
 
 Selecting a Portfolio opens it and restores that Portfolio's last valid setup
 selection. If the remembered setup was removed or is no longer valid, Pludux
@@ -255,14 +297,13 @@ may have no active setup. Each Portfolio remembers its choice independently,
 including when two Portfolios reuse the same System.
 
 Selecting a Setup × Asset child selects its parent Portfolio and filters the
-Chart and Trades inspection to that setup. Candles provide the shared market
-context, while Portfolio accounting, execution status, and Overview remain
-aggregate across the System × Asset run. Missing Strategy, Asset, Model, or
-Profile references remain visible as disabled rows so broken configurations can
-be identified without silently changing their order.
+Chart, Trades, Events, and Overview to that setup. Candles provide the shared
+market context. Portfolio accounting and execution status cover the entire run.
+Missing Strategy, Asset, or Profile references appear as disabled rows so you
+can identify broken configurations in their original order.
 
 Portfolio search covers both levels. A Portfolio-name match shows all of its
-children. Child matching includes Strategy, Asset, setup role, Model, and
+children. Child matching includes Strategy, Asset, setup role, and
 Profile names while preserving the original display order.
 
 The Systems editor selection is separate: it chooses which reusable System

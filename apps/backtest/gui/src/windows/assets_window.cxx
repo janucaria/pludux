@@ -112,8 +112,9 @@ private:
           : nullptr;
         const auto selected =
          selected_watchlist &&
-         std::ranges::find(selected_watchlist->asset_handles(), asset_handle) !=
-          selected_watchlist->asset_handles().end();
+         std::ranges::find(selected_watchlist->all_asset_handles(),
+                           asset_handle) !=
+          selected_watchlist->all_asset_handles().end();
         const auto has_draft =
          self.selected_asset_handle_opt_ == asset_handle &&
          self.editing_asset_ptr_ && *self.editing_asset_ptr_ != asset;

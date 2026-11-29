@@ -1,13 +1,20 @@
 module;
 
+#include <map>
+
 #include <algorithm>
+#include <cstdint>
+#include <format>
 #include <iterator>
 #include <memory>
 #include <optional>
 #include <queue>
 #include <ranges>
+#include <set>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 export module pludux.apps.backtest.application_state;
@@ -55,6 +62,11 @@ public:
    -> const ViewState&
   {
     return self.view_state_;
+  }
+
+  void view_state(ViewState value)
+  {
+    view_state_ = std::move(value);
   }
 
   auto imgui_ini_settings(this const ApplicationState& self) noexcept
@@ -139,11 +151,8 @@ public:
         !self.store_.get_asset_if_present(strategy.run.asset_handle)) {
       return false;
     }
-    const auto* configured_strategy = self.strategy_if_present(*backtest,
-                                                               strategy.strategy_index);
-    if(!configured_strategy ||
-       !self.store_.get_model_if_present(configured_strategy->model_handle()) ||
-       !self.store_.get_profile_if_present(configured_strategy->profile_handle())) {
+    if(!self.strategy_if_present(*backtest, strategy.strategy_index) ||
+       !self.get_profile_if_present(backtest->profile_handle())) {
       return false;
     }
 
@@ -175,10 +184,14 @@ public:
       }
 
       const auto append_asset_strategies = [&](const auto asset_handle) {
-         for(auto strategy_index = std::size_t{};
-             strategy_index < configured_backtest->strategy_count();
-             ++strategy_index) {
-            strategies.push_back({{system_handle, asset_handle}, strategy_index});
+        const auto strategy_count = configured_backtest->strategy_count();
+        if(!std::in_range<std::uint32_t>(strategy_count)) {
+          throw std::length_error{"Too many strategies in a System"};
+        }
+        for(auto strategy_index = std::uint32_t{};
+            strategy_index < strategy_count;
+            ++strategy_index) {
+          strategies.push_back({{system_handle, asset_handle}, strategy_index});
         }
       };
       const auto* watchlist = self.store_.get_watchlist_if_present(
@@ -187,7 +200,7 @@ public:
          append_asset_strategies(backtest::AssetStoreHandle{});
         continue;
       }
-      for(const auto asset_handle : watchlist->asset_handles()) {
+      for(const auto asset_handle : watchlist->all_asset_handles()) {
          append_asset_strategies(asset_handle);
       }
     }
@@ -210,7 +223,7 @@ public:
       if(!watchlist) {
         continue;
       }
-      for(const auto asset_handle : watchlist->asset_handles()) {
+      for(const auto asset_handle : watchlist->all_asset_handles()) {
         if(self.store_.get_asset_if_present(asset_handle)) {
             runs.push_back({system_handle, asset_handle});
         }
@@ -520,17 +533,20 @@ public:
       return false;
     }
 
-    const auto reset_backtests = !asset->equivalent_rules(edit_asset);
+    const auto reset_backtests =
+     asset->name() != edit_asset.name() || !asset->equivalent_rules(edit_asset);
 
     if(self.store_.update_asset(handle, std::move(edit_asset))) {
       if(reset_backtests) {
+        self.external_asset_timestamps_.erase(handle.slot_index());
+        self.reset_systems_referencing_asset(handle);
         for(const auto watchlist_handle :
             self.document_state_.watchlist_handles()) {
           const auto* watchlist =
            self.store_.get_watchlist_if_present(watchlist_handle);
           if(watchlist &&
-             std::ranges::find(watchlist->asset_handles(), handle) !=
-              watchlist->asset_handles().end()) {
+             std::ranges::find(watchlist->all_asset_handles(), handle) !=
+              watchlist->all_asset_handles().end()) {
             self.reset_watchlist(watchlist_handle);
           }
         }
@@ -547,13 +563,16 @@ public:
   {
     if(self.store_.remove_asset(handle)) {
       self.document_state_.remove_asset_handle(handle);
+      self.external_asset_timestamps_.erase(handle.slot_index());
+      self.reset_systems_referencing_asset(handle);
 
       for(const auto watchlist_handle :
           self.document_state_.watchlist_handles()) {
         const auto* watchlist =
          self.store_.get_watchlist_if_present(watchlist_handle);
-        if(watchlist && std::ranges::find(watchlist->asset_handles(), handle) !=
-                         watchlist->asset_handles().end()) {
+        if(watchlist &&
+           std::ranges::find(watchlist->all_asset_handles(), handle) !=
+            watchlist->all_asset_handles().end()) {
           self.reset_watchlist(watchlist_handle);
         }
       }
@@ -635,59 +654,61 @@ public:
     return true;
   }
 
-  auto get_model_handles(this const ApplicationState& self) noexcept
-   -> const std::vector<backtest::ModelStoreHandle>&
+  auto get_strategy_handles(this const ApplicationState& self) noexcept
+   -> const std::vector<backtest::StrategyStoreHandle>&
   {
-    return self.document_state_.model_handles();
+    return self.document_state_.strategy_handles();
   }
 
-  void reorder_list_model(this ApplicationState& self,
+  void reorder_list_strategy(this ApplicationState& self,
                              std::size_t from_index,
                              std::size_t to_index)
   {
-    self.document_state_.reorder_model_handle(from_index, to_index);
+    self.document_state_.reorder_strategy_handle(from_index, to_index);
   }
 
-  void add_model(this ApplicationState& self, backtest::Model model)
+  void add_strategy(this ApplicationState& self, backtest::Strategy strategy)
   {
-    const auto handle_opt = self.store_.add_model(std::move(model));
+    const auto handle_opt = self.store_.add_strategy(std::move(strategy));
     if(handle_opt) {
-      self.document_state_.add_model_handle(*handle_opt);
+      self.document_state_.add_strategy_handle(*handle_opt);
     }
   }
 
-  auto get_model(this const ApplicationState& self,
-                     backtest::ModelStoreHandle handle) noexcept
-   -> const backtest::Model&
+  auto get_strategy(this const ApplicationState& self,
+                     backtest::StrategyStoreHandle handle) noexcept
+   -> const backtest::Strategy&
   {
-    return self.store_.get_model(handle);
+    return self.store_.get_strategy(handle);
   }
 
-  auto get_model_if_present(this const ApplicationState& self,
-                                backtest::ModelStoreHandle handle) noexcept
-   -> const backtest::Model*
+  auto get_strategy_if_present(this const ApplicationState& self,
+                                backtest::StrategyStoreHandle handle) noexcept
+   -> const backtest::Strategy*
   {
-    return self.store_.get_model_if_present(handle);
+    return self.store_.get_strategy_if_present(handle);
   }
 
-  auto update_model(this ApplicationState& self,
-                         backtest::ModelStoreHandle handle,
-                         backtest::Model edit_model) -> bool
+  auto update_strategy(this ApplicationState& self,
+                         backtest::StrategyStoreHandle handle,
+                         backtest::Strategy edit_strategy) -> bool
   {
-    const auto& model = self.get_model_if_present(handle);
-    if(!model) {
+    const auto& strategy = self.get_strategy_if_present(handle);
+    if(!strategy) {
       return false;
     }
 
-    const auto reset_strategies = !model->equivalent_rules(edit_model);
+    const auto rules_changed = !strategy->equivalent_rules(edit_strategy);
 
-    if(self.store_.update_model(handle, std::move(edit_model))) {
+    if(self.store_.update_strategy(handle, std::move(edit_strategy))) {
       // This happens while an EditCommand is still working on its candidate
-      // state, so both the Model and dependent stored input values participate
+      // state, so both the Strategy and dependent stored input values participate
       // in the same StateDiff used by undo and redo.
-      self.sync_strategies_referencing_model(handle);
-      if(reset_strategies) {
-        self.reset_strategies_referencing_model(handle);
+      self.strategy_call_requirements_.erase(handle.slot_index());
+      self.strategy_external_fields_.erase(handle.slot_index());
+      self.sync_setup_inputs(handle);
+      if(rules_changed) {
+        self.reset_systems_referencing_strategy(handle);
       }
 
       return true;
@@ -696,13 +717,15 @@ public:
     return false;
   }
 
-  auto remove_model(this ApplicationState& self,
-                        backtest::ModelStoreHandle handle) -> bool
+  auto remove_strategy(this ApplicationState& self,
+                        backtest::StrategyStoreHandle handle) -> bool
   {
-    if(self.store_.remove_model(handle)) {
-      self.document_state_.remove_model_handle(handle);
+    if(self.store_.remove_strategy(handle)) {
+      self.document_state_.remove_strategy_handle(handle);
+      self.strategy_call_requirements_.erase(handle.slot_index());
+      self.strategy_external_fields_.erase(handle.slot_index());
 
-      self.reset_strategies_referencing_model(handle);
+      self.reset_systems_referencing_strategy(handle);
       self.normalize_portfolio_strategy_selections();
 
       return true;
@@ -928,7 +951,7 @@ public:
     const auto reset_backtests = !profile->equivalent_rules(edit_profile);
     if(self.store_.update_profile(handle, std::move(edit_profile))) {
       if(reset_backtests) {
-        self.reset_strategies_referencing_profile(handle);
+        self.reset_systems_referencing_profile(handle);
       }
 
       return true;
@@ -943,19 +966,13 @@ public:
     if(self.store_.remove_profile(handle)) {
       self.document_state_.remove_profile_handle(handle);
 
-      self.reset_strategies_referencing_profile(handle);
+      self.reset_systems_referencing_profile(handle);
       self.normalize_portfolio_strategy_selections();
 
       return true;
     }
 
     return false;
-  }
-
-  auto get_strategy_handles(this const ApplicationState& self) noexcept
-   -> const std::vector<backtest::StrategyStoreHandle>&
-  {
-    return self.document_state_.strategy_handles();
   }
 
   auto selected_strategy_handle(this const ApplicationState& self) noexcept
@@ -978,56 +995,6 @@ public:
      self.view_state_.selected_strategy_handle());
   }
 
-  void reorder_list_strategy(this ApplicationState& self,
-                             std::size_t from_index,
-                             std::size_t to_index)
-  {
-    self.document_state_.reorder_strategy_handle(from_index, to_index);
-  }
-
-  void add_strategy(this ApplicationState& self, backtest::Strategy strategy)
-  {
-    if(const auto handle = self.store_.add_strategy(std::move(strategy))) {
-      self.document_state_.add_strategy_handle(*handle);
-    }
-  }
-
-  auto get_strategy(this const ApplicationState& self,
-                    backtest::StrategyStoreHandle handle) noexcept
-   -> const backtest::Strategy&
-  {
-    return self.store_.get_strategy(handle);
-  }
-
-  auto get_strategy_if_present(this const ApplicationState& self,
-                               backtest::StrategyStoreHandle handle) noexcept
-   -> const backtest::Strategy*
-  {
-    return self.store_.get_strategy_if_present(handle);
-  }
-
-  auto update_strategy(this ApplicationState& self,
-                       backtest::StrategyStoreHandle handle,
-                       backtest::Strategy strategy) -> bool
-  {
-    if(!self.store_.update_strategy(handle, std::move(strategy))) return false;
-    self.reset_strategy(handle);
-    self.normalize_portfolio_strategy_selections();
-    return true;
-  }
-
-  auto remove_strategy(this ApplicationState& self,
-                       backtest::StrategyStoreHandle handle) -> bool
-  {
-    if(!self.store_.remove_strategy(handle)) return false;
-    self.document_state_.remove_strategy_handle(handle);
-    if(self.view_state_.selected_strategy_handle() == handle)
-      self.view_state_.selected_strategy_handle({});
-    // Systems intentionally retain missing strategy handles for repair.
-    self.reset_strategy(handle);
-    self.normalize_portfolio_strategy_selections();
-    return true;
-  }
 
   auto get_portfolio_results(this const ApplicationState& self,
                              backtest::PortfolioStoreHandle handle) noexcept
@@ -1072,31 +1039,326 @@ public:
     }
   }
 
+  void sync_setup_inputs(
+   this ApplicationState& self,
+   std::optional<backtest::StrategyStoreHandle> changed = std::nullopt)
+  {
+    for(const auto system_handle : self.get_system_handles()) {
+      auto* system = self.get_system_if_present(system_handle);
+      if(!system)
+        continue;
+      for(std::size_t index = 0; index < system->strategy_count(); ++index) {
+        auto& setup = system->strategy_setup(index);
+        if(changed && *changed != setup.strategy_handle())
+          continue;
+        if(const auto* strategy =
+            self.get_strategy_if_present(setup.strategy_handle()))
+          backtest::sync_strategy_inputs(setup, *strategy);
+      }
+    }
+  }
+
+  auto get_call_handles() const noexcept
+   -> const std::vector<backtest::CallStoreHandle>&
+  {
+    return document_state_.call_handles();
+  }
+
+  auto get_call_if_present(backtest::CallStoreHandle handle) const noexcept
+   -> const backtest::Call*
+  {
+    return store_.get_call_if_present(handle);
+  }
+
+  auto add_call(backtest::Call call) -> std::optional<backtest::CallStoreHandle>
+  {
+    const auto handle = store_.add_call(std::move(call));
+    if(handle)
+      document_state_.add_call_handle(*handle);
+    return handle;
+  }
+
+  bool update_call(backtest::CallStoreHandle handle, backtest::Call call)
+  {
+    const auto* previous = get_call_if_present(handle);
+    if(!previous || *previous == call)
+      return false;
+    const auto records_changed = !previous->same_records(call);
+    if(!store_.update_call(handle, std::move(call)))
+      return false;
+    if(records_changed) {
+      std::erase_if(call_bindings_, [&](const auto& binding) {
+        return binding.key.call == handle;
+      });
+      for(const auto portfolio : get_portfolio_handles()) {
+        if(portfolio_selects_call(portfolio, handle))
+          reset_portfolio(portfolio);
+      }
+    }
+    return true;
+  }
+
+  bool call_in_use(backtest::CallStoreHandle handle) const noexcept
+  {
+    return std::ranges::any_of(get_system_handles(), [&](const auto system) {
+      const auto* configured = get_system_if_present(system);
+      return configured && configured->call_handle() == handle;
+    });
+  }
+
+  bool remove_call(backtest::CallStoreHandle handle)
+  {
+    if(call_in_use(handle) || !store_.remove_call(handle))
+      return false;
+    document_state_.remove_call_handle(handle);
+    std::erase_if(call_bindings_, [&](const auto& binding) {
+      return binding.key.call == handle;
+    });
+    return true;
+  }
+
+  // Apply only the Calls arena and its metadata while runners for other
+  // Portfolios keep their references to the rest of the store.
+  auto apply_call_resources(
+   std::vector<backtest::CallStoreHandle> handles,
+   backtest::StoreDataResolver<backtest::Call, backtest::CallStoreHandle>
+    resolver,
+   std::vector<backtest::Call> resources)
+   -> std::vector<backtest::PortfolioStoreHandle>
+  {
+    const auto records_changed = [&](const auto handle) {
+      const auto* previous = get_call_if_present(handle);
+      const auto* current = resolver.get_if_present(resources, handle);
+      return previous != current &&
+             (!previous || !current || !previous->same_records(*current));
+    };
+    auto changed = std::vector<backtest::CallStoreHandle>{};
+    for(const auto handle : get_call_handles()) {
+      if(records_changed(handle))
+        changed.push_back(handle);
+    }
+    for(const auto handle : handles) {
+      if(!get_call_if_present(handle) && records_changed(handle))
+        changed.push_back(handle);
+    }
+    auto affected = std::vector<backtest::PortfolioStoreHandle>{};
+    if(!changed.empty()) {
+      for(const auto portfolio : get_portfolio_handles()) {
+        if(std::ranges::any_of(changed, [&](const auto handle) {
+             return portfolio_selects_call(portfolio, handle);
+           })) {
+          affected.push_back(portfolio);
+        }
+      }
+    }
+    document_state_.call_handles() = std::move(handles);
+    store_.descriptor().call_resolver() = std::move(resolver);
+    store_.arena().calls() = std::move(resources);
+    std::erase_if(call_bindings_, [&](const auto& binding) {
+      return !get_call_if_present(binding.key.call) ||
+             std::ranges::find(changed, binding.key.call) != changed.end();
+    });
+    for(const auto portfolio : affected)
+      reset_portfolio(portfolio);
+    return affected;
+  }
+
+  auto call_requirements(this const ApplicationState& self,
+                         backtest::StrategyStoreHandle handle)
+   -> const backtest::StrategyCallRequirements&
+  {
+    const auto found =
+     self.strategy_call_requirements_.find(handle.slot_index());
+    if(found != self.strategy_call_requirements_.end())
+      return found->second;
+    return self.strategy_call_requirements_
+     .emplace(
+      handle.slot_index(),
+      backtest::collect_strategy_call_requirements(self.get_strategy(handle)))
+     .first->second;
+  }
+
+  auto call_fields(this const ApplicationState& self,
+                   backtest::StrategyStoreHandle handle)
+   -> const std::vector<backtest::CallFieldRequirement>&
+  {
+    return self.call_requirements(handle).fields;
+  }
+
+  auto compiled_calls(this const ApplicationState& self,
+                      const backtest::System& system)
+   -> std::shared_ptr<const backtest::CompiledCalls>
+  {
+    if(!system.call_handle().valid())
+      return {};
+    const auto* call = self.get_call_if_present(system.call_handle());
+    if(!call)
+      throw std::invalid_argument{"The selected Call is unavailable"};
+    auto key = CallBindingKey{.call = system.call_handle()};
+    for(std::size_t i = 0; i < system.strategy_count(); ++i) {
+      auto& mapped = key.setups.emplace_back();
+      if(self.strategy_if_present(system, i)) {
+        const auto& requirements =
+         self.call_requirements(system.strategy_handle(i));
+        const auto& mappings = system.strategy_setup(i).call_mappings();
+        for(const auto& [tag, field] : requirements.fields) {
+          const auto group = mappings.find(tag);
+          if(field.empty() || group == mappings.end() ||
+             !group->second.contains(field) ||
+             group->second.at(field).empty()) {
+            throw std::invalid_argument{
+             std::format("Map the Call field '{}' for tag '{}'", field, tag)};
+          }
+          mapped[tag].emplace(field, group->second.at(field));
+        }
+      }
+    }
+    const auto* watchlist =
+     self.get_watchlist_if_present(system.watchlist_handle());
+    if(!watchlist)
+      throw std::invalid_argument{"Select a Watchlist for the Call"};
+    for(const auto handle : watchlist->all_asset_handles()) {
+      const auto* asset = self.get_asset_if_present(handle);
+      if(!asset)
+        throw std::invalid_argument{"The Watchlist contains a missing Asset"};
+      key.names.push_back(asset->name());
+    }
+    // Readiness and multiple windows query the same binding on each frame.
+    const auto found =
+     std::ranges::find(self.call_bindings_, key, &CallBinding::key);
+    if(found != self.call_bindings_.end()) {
+      if(!found->error.empty())
+        throw std::invalid_argument{found->error};
+      return found->compiled;
+    }
+    if(self.call_bindings_.size() >= 2 + self.get_system_handles().size())
+      self.call_bindings_.erase(self.call_bindings_.begin());
+    auto& entry = self.call_bindings_.emplace_back(CallBinding{std::move(key)});
+    try {
+      entry.compiled =
+       std::make_shared<const backtest::CompiledCalls>(backtest::compile_calls(
+        call->records(), entry.key.names, entry.key.setups));
+    } catch(const std::invalid_argument& error) {
+      entry.error = error.what();
+      throw;
+    }
+    return entry.compiled;
+  }
+
+  auto external_fields(this const ApplicationState& self,
+                       const backtest::System& system)
+   -> std::vector<backtest::ExternFieldNode>
+  {
+    auto fields = std::vector<backtest::ExternFieldNode>{};
+    for(std::size_t i = 0; i < system.strategy_count(); ++i) {
+      const auto handle = system.strategy_handle(i);
+      const auto* strategy = self.get_strategy_if_present(handle);
+      if(!strategy)
+        continue;
+      auto found = self.strategy_external_fields_.find(handle.slot_index());
+      if(found == self.strategy_external_fields_.end()) {
+        found = self.strategy_external_fields_
+                 .emplace(handle.slot_index(),
+                          backtest::collect_strategy_external_fields(*strategy))
+                 .first;
+      }
+      fields.insert(fields.end(), found->second.begin(), found->second.end());
+    }
+    return fields;
+  }
+
+  auto external_configuration_error(this const ApplicationState& self,
+                                    const backtest::System& system)
+   -> std::string
+  {
+    for(const auto& node : self.external_fields(system)) {
+      const auto error = [&](const std::string& reason) {
+        return std::format(
+         "System '{}', external reference '{}', field '{}': {}",
+         system.name(),
+         node.reference(),
+         node.field(),
+         reason);
+      };
+      if(node.reference().empty() || node.field().empty())
+        return error("name the reference and field in the Strategy editor");
+      const auto& bindings = system.external_bindings();
+      const auto binding = bindings.find(node.reference());
+      if(binding == bindings.end())
+        return error("select an Asset for this reference");
+      const auto* asset = self.get_asset_if_present(binding->second);
+      if(!asset)
+        return error("the bound Asset is missing. Select an imported Asset.");
+      const auto& field =
+       backtest::ExternalAssetData::mapped_field(*asset, node.field());
+      if(!asset->history().contains(field))
+        return error(
+         std::format("Asset '{}' does not provide this field", asset->name()));
+      const auto asset_slot = binding->second.slot_index();
+      auto valid = self.external_asset_timestamps_.find(asset_slot);
+      if(valid == self.external_asset_timestamps_.end()) {
+        valid = self.external_asset_timestamps_
+                 .emplace(asset_slot,
+                          backtest::ExternalAssetData::valid_timestamps(*asset))
+                 .first;
+      }
+      if(!valid->second)
+        return error(std::format(
+         "Asset '{}' needs finite, strictly increasing candle timestamps",
+         asset->name()));
+    }
+    return {};
+  }
+
+  auto compile_external_data(this const ApplicationState& self,
+                             const backtest::System& system)
+   -> std::shared_ptr<const backtest::ExternalAssetData>
+  {
+    if(auto error = self.external_configuration_error(system); !error.empty())
+      throw std::invalid_argument{std::move(error)};
+    const auto fields = self.external_fields(system);
+    if(fields.empty())
+      return {};
+    auto data = std::make_shared<backtest::ExternalAssetData>();
+    for(const auto& node : fields) {
+      const auto& asset =
+       self.get_asset(system.external_bindings().at(node.reference()));
+      data->add_field(node.reference(), node.field(), asset);
+    }
+    return data;
+  }
+
   auto is_system_ready(this const ApplicationState& self,
-                          const backtest::System& ready_system) noexcept
-   -> bool
+                       const backtest::System& ready_system) noexcept -> bool
   {
     {
       const auto* watchlist =
-         self.get_watchlist_if_present(ready_system.watchlist_handle());
-      if(!watchlist || watchlist->asset_handles().empty()) {
+       self.get_watchlist_if_present(ready_system.watchlist_handle());
+      if(!watchlist || watchlist->all_asset_handles().empty()) {
         return false;
       }
-      for(const auto asset_handle : watchlist->asset_handles()) {
+      for(const auto asset_handle : watchlist->all_asset_handles()) {
         if(!self.get_asset_if_present(asset_handle)) {
           return false;
         }
       }
     }
+    if(!self.get_profile_if_present(ready_system.profile_handle())) return false;
     for(auto index = std::size_t{}; index < ready_system.strategy_count();
         ++index) {
       const auto* strategy = self.strategy_if_present(ready_system, index);
-      if(!strategy || !self.get_model_if_present(strategy->model_handle()) ||
-          !self.get_profile_if_present(strategy->profile_handle())) {
+      if(!strategy) {
         return false;
       }
     }
 
+    try {
+      if(!self.external_configuration_error(ready_system).empty())
+        return false;
+      self.compiled_calls(ready_system);
+    } catch(const std::invalid_argument&) {
+      return false;
+    }
     return true;
   }
 
@@ -1118,6 +1380,37 @@ public:
   }
 
 private:
+  bool portfolio_selects_call(backtest::PortfolioStoreHandle portfolio_handle,
+                              backtest::CallStoreHandle call) const noexcept
+  {
+    const auto* portfolio = get_portfolio_if_present(portfolio_handle);
+    return portfolio &&
+           std::ranges::any_of(
+            portfolio->system_handles(), [&](const auto system_handle) {
+              const auto* system = get_system_if_present(system_handle);
+              return system && system->call_handle() == call;
+            });
+  }
+
+  struct CallBindingKey {
+    backtest::CallStoreHandle call;
+    std::vector<backtest::CallMappings> setups;
+    std::vector<std::string> names;
+    auto operator==(const CallBindingKey&) const -> bool = default;
+  };
+  struct CallBinding {
+    CallBindingKey key;
+    std::shared_ptr<const backtest::CompiledCalls> compiled;
+    std::string error;
+  };
+  mutable std::vector<CallBinding> call_bindings_;
+
+  mutable std::map<backtest::StoreIndex, backtest::StrategyCallRequirements>
+   strategy_call_requirements_;
+  mutable std::map<backtest::StoreIndex, std::vector<backtest::ExternFieldNode>>
+   strategy_external_fields_;
+  mutable std::map<backtest::StoreIndex, bool> external_asset_timestamps_;
+
   backtest::Store store_{};
   DocumentState document_state_{};
   ViewState view_state_{};
@@ -1141,12 +1434,8 @@ private:
           !self.store_.get_asset_if_present(strategy.run.asset_handle)) {
         return false;
       }
-      const auto* configured_strategy = self.strategy_if_present(*system,
-                                                                  strategy.strategy_index);
-      return configured_strategy &&
-             self.store_.get_model_if_present(configured_strategy->model_handle()) &&
-              self.store_.get_profile_if_present(
-                configured_strategy->profile_handle());
+      return self.strategy_if_present(*system, strategy.strategy_index) &&
+             self.get_profile_if_present(system->profile_handle());
     });
   }
 
@@ -1216,7 +1505,7 @@ private:
     return self.store_.get_strategy_if_present(system.strategy_handle(index));
   }
 
-  void reset_strategy(this ApplicationState& self,
+  void reset_systems_referencing_strategy(this ApplicationState& self,
                       backtest::StrategyStoreHandle handle)
   {
     for(const auto system_handle : self.document_state_.system_handles()) {
@@ -1231,46 +1520,27 @@ private:
     }
   }
 
-  void reset_strategies_referencing_model(this ApplicationState& self,
-                                          backtest::ModelStoreHandle handle)
+  void reset_systems_referencing_profile(this ApplicationState& self,
+                                         backtest::ProfileStoreHandle handle)
   {
-    for(const auto strategy_handle : self.document_state_.strategy_handles()) {
-      const auto* strategy = self.store_.get_strategy_if_present(strategy_handle);
-      if(strategy && strategy->references_model(handle)) self.reset_strategy(strategy_handle);
+    for(const auto system_handle : self.document_state_.system_handles()) {
+      const auto* system = self.get_system_if_present(system_handle);
+      if(system && system->profile_handle() == handle)
+        self.reset_system(system_handle);
     }
   }
 
-  void sync_strategies_referencing_model(this ApplicationState& self,
-                                         backtest::ModelStoreHandle handle)
+  void reset_systems_referencing_asset(this ApplicationState& self,
+                                       backtest::AssetStoreHandle handle)
   {
-    const auto* model = self.store_.get_model_if_present(handle);
-    if(!model) {
-      return;
-    }
-
-    for(const auto strategy_handle : self.document_state_.strategy_handles()) {
-      auto* strategy = self.store_.get_strategy_if_present(strategy_handle);
-      if(!strategy || !strategy->references_model(handle)) {
-        continue;
+    for(const auto system_handle : self.get_system_handles()) {
+      const auto* system = self.get_system_if_present(system_handle);
+      if(system && std::ranges::any_of(system->external_bindings(),
+                                       [handle](const auto& binding) {
+                                         return binding.second == handle;
+                                       })) {
+        self.reset_system(system_handle);
       }
-
-      auto synced_inputs = backtest::collect_model_inputs(*model);
-      const auto& previous_inputs = strategy->inputs();
-      for(auto index = std::size_t{}; index < synced_inputs.size() &&
-                                      index < previous_inputs.size();
-          ++index) {
-        synced_inputs[index].value(previous_inputs[index].value());
-      }
-      strategy->inputs(std::move(synced_inputs));
-    }
-  }
-
-  void reset_strategies_referencing_profile(this ApplicationState& self,
-                                            backtest::ProfileStoreHandle handle)
-  {
-    for(const auto strategy_handle : self.document_state_.strategy_handles()) {
-      const auto* strategy = self.store_.get_strategy_if_present(strategy_handle);
-      if(strategy && strategy->references_profile(handle)) self.reset_strategy(strategy_handle);
     }
   }
 
@@ -1279,9 +1549,9 @@ private:
   {
     for(const auto system_handle : self.document_state_.system_handles()) {
       const auto* configured_system =
-        self.store_.get_system_if_present(system_handle);
+       self.store_.get_system_if_present(system_handle);
       if(configured_system && configured_system->watchlist_handle() == handle) {
-         self.reset_system(system_handle);
+        self.reset_system(system_handle);
       }
     }
   }

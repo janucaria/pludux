@@ -168,10 +168,10 @@ private:
                               "Markets",
                               "Brokers",
                               "Systems",
-                              "Strategies",
                               "Profiles",
-                              "Models",
+                              "Strategies",
                               "Watchlists",
+                              "Calls",
                               "Assets"}) {
       ImGui::DockBuilderDockWindow(window, dock_right_down_id);
     }

@@ -64,6 +64,11 @@ public:
     return self.market_price_;
   }
 
+  void market_price(this TradeSession& self, double price) noexcept
+  {
+    self.market_price_ = price;
+  }
+
   auto market_lookback(this const TradeSession& self) noexcept -> std::size_t
   {
     return self.market_lookback_;
@@ -296,6 +301,8 @@ public:
         return TradeEvent::Type::stop_loss;
       case TradeExit::Reason::take_profit:
         return TradeEvent::Type::take_profit;
+      case TradeExit::Reason::watchlist_removal:
+        return TradeEvent::Type::watchlist_removal;
       case TradeExit::Reason::signal:
       default:
         return TradeEvent::Type::exit_signal;

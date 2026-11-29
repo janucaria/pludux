@@ -49,7 +49,7 @@ if(NOT EMSCRIPTEN)
   FetchContent_Declare(
     glfw
     GIT_REPOSITORY "https://github.com/glfw/glfw.git"
-    GIT_TAG        "3.4"
+    GIT_TAG        "3.5.1"
     GIT_SHALLOW    TRUE
     GIT_PROGRESS   TRUE
   )
@@ -78,7 +78,7 @@ if(NOT EMSCRIPTEN)
   FetchContent_Declare(
     nativefiledialog-extended
     GIT_REPOSITORY "https://github.com/btzy/nativefiledialog-extended.git"
-    GIT_TAG        "v1.3.0"
+    GIT_TAG        "v1.4.1"
     GIT_SHALLOW    TRUE
     GIT_PROGRESS   TRUE
   )
@@ -90,7 +90,7 @@ endif()
 FetchContent_Declare(
   imgui
   GIT_REPOSITORY "https://github.com/ocornut/imgui.git"
-  GIT_TAG        "v1.92.9-docking"
+  GIT_TAG        "v1.93.0-docking"
   GIT_SHALLOW    TRUE
   GIT_PROGRESS   TRUE
 )
@@ -98,7 +98,7 @@ FetchContent_Declare(
 FetchContent_Declare(
   implot
   GIT_REPOSITORY "https://github.com/epezent/implot.git"
-  GIT_TAG        "v1.0"
+  GIT_TAG        "v1.1"
   GIT_SHALLOW    TRUE
   GIT_PROGRESS   TRUE
 )
@@ -128,6 +128,13 @@ if(
   unset(PLUDUX_ICON_FONT_BYTES)
 endif()
 
+set(PLUDUX_IMGUI_CORE_SOURCES
+  ${imgui_SOURCE_DIR}/imgui.cpp
+  ${imgui_SOURCE_DIR}/imgui_draw.cpp
+  ${imgui_SOURCE_DIR}/imgui_tables.cpp
+  ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+)
+
 add_executable(${PROJECT_NAME}
 
   src/main.cpp
@@ -135,10 +142,7 @@ add_executable(${PROJECT_NAME}
   ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_wgpu.cpp
   # Dear ImGui files
-  ${imgui_SOURCE_DIR}/imgui.cpp
-  ${imgui_SOURCE_DIR}/imgui_draw.cpp
-  ${imgui_SOURCE_DIR}/imgui_tables.cpp
-  ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+  ${PLUDUX_IMGUI_CORE_SOURCES}
   ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp
   # ImPlot files
   ${implot_SOURCE_DIR}/implot.cpp
@@ -159,7 +163,7 @@ target_sources(${PROJECT_NAME} PRIVATE
     src/state_diff.cxx
     src/built_in_strategies.cxx
 
-    src/actions/load_model_json_action.cxx
+    src/actions/load_strategy_json_action.cxx
     src/actions/load_asset_csv_action.cxx
     src/actions.cxx
 
@@ -176,12 +180,12 @@ target_sources(${PROJECT_NAME} PRIVATE
 
     src/window_context.cxx
     src/windows/assets_window.cxx
+    src/windows/calls_window.cxx
     src/windows/watchlists_window.cxx
-    src/windows/models_window.cxx
+    src/windows/strategies_window.cxx
     src/windows/markets_window.cxx
     src/windows/brokers_window.cxx
     src/windows/profiles_window.cxx
-    src/windows/strategies_window.cxx
     src/windows/systems_window.cxx
     src/windows/portfolios_window.cxx
     src/windows/backtest_overview_window.cxx
@@ -273,13 +277,20 @@ endif()
 if(NOT EMSCRIPTEN AND BUILD_TESTING)
   add_executable(pludux-backtest-test_portfolio_strategy_selection
     tests/test_portfolio_strategy_selections.cpp
+    tests/test_chart_bar.cpp
+    ${PLUDUX_IMGUI_CORE_SOURCES}
+  )
+  target_include_directories(pludux-backtest-test_portfolio_strategy_selection
+    PRIVATE ${imgui_SOURCE_DIR}
   )
   target_sources(pludux-backtest-test_portfolio_strategy_selection PRIVATE
     FILE_SET
       CXX_MODULES
-      BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src
+      BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/tests
       FILES
+        src/charts/backtest_chart_state.cxx
         src/portfolio_strategy_selections.cxx
+        tests/test_backtest_chart_state.cpp
   )
   target_link_libraries(pludux-backtest-test_portfolio_strategy_selection
     PRIVATE
@@ -398,13 +409,47 @@ else()
   )
   
   set_target_properties(${PROJECT_NAME} PROPERTIES OUTPUT_NAME "index")
+  set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/web/pludux_library.js")
+
+  set(PLUDUX_WEB_OFFLINE_ENABLED OFF)
+  set(PLUDUX_WEB_INSTALL_LINKS "")
+  if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    set(PLUDUX_WEB_OFFLINE_ENABLED ON)
+    set(PLUDUX_WEB_INSTALL_LINKS [=[
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-192.png">]=])
+  endif()
+  configure_file(web/index.html index.html @ONLY)
+
+  if(PLUDUX_WEB_OFFLINE_ENABLED)
+    set(web_install_assets)
+    foreach(asset manifest.webmanifest icon-192.png icon-512.png icon-maskable-512.png)
+      configure_file("web/${asset}" "${asset}" COPYONLY)
+      list(APPEND web_install_assets "${CMAKE_CURRENT_BINARY_DIR}/${asset}")
+    endforeach()
+
+    set(web_worker "${CMAKE_CURRENT_BINARY_DIR}/service-worker.js")
+    add_custom_command(
+      OUTPUT "${web_worker}"
+      COMMAND ${CMAKE_CROSSCOMPILING_EMULATOR}
+        "${CMAKE_CURRENT_SOURCE_DIR}/web/generate-service-worker.cjs"
+        "${CMAKE_CURRENT_BINARY_DIR}"
+      DEPENDS
+        ${PROJECT_NAME}
+        "${CMAKE_CURRENT_BINARY_DIR}/index.html"
+        "${CMAKE_CURRENT_BINARY_DIR}/index.wasm"
+        ${web_install_assets}
+        web/generate-service-worker.cjs
+        web/service-worker.js.in
+      VERBATIM
+    )
+    add_custom_target(pludux-web-offline ALL DEPENDS "${web_worker}")
+    install(FILES "${web_worker}" ${web_install_assets} DESTINATION ".")
+  endif()
 
   add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${CMAKE_CURRENT_LIST_DIR}/web/index.html" $<TARGET_FILE_DIR:${PROJECT_NAME}>
-    COMMAND_EXPAND_LISTS
-  )
-
-  add_custom_command(TARGET ${PROJECT_NAME} POST_BUILD
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/index.wasm"
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different "${CMAKE_CURRENT_LIST_DIR}/../../../data/backtest/schemas" "$<TARGET_FILE_DIR:${PROJECT_NAME}>/schemas"
     COMMAND_EXPAND_LISTS
   )

@@ -1,5 +1,7 @@
 module;
 
+#include <map>
+
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -7,31 +9,40 @@ module;
 
 export module pludux.backtest:system;
 
-import :strategy;
+import :strategy_setup;
 import :store_handle;
-import :model_performance;
+import :strategy_performance;
 
 export namespace pludux::backtest {
 
 class System {
 public:
+  using ExternalBindings = std::map<std::string, AssetStoreHandle>;
+
   System() = default;
 
   System(std::string name,
          WatchlistStoreHandle watchlist_handle,
-         ModelPerformanceConfig model_performance,
-         StrategyStoreHandle main_strategy_handle,
-         std::vector<SystemFailsafeStrategy> failsafe_strategies = {})
+         ProfileStoreHandle profile_handle,
+         StrategyPerformanceConfig strategy_performance,
+         StrategySetup main_setup,
+         std::vector<SystemAlternateStrategy> alternate_strategies = {},
+         CallStoreHandle call_handle = {})
   : name_{std::move(name)}
   , watchlist_handle_{std::move(watchlist_handle)}
-  , model_performance_{std::move(model_performance)}
-  , main_strategy_handle_{std::move(main_strategy_handle)}
-  , failsafe_strategies_{std::move(failsafe_strategies)}
+  , profile_handle_{profile_handle}
+  , strategy_performance_{std::move(strategy_performance)}
+  , main_setup_{std::move(main_setup)}
+  , alternate_strategies_{std::move(alternate_strategies)}
+  , call_handle_{call_handle}
   {
-    model_performance_.validate();
+    strategy_performance_.validate();
   }
 
-  auto operator==(const System&) const noexcept -> bool = default;
+  auto operator==(const System& other) const noexcept -> bool
+  {
+    return name_ == other.name_ && equivalent_rules(other);
+  }
 
   auto name(this const System& self) noexcept -> const std::string&
   {
@@ -55,76 +66,105 @@ public:
     self.watchlist_handle_ = std::move(new_watchlist_handle);
   }
 
-  auto model_performance(this const System& self) noexcept
-   -> const ModelPerformanceConfig&
+  auto strategy_performance(this const System& self) noexcept
+   -> const StrategyPerformanceConfig&
   {
-    return self.model_performance_;
+    return self.strategy_performance_;
   }
 
-  void model_performance(this System& self,
-                             ModelPerformanceConfig value)
+  void strategy_performance(this System& self, StrategyPerformanceConfig value)
   {
     value.validate();
-    self.model_performance_ = std::move(value);
+    self.strategy_performance_ = std::move(value);
   }
 
-  auto main_strategy_handle(this const System& self) noexcept
-   -> StrategyStoreHandle
+  auto main_setup(this auto& self) noexcept -> auto&
   {
-    return self.main_strategy_handle_;
+    return self.main_setup_;
   }
 
-  void main_strategy_handle(this System& self, StrategyStoreHandle value) noexcept
+  auto profile_handle(this const System& self) noexcept -> ProfileStoreHandle
   {
-    self.main_strategy_handle_ = std::move(value);
+    return self.profile_handle_;
   }
 
-  auto failsafe_strategies(this const System& self) noexcept
-    -> const std::vector<SystemFailsafeStrategy>&
+  void profile_handle(this System& self, ProfileStoreHandle handle) noexcept
   {
-    return self.failsafe_strategies_;
+    self.profile_handle_ = handle;
   }
 
-  auto failsafe_strategies(this System& self) noexcept
-    -> std::vector<SystemFailsafeStrategy>&
+  auto alternate_strategies(this const System& self) noexcept
+   -> const std::vector<SystemAlternateStrategy>&
   {
-    return self.failsafe_strategies_;
+    return self.alternate_strategies_;
   }
 
-  void failsafe_strategies(this System& self,
-                           std::vector<SystemFailsafeStrategy> value) noexcept
+  auto alternate_strategies(this System& self) noexcept
+   -> std::vector<SystemAlternateStrategy>&
   {
-    self.failsafe_strategies_ = std::move(value);
+    return self.alternate_strategies_;
+  }
+
+  void alternate_strategies(this System& self,
+                            std::vector<SystemAlternateStrategy> value) noexcept
+  {
+    self.alternate_strategies_ = std::move(value);
   }
 
   auto strategy_count(this const System& self) noexcept -> std::size_t
   {
-    return 1 + self.failsafe_strategies_.size();
+    return 1 + self.alternate_strategies_.size();
+  }
+
+  auto strategy_setup(this auto& self, std::size_t index) -> auto&
+  {
+    return index == 0 ? self.main_setup_
+                      : self.alternate_strategies_.at(index - 1).setup();
   }
 
   auto strategy_handle(this const System& self, std::size_t index)
-    -> StrategyStoreHandle
+   -> StrategyStoreHandle
   {
-    return index == 0 ? self.main_strategy_handle_
-                      : self.failsafe_strategies_.at(index - 1).strategy_handle();
+    return self.strategy_setup(index).strategy_handle();
   }
 
-  auto equivalent_rules(this const System& self,
-                        const System& other) noexcept -> bool
+  CallStoreHandle call_handle() const noexcept
+  {
+    return call_handle_;
+  }
+
+  void call_handle(CallStoreHandle handle) noexcept
+  {
+    call_handle_ = handle;
+  }
+
+  auto external_bindings(this auto& self) noexcept -> auto&
+  {
+    return self.external_bindings_;
+  }
+
+  auto equivalent_rules(this const System& self, const System& other) noexcept
+   -> bool
   {
     return self.watchlist_handle() == other.watchlist_handle() &&
-           self.model_performance_ == other.model_performance_ &&
-            self.main_strategy_handle_ == other.main_strategy_handle_ &&
-            self.failsafe_strategies_ == other.failsafe_strategies_;
+           self.profile_handle_ == other.profile_handle_ &&
+           self.strategy_performance_ == other.strategy_performance_ &&
+           self.call_handle_ == other.call_handle_ &&
+           self.external_bindings_ == other.external_bindings_ &&
+           self.main_setup_ == other.main_setup_ &&
+           self.alternate_strategies_ == other.alternate_strategies_;
   }
 
 private:
   std::string name_;
 
   WatchlistStoreHandle watchlist_handle_;
-  ModelPerformanceConfig model_performance_;
-  StrategyStoreHandle main_strategy_handle_;
-  std::vector<SystemFailsafeStrategy> failsafe_strategies_;
+  ProfileStoreHandle profile_handle_;
+  StrategyPerformanceConfig strategy_performance_;
+  StrategySetup main_setup_;
+  std::vector<SystemAlternateStrategy> alternate_strategies_;
+  CallStoreHandle call_handle_;
+  ExternalBindings external_bindings_;
 };
 
 } // namespace pludux::backtest

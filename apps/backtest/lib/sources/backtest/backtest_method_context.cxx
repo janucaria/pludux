@@ -1,9 +1,14 @@
 module;
 
+#include <map>
+
 #include <algorithm>
+#include <cmath>
 #include <concepts>
 #include <cstddef>
+#include <functional>
 #include <limits>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -12,6 +17,8 @@ module;
 export module pludux.backtest:backtest_method_context;
 
 import pludux;
+import :calls;
+import :external_asset_data;
 
 export namespace pludux::backtest {
 
@@ -131,9 +138,9 @@ private:
 };
 
 class BacktestMethodContext;
-using ModelNode = ErasedNode<BacktestMethodContext>;
-using ModelMethod = ErasedSeriesMethod<BacktestMethodContext>;
-using ModelMethodRegistry = OrderedNamedRegistry<ModelMethod>;
+using StrategyNode = ErasedNode<BacktestMethodContext>;
+using StrategyMethod = ErasedSeriesMethod<BacktestMethodContext>;
+using StrategyMethodRegistry = OrderedNamedRegistry<StrategyMethod>;
 
 class BacktestMethodContext {
 public:
@@ -159,16 +166,26 @@ public:
              std::same_as<Node, FrozenUnitQuantityNode>);
   }
 
-  BacktestMethodContext(const ModelMethodRegistry& series_methods,
+  BacktestMethodContext(
+   const StrategyMethodRegistry& series_methods,
    SeriesEvaluationResults& series_evaluation_results,
    std::size_t current_index,
    const BacktestAccountState& account_state,
-   std::size_t pyramiding_layer) noexcept
+   std::size_t pyramiding_layer,
+   const EntryCalls* calls = nullptr,
+   SeriesEvaluationResults* call_cache = nullptr,
+   const ExternalAssetData* external_data = nullptr,
+   SeriesEvaluationResults* retrospective_cache = nullptr) noexcept
   : series_methods_{series_methods}
   , series_evaluation_results_{series_evaluation_results}
   , current_index_{current_index}
   , account_state_{account_state}
   , pyramiding_layer_{pyramiding_layer}
+  , calls_{calls}
+  , bound_call_fields_{calls != nullptr}
+  , call_cache_{call_cache}
+  , external_data_{external_data}
+  , retrospective_cache_{retrospective_cache}
   {
   }
 
@@ -226,12 +243,173 @@ public:
                           const auto& method_key) noexcept
    -> std::vector<double>&
   {
-    const auto results_opt =
-     self.series_evaluation_results_.results(method_key);
+    auto& cache = self.entry_cache_           ? *self.entry_cache_
+                  : self.retrospective_cache_ ? *self.retrospective_cache_
+                   : self.calls_ && self.call_cache_
+                     ? *self.call_cache_
+                     : self.series_evaluation_results_;
+    const auto results_opt = cache.results(method_key);
     if(!results_opt.has_value()) {
-      self.series_evaluation_results_.results(method_key, {});
+      cache.results(method_key, {});
     }
-    return self.series_evaluation_results_.results(method_key).value();
+    return cache.results(method_key).value();
+  }
+
+  bool evaluate_series_inline(AssetSnapshot snapshot) const noexcept
+  {
+    if(signal_root_lookback_)
+      return snapshot.lookback() == *signal_root_lookback_;
+    return calls_ && !calls_->empty();
+  }
+
+  void use_call_table(const CallValues* calls) noexcept
+  {
+    call_lookup_ = calls;
+  }
+
+  void use_execution_candle(AssetSnapshot candle) noexcept
+  {
+    execution_candle_.emplace(candle);
+  }
+
+  void use_signal_view(AssetSnapshot market,
+                       SeriesEvaluationResults& cache) noexcept
+  {
+    signal_root_lookback_ = market.lookback();
+    entry_cache_ = &cache;
+  }
+
+  auto bound_calls() const noexcept -> const EntryCalls*
+  {
+    return calls_;
+  }
+
+  void bind_calls(const EntryCalls* rows, std::size_t decision_index) noexcept
+  {
+    calls_ = rows;
+    bound_call_fields_ = true;
+    current_index_ = decision_index;
+  }
+
+  void use_entry_fields(SeriesEvaluationResults& cache) noexcept
+  {
+    calls_ = nullptr;
+    bound_call_fields_ = false;
+    entry_cache_ = &cache;
+  }
+
+  bool call_matches(const std::string& tag, AssetSnapshot snapshot) const
+  {
+    const auto* row = call_at(tag, snapshot);
+    remember_call(row);
+    return row != nullptr;
+  }
+
+  auto call_value(const std::string& tag,
+                  const std::string& field,
+                  AssetSnapshot snapshot,
+                  bool current_candle) const -> double
+  {
+    const auto* row = bound_call_fields_ && !current_candle
+                       ? bound_call(tag)
+                       : call_at(tag, snapshot);
+    if(row) {
+      if(const auto value = row->fields.find(field);
+         value != row->fields.end()) {
+        remember_call(row);
+        return value->second;
+      }
+    }
+    return std::numeric_limits<double>::quiet_NaN();
+  }
+
+  void use_touch_view() noexcept
+  {
+    touch_view_ = true;
+  }
+
+  auto external_value(const std::string& reference,
+                      const std::string& field,
+                      AssetSnapshot snapshot) const noexcept -> double
+  {
+    const auto visible_snapshot =
+     (touch_view_ || retrospective_cache_) && snapshot.index() == current_index_
+      ? snapshot[1]
+      : snapshot;
+    return external_data_ && visible_snapshot.size() != 0 &&
+             (!visible_snapshot.open_only() || field == "OPEN")
+            ? external_data_->value(
+               reference, field, visible_snapshot.datetime())
+            : std::numeric_limits<double>::quiet_NaN();
+  }
+
+  struct SignalResult {
+    bool triggered{};
+    EntryCalls calls;
+  };
+
+  auto entry_signal(const auto& method, AssetSnapshot snapshot) const
+   -> SignalResult
+  {
+    const auto candle = execution_candle_.value_or(snapshot);
+    const auto track = call_lookup_ && candle.size() != 0 &&
+                       call_lookup_->contains(candle.datetime());
+    return evaluate_condition(method, snapshot, track);
+  }
+
+  bool evaluate_signal(const auto& method, AssetSnapshot snapshot) const
+  {
+    const auto result =
+     evaluate_condition(method, snapshot, signal_calls_ != nullptr);
+    remember_calls(result.calls);
+    return result.triggered;
+  }
+
+  bool evaluate_conditions(const auto& conditions,
+                           AssetSnapshot snapshot,
+                           bool all) const
+  {
+    auto matching = EntryCalls{};
+    auto opposing = EntryCalls{};
+    auto triggered = all;
+    for(const auto& method : conditions) {
+      const auto result =
+       evaluate_condition(method, snapshot, signal_calls_ != nullptr);
+      if(result.triggered == all) {
+        append_calls(matching, result.calls);
+      } else {
+        if(!signal_calls_)
+          return !all;
+        triggered = !all;
+        append_calls(opposing, result.calls);
+      }
+    }
+    remember_calls(triggered == all ? matching : opposing);
+    return triggered;
+  }
+
+  template<typename Operation>
+  bool evaluate_binary_condition(Operation op,
+                                 const auto& first,
+                                 const auto& second,
+                                 AssetSnapshot snapshot) const
+  {
+    const auto left =
+     evaluate_condition(first, snapshot, signal_calls_ != nullptr);
+    const auto right =
+     evaluate_condition(second, snapshot, signal_calls_ != nullptr);
+    const auto triggered = op(left.triggered, right.triggered);
+    if constexpr(std::same_as<Operation, std::logical_and<>> ||
+                 std::same_as<Operation, std::logical_or<>>) {
+      if(left.triggered == triggered)
+        remember_calls(left.calls);
+      if(right.triggered == triggered)
+        remember_calls(right.calls);
+    } else {
+      remember_calls(left.calls);
+      remember_calls(right.calls);
+    }
+    return triggered;
   }
 
   auto index(this const BacktestMethodContext& self) noexcept -> std::size_t
@@ -337,11 +515,77 @@ public:
   }
 
 private:
-  const ModelMethodRegistry& series_methods_;
+  auto call_at(const std::string& tag, AssetSnapshot snapshot) const noexcept
+   -> const CallRow*
+  {
+    const auto candle = execution_candle_.value_or(snapshot);
+    if(!call_lookup_ || candle.size() == 0)
+      return nullptr;
+    const auto it = call_lookup_->find(candle.datetime());
+    if(it == call_lookup_->end())
+      return nullptr;
+    const auto row = it->second.find(tag);
+    return row == it->second.end() ? nullptr : &row->second;
+  }
+
+  auto bound_call(const std::string& tag) const noexcept -> const CallRow*
+  {
+    if(!calls_)
+      return nullptr;
+    const auto found = std::ranges::find_if(
+     *calls_, [&tag](const auto* row) { return row->tag == tag; });
+    return found == calls_->end() ? nullptr : *found;
+  }
+
+  static void append_calls(EntryCalls& out, const EntryCalls& rows)
+  {
+    for(const auto* row : rows) {
+      if(std::ranges::find(out, row) == out.end())
+        out.push_back(row);
+    }
+  }
+
+  void remember_call(const CallRow* row) const
+  {
+    if(signal_calls_ && row &&
+       std::ranges::find(*signal_calls_, row) == signal_calls_->end())
+      signal_calls_->push_back(row);
+  }
+
+  void remember_calls(const EntryCalls& rows) const
+  {
+    if(signal_calls_)
+      append_calls(*signal_calls_, rows);
+  }
+
+  auto evaluate_condition(const auto& method,
+                          AssetSnapshot snapshot,
+                          bool track_call) const -> SignalResult
+  {
+    auto result = SignalResult{};
+    auto context = *this;
+    context.signal_calls_ = track_call ? &result.calls : nullptr;
+    const auto value = evaluate_series_method(method, snapshot, context);
+    result.triggered = !std::isnan(value) && value != 0.0;
+    return result;
+  }
+
+  const StrategyMethodRegistry& series_methods_;
   SeriesEvaluationResults& series_evaluation_results_;
   std::size_t current_index_;
   const BacktestAccountState& account_state_;
   std::size_t pyramiding_layer_;
+  const EntryCalls* calls_;
+  bool bound_call_fields_;
+  const CallValues* call_lookup_ = nullptr;
+  EntryCalls* signal_calls_ = nullptr;
+  std::optional<AssetSnapshot> execution_candle_;
+  std::optional<std::size_t> signal_root_lookback_;
+  bool touch_view_{};
+  SeriesEvaluationResults* call_cache_;
+  const ExternalAssetData* external_data_;
+  SeriesEvaluationResults* retrospective_cache_;
+  SeriesEvaluationResults* entry_cache_ = nullptr;
   double position_initial_entry_price_{
    std::numeric_limits<double>::quiet_NaN()};
   double position_latest_entry_price_{std::numeric_limits<double>::quiet_NaN()};

@@ -3,6 +3,7 @@ module;
 #include <algorithm>
 #include <cstddef>
 #include <ranges>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -13,31 +14,48 @@ import pludux.backtest;
 export namespace pludux::apps {
 
 class DocumentState {
+  auto other_handles() const noexcept
+  {
+    return std::tie(portfolio_handles_,
+                    system_handles_,
+                    asset_handles_,
+                    watchlist_handles_,
+                    strategy_handles_,
+                    market_handles_,
+                    broker_handles_,
+                    profile_handles_);
+  }
+
 public:
   DocumentState() = default;
 
   DocumentState(std::vector<backtest::PortfolioStoreHandle> portfolio_handles,
-                   std::vector<backtest::SystemStoreHandle> system_handles,
+                std::vector<backtest::SystemStoreHandle> system_handles,
                 std::vector<backtest::AssetStoreHandle> asset_handles,
                 std::vector<backtest::WatchlistStoreHandle> watchlist_handles,
-                  std::vector<backtest::ModelStoreHandle> model_handles,
+                std::vector<backtest::StrategyStoreHandle> strategy_handles,
                 std::vector<backtest::MarketStoreHandle> market_handles,
                 std::vector<backtest::BrokerStoreHandle> broker_handles,
-                 std::vector<backtest::ProfileStoreHandle> profile_handles,
-                 std::vector<backtest::StrategyStoreHandle> strategy_handles)
+                std::vector<backtest::ProfileStoreHandle> profile_handles,
+                std::vector<backtest::CallStoreHandle> call_handles = {})
   : portfolio_handles_{std::move(portfolio_handles)}
-   , system_handles_{std::move(system_handles)}
+  , system_handles_{std::move(system_handles)}
   , asset_handles_{std::move(asset_handles)}
   , watchlist_handles_{std::move(watchlist_handles)}
-  , model_handles_{std::move(model_handles)}
+  , strategy_handles_{std::move(strategy_handles)}
   , market_handles_{std::move(market_handles)}
   , broker_handles_{std::move(broker_handles)}
-   , profile_handles_{std::move(profile_handles)}
-   , strategy_handles_{std::move(strategy_handles)}
+  , profile_handles_{std::move(profile_handles)}
+  , call_handles_{std::move(call_handles)}
   {
   }
 
-  auto operator==(const DocumentState&) const noexcept -> bool = default;
+  bool operator==(const DocumentState&) const noexcept = default;
+
+  bool same_other_handles(const DocumentState& other) const noexcept
+  {
+    return other_handles() == other.other_handles();
+  }
 
 #define PLUDUX_DOCUMENT_STATE_HANDLES(Resource, resource)                     \
   auto resource##_handles(this const DocumentState& self) noexcept            \
@@ -85,11 +103,11 @@ public:
   PLUDUX_DOCUMENT_STATE_HANDLES(System, system)
   PLUDUX_DOCUMENT_STATE_HANDLES(Asset, asset)
   PLUDUX_DOCUMENT_STATE_HANDLES(Watchlist, watchlist)
-  PLUDUX_DOCUMENT_STATE_HANDLES(Model, model)
+  PLUDUX_DOCUMENT_STATE_HANDLES(Strategy, strategy)
   PLUDUX_DOCUMENT_STATE_HANDLES(Market, market)
   PLUDUX_DOCUMENT_STATE_HANDLES(Broker, broker)
   PLUDUX_DOCUMENT_STATE_HANDLES(Profile, profile)
-  PLUDUX_DOCUMENT_STATE_HANDLES(Strategy, strategy)
+  PLUDUX_DOCUMENT_STATE_HANDLES(Call, call)
 
 #undef PLUDUX_DOCUMENT_STATE_HANDLES
 
@@ -98,11 +116,11 @@ private:
   std::vector<backtest::SystemStoreHandle> system_handles_;
   std::vector<backtest::AssetStoreHandle> asset_handles_;
   std::vector<backtest::WatchlistStoreHandle> watchlist_handles_;
-  std::vector<backtest::ModelStoreHandle> model_handles_;
+  std::vector<backtest::StrategyStoreHandle> strategy_handles_;
   std::vector<backtest::MarketStoreHandle> market_handles_;
   std::vector<backtest::BrokerStoreHandle> broker_handles_;
   std::vector<backtest::ProfileStoreHandle> profile_handles_;
-  std::vector<backtest::StrategyStoreHandle> strategy_handles_;
+  std::vector<backtest::CallStoreHandle> call_handles_;
 };
 
 } // namespace pludux::apps

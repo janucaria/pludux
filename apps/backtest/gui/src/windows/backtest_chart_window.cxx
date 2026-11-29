@@ -19,6 +19,8 @@ module;
 #include <implot.h>
 #include <implot_internal.h>
 
+#include "../charts/chart_bar.hpp"
+#include "../scope_results.hpp"
 #include "../ui/pludux_icons.hpp"
 
 export module pludux.apps.backtest:windows.backtest_chart_window;
@@ -178,6 +180,11 @@ public:
   {
   }
 
+  void invalidate_results(this BacktestChartWindow& self) noexcept
+  {
+    self.chart_state_.invalidate_results();
+  }
+
   void render(this BacktestChartWindow& self, WindowContext& context)
   {
     const auto& app_state = context.app_state();
@@ -190,8 +197,7 @@ public:
     ImGui::PopStyleVar();
 
     if(!portfolio_ptr) {
-      self.portfolio_chart_handle_.reset();
-      self.chart_state_.clear_display_backtest_strategy();
+      self.chart_state_.clear_display();
       self.render_status_panel(
        PLUDUX_ICON_CHART,
        "No portfolio selected",
@@ -203,19 +209,18 @@ public:
 
     const auto& portfolio = *portfolio_ptr;
     const auto selected_strategy = app_state.selected_portfolio_strategy();
+    self.chart_state_.display(portfolio_handle, selected_strategy);
     if(!selected_strategy) {
-       self.chart_state_.clear_display_backtest_strategy();
-       self.render_portfolio_chart(context, portfolio);
-       ImGui::End();
-       return;
+      self.render_portfolio_chart(context, portfolio);
+      ImGui::End();
+      return;
     }
-    self.portfolio_chart_handle_.reset();
     const auto run = selected_strategy->run;
     const auto strategy_index = selected_strategy->strategy_index;
      const auto system_handle = run.system_handle;
     const auto* system_ptr = app_state.get_system_if_present(system_handle);
     if(!system_ptr) {
-       self.chart_state_.clear_display_backtest_strategy();
+      self.chart_state_.clear_display();
       self.render_status_panel(
        PLUDUX_ICON_WARNING,
         "Missing portfolio strategy",
@@ -225,7 +230,7 @@ public:
     }
     const auto& system = *system_ptr;
     if(strategy_index >= system.strategy_count()) {
-       self.chart_state_.clear_display_backtest_strategy();
+      self.chart_state_.clear_display();
       self.render_status_panel(PLUDUX_ICON_WARNING,
                                 "Missing backtest strategy",
                                 "Select an available strategy in the portfolio "
@@ -233,8 +238,6 @@ public:
       ImGui::End();
       return;
     }
-    self.chart_state_.display_backtest_strategy(portfolio_handle, *selected_strategy);
-
     const auto execution_status =
      context.backtest_execution_status(portfolio_handle);
 
@@ -246,14 +249,14 @@ public:
 
     const auto asset_handle = run.asset_handle;
     const auto& asset = app_state.get_asset(asset_handle);
-    const auto* strategy = app_state.get_strategy_if_present(
+    const auto* strategy_ptr = app_state.get_strategy_if_present(
      system.strategy_handle(strategy_index));
-    if(!strategy) {
+    if(!strategy_ptr) {
       self.render_incomplete_status(app_state, portfolio);
       ImGui::End();
       return;
     }
-    const auto& model = app_state.get_model(strategy->model_handle());
+    const auto& strategy = *strategy_ptr;
 
     if(asset.size() == 0) {
       self.render_status_panel(
@@ -268,6 +271,7 @@ public:
      app_state.get_portfolio_results(portfolio_handle);
     const auto* backtest_results = portfolio_results.backtest(run);
     if(!backtest_results) {
+      self.chart_state_.update_result_count(0);
       self.render_status_panel(PLUDUX_ICON_WAITING,
                                "Waiting for results",
                                "The backtest result is not available yet.");
@@ -278,6 +282,7 @@ public:
     const auto& backtest_series_results =
       backtest_results->series_results(strategy_index);
     const auto timeline_size = backtest_timelines.size();
+    self.chart_state_.update_result_count(timeline_size);
     auto backtest_timestamps = std::vector<double>(timeline_size);
     for(auto index = std::size_t{}; index < timeline_size; ++index) {
       backtest_timestamps[index] =
@@ -306,14 +311,11 @@ public:
       ImGui::TextDisabled("Stale price: valued at the backtest's last close");
     }
 
-    const auto inspected_index =
-     self.chart_state_.pinned_bar()
-      .or_else([&self] { return self.hovered_bar_; })
-      .value_or(timeline_size - 1);
+    const auto inspected_index = *self.chart_state_.inspected_bar();
     const auto chart_position = ImGui::GetCursorScreenPos();
     const auto chart_size = ImGui::GetContentRegionAvail();
 
-    const auto& plots = model.plots();
+    const auto& plots = strategy.plots();
     const auto no_overlays_view = std::views::filter(
      [](const auto& plot_group) { return !plot_group.is_overlay(); });
     const auto additional_plots_count =
@@ -323,14 +325,9 @@ public:
     const auto backtest_running =
      execution_status &&
      execution_status->phase() == BacktestExecutionPhase::Running;
-    const auto viewport_mode = self.chart_state_.viewport_mode();
-
-    const auto axis_x_flags = ImPlotAxisFlags{ImPlotAxisFlags_None};
     auto axis_y_flags = ImPlotAxisFlags_RangeFit | ImPlotAxisFlags_Opposite |
                         ImPlotAxisFlags_Foreground |
                         ImPlotAxisFlags_NoHighlight;
-    const auto not_last_x_flags =
-     ImPlotAxisFlags_NoTickLabels | ImPlotAxisFlags_NoHighlight;
 
     auto crosshair_state = CrosshairState{};
     self.legend_hovered_ = false;
@@ -358,50 +355,57 @@ public:
        ImPlotFlags_NoLegend | ImPlotFlags_NoBoxSelect | ImPlotFlags_NoMenus;
       auto current_row = std::size_t{0};
       const auto setup_x_axis = [&](bool last_row) {
-        ImPlot::SetupAxis(
-         ImAxis_X1,
-         nullptr,
-         axis_x_flags | (last_row ? ImPlotAxisFlags_None : not_last_x_flags));
-        ImPlot::SetupAxisFormat(
-         ImAxis_X1, date_formatter, &backtest_timestamps);
-        if(!update_automatic_view) {
-          return;
-        }
-
-        const auto latest_bar = static_cast<double>(timeline_size - 1);
-        if(viewport_mode == BacktestChartViewportMode::FitAll) {
-          const auto right_padding_bars =
-           std::clamp(static_cast<double>(timeline_size) * 0.05, 3.0, 20.0);
-          ImPlot::SetupAxisLimits(
-           ImAxis_X1, -0.5, latest_bar + right_padding_bars, ImPlotCond_Always);
-        } else {
-          constexpr auto right_padding_bars = 20.0;
-          const auto visible_bar_count =
-           static_cast<double>(self.chart_state_.follow_bar_count());
-          const auto maximum = latest_bar + right_padding_bars;
-          const auto minimum =
-           std::max(-0.5, latest_bar - (visible_bar_count - 1.0));
-          ImPlot::SetupAxisLimits(
-           ImAxis_X1, minimum, maximum, ImPlotCond_Always);
-        }
+        self.setup_time_axis(
+         backtest_timestamps, last_row, update_automatic_view);
       };
 
-      if(ImPlot::BeginPlot("##TopPlot", plot_size, plot_flags)) {
+      const auto top_plot = self.chart_state_.top_plot();
+      const auto drawdown_plot = is_drawdown_plot(top_plot);
+      // A separate plot ID keeps the zero-locked range apart from other
+      // metrics.
+      const auto top_plot_id =
+       drawdown_plot ? "##DrawdownTopPlot" : "##TopPlot";
+      if(ImPlot::BeginPlot(top_plot_id, plot_size, plot_flags)) {
         setup_x_axis(++current_row == total_row_count);
 
-        switch(self.chart_state_.top_plot()) {
+        auto pnl_points = std::vector<SingleAssetPnlPoint>{};
+        switch(top_plot) {
         case BacktestTopPlot::Equity:
           ImPlot::SetupAxis(ImAxis_Y1, "% Equity", axis_y_flags);
           ImPlot::SetupAxisFormat(ImAxis_Y1, "%.0f");
-          self.plot_equity(portfolio_results.timeline(),
-                           backtest_timestamps,
-                           portfolio.initial_capital());
+          self.plot_equity(
+           union_timeline, backtest_timestamps, portfolio.initial_capital());
           break;
         case BacktestTopPlot::Drawdown:
-          ImPlot::SetupAxis(ImAxis_Y1, "% Drawdown", axis_y_flags);
-          ImPlot::SetupAxisFormat(ImAxis_Y1, "%.2f");
-          self.plot_drawdown(portfolio_results.timeline(), backtest_timestamps);
+          setup_drawdown_axis("% Drawdown", axis_y_flags);
+          self.plot_drawdown(union_timeline, backtest_timestamps);
           break;
+        case BacktestTopPlot::NetPnl:
+        case BacktestTopPlot::PnlDrawdown: {
+          const auto net_pnl = !drawdown_plot;
+          if(net_pnl) {
+            ImPlot::SetupAxis(ImAxis_Y1, "% Net P&L", axis_y_flags);
+            ImPlot::SetupAxisFormat(ImAxis_Y1, "%.0f");
+          } else {
+            setup_drawdown_axis("% P&L Drawdown", axis_y_flags);
+          }
+          const auto initial_capital = portfolio.initial_capital();
+          pnl_points = single_asset_pnl(
+           backtest_timelines, strategy_index, initial_capital);
+          if(initial_capital > 0.0) {
+            const auto label = net_pnl ? "Net P&L" : "P&L Drawdown";
+            const auto& first = pnl_points.front();
+            const auto* values =
+             net_pnl ? &first.percentage : &first.drawdown_percentage;
+            const auto count = static_cast<int>(pnl_points.size());
+            auto spec =
+             ImPlotSpec{ImPlotProp_Stride, sizeof(SingleAssetPnlPoint)};
+            spec.FillAlpha = net_pnl ? 0.75f : 1.0f;
+            ImPlot::PlotShaded(label, values, count, 0.0, 1.0, 0.0, spec);
+            ImPlot::PlotLine(label, values, count, 1.0, 0.0, spec);
+          }
+          break;
+        }
         case BacktestTopPlot::ShadowReturn:
           ImPlot::SetupAxis(ImAxis_Y1, "Shadow return", axis_y_flags);
           ImPlot::SetupAxisFormat(ImAxis_Y1, "%.2f");
@@ -428,10 +432,11 @@ public:
            self.plot_bayesian_payoff(backtest_timelines, strategy_index);
           break;
         }
-        self.render_top_plot_legend(portfolio_results.timeline(),
+        self.render_top_plot_legend(union_timeline,
                                     backtest_timelines,
+                                    pnl_points,
                                     inspected_index,
-                                     strategy_index);
+                                    strategy_index);
 
         self.record_crosshair_plot(
          crosshair_state, timeline_size, self.chart_state_.pinned_bar());
@@ -522,64 +527,12 @@ public:
         }
       }
 
-      const auto chart_hovered = ImPlot::IsSubplotsHovered();
-      const auto mouse_wheel = ImGui::GetIO().MouseWheel;
-      const auto fit_follow_span =
-       chart_hovered && !self.legend_hovered_ &&
-       viewport_mode == BacktestChartViewportMode::FollowLatest &&
-       ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
-      const auto zoom_follow_span =
-       chart_hovered && !self.legend_hovered_ &&
-       viewport_mode == BacktestChartViewportMode::FollowLatest &&
-       mouse_wheel != 0.0f;
-      ImPlot::EndSubplots();
-
-      self.render_execution_badge(chart_position, chart_size, execution_status);
-      self.render_chart_context_menu(chart_position, chart_size);
-
-      if(fit_follow_span) {
-        self.chart_state_.follow_bar_count(timeline_size);
-      } else if(zoom_follow_span) {
-        auto zoom_rate = static_cast<double>(ImPlot::GetInputMap().ZoomRate);
-        if(mouse_wheel > 0.0f) {
-          zoom_rate = -zoom_rate / (1.0 + 2.0 * zoom_rate);
-        }
-        const auto visible_bar_count =
-         std::round(static_cast<double>(self.chart_state_.follow_bar_count()) *
-                    (1.0 + zoom_rate));
-        self.chart_state_.follow_bar_count(
-         static_cast<std::size_t>(std::max(1.0, visible_bar_count)));
-      }
-
-      if(ImGui::IsMouseClicked(ImGuiMouseButton_Left) && chart_hovered &&
-         self.chart_state_.pinned_bar()) {
-        self.pending_unpin_ = true;
-        self.pending_pin_bar_.reset();
-      } else if(self.legend_hovered_) {
-        self.pending_pin_bar_.reset();
-        self.pending_unpin_ = false;
-      } else if(ImGui::IsMouseClicked(ImGuiMouseButton_Left) && chart_hovered) {
-        if(crosshair_state.hovered_bar) {
-          self.pending_pin_bar_ = crosshair_state.hovered_bar;
-        }
-      }
-
-      self.hovered_bar_ = crosshair_state.hovered_bar;
-      if(ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
-        self.pending_pin_bar_.reset();
-        self.pending_unpin_ = false;
-      } else if(ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-        if(self.pending_unpin_) {
-          self.chart_state_.pin_bar(std::nullopt);
-          self.pending_unpin_ = false;
-        } else if(self.pending_pin_bar_) {
-          self.chart_state_.pin_bar(self.pending_pin_bar_);
-          self.pending_pin_bar_.reset();
-        }
-      }
-      if(!self.legend_hovered_ || crosshair_state.pinned) {
-        self.render_crosshair(crosshair_state, !self.legend_hovered_);
-      }
+      self.finish_chart(crosshair_state,
+                        chart_position,
+                        chart_size,
+                        execution_status,
+                        timeline_size,
+                        true);
     }
     ImPlot::PopStyleVar();
     ImGui::End();
@@ -593,6 +546,85 @@ private:
     std::optional<float> cursor_x;
     bool pinned{};
   };
+
+  static void setup_drawdown_axis(const char* label, ImPlotAxisFlags flags)
+  {
+    ImPlot::SetupAxis(ImAxis_Y1, label, flags | ImPlotAxisFlags_LockMin);
+    ImPlot::SetupAxisLimitsConstraints(
+     ImAxis_Y1, 0.0, std::numeric_limits<double>::infinity());
+    ImPlot::SetupAxisFormat(ImAxis_Y1, "%.2f");
+  }
+
+  void setup_time_axis(this const BacktestChartWindow& self,
+                       std::vector<double>& timestamps,
+                       bool last_row,
+                       bool fit)
+  {
+    constexpr auto hidden_labels =
+     ImPlotAxisFlags_NoTickLabels | ImPlotAxisFlags_NoHighlight;
+    ImPlot::SetupAxis(
+     ImAxis_X1, nullptr, last_row ? ImPlotAxisFlags_None : hidden_labels);
+    ImPlot::SetupAxisFormat(ImAxis_X1, date_formatter, &timestamps);
+    if(!fit) {
+      return;
+    }
+
+    const auto latest_bar = static_cast<double>(timestamps.size() - 1);
+    auto minimum = -0.5;
+    auto right_padding =
+     std::clamp(static_cast<double>(timestamps.size()) * 0.05, 3.0, 20.0);
+    if(self.chart_state_.viewport_mode() ==
+       BacktestChartViewportMode::FollowLatest) {
+      const auto count =
+       static_cast<double>(self.chart_state_.follow_bar_count());
+      minimum = std::max(minimum, latest_bar - (count - 1.0));
+      right_padding = 20.0;
+    }
+    ImPlot::SetupAxisLimits(
+     ImAxis_X1, minimum, latest_bar + right_padding, ImPlotCond_Always);
+  }
+
+  void finish_chart(this BacktestChartWindow& self,
+                    const CrosshairState& crosshair,
+                    ImVec2 position,
+                    ImVec2 size,
+                    const BacktestExecutionStatus* execution_status,
+                    std::size_t timeline_size,
+                    bool single_asset)
+  {
+    const auto subplots_hovered = ImPlot::IsSubplotsHovered();
+    ImPlot::EndSubplots();
+    const auto chart_hovered =
+     subplots_hovered && !ImGui::IsPopupOpen("##backtest_chart_context");
+
+    auto& state = self.chart_state_;
+    constexpr auto button = ImGuiMouseButton_Left;
+    if(chart_hovered && !self.legend_hovered_ &&
+       state.viewport_mode() == BacktestChartViewportMode::FollowLatest) {
+      if(ImGui::IsMouseDoubleClicked(button)) {
+        state.follow_bar_count(timeline_size);
+      } else if(const auto wheel = ImGui::GetIO().MouseWheel; wheel != 0.0f) {
+        auto zoom_rate = static_cast<double>(ImPlot::GetInputMap().ZoomRate);
+        if(wheel > 0.0f) {
+          zoom_rate = -zoom_rate / (1.0 + 2.0 * zoom_rate);
+        }
+        const auto count =
+         std::round(state.follow_bar_count() * (1.0 + zoom_rate));
+        state.follow_bar_count(static_cast<std::size_t>(std::max(1.0, count)));
+      }
+    }
+    state.update_inspection(crosshair.hovered_bar,
+                            chart_hovered && ImGui::IsMouseClicked(button),
+                            ImGui::IsMouseReleased(button),
+                            ImGui::IsMouseDragging(button),
+                            self.legend_hovered_);
+
+    self.render_execution_badge(position, size, execution_status);
+    self.render_chart_context_menu(position, size, single_asset);
+    if(!self.legend_hovered_ || crosshair.pinned) {
+      self.render_crosshair(crosshair, !self.legend_hovered_);
+    }
+  }
 
   void record_crosshair_plot(this const BacktestChartWindow&,
                              CrosshairState& state,
@@ -712,11 +744,6 @@ private:
   }
 
   BacktestChartState chart_state_{};
-  std::optional<backtest::PortfolioStoreHandle> portfolio_chart_handle_{};
-  std::size_t portfolio_chart_size_{};
-  std::optional<std::size_t> hovered_bar_{};
-  std::optional<std::size_t> pending_pin_bar_{};
-  bool pending_unpin_{};
   mutable bool legend_hovered_{false};
 
   ImVec4 bullish_color_;
@@ -772,6 +799,20 @@ private:
   {
     return std::isfinite(value) ? std::format("{:.6g}", value)
                                 : std::string{"â€”"};
+  }
+
+  static auto format_percentage(double value) -> std::string
+  {
+    return std::isfinite(value) ? std::format("{:.2f}%", value)
+                                : std::string{"\u2014"};
+  }
+
+  static auto equity_legend(double amount, double percentage, ImU32 color)
+   -> LegendLine
+  {
+    return {{"Equity", IM_COL32_WHITE},
+            {format_currency(amount), color},
+            {format_percentage(percentage), color}};
   }
 
   void draw_plot_legend(this const BacktestChartWindow& self,
@@ -893,28 +934,6 @@ private:
     self.draw_plot_legend(std::move(lines));
   }
 
-  void render_equity_legend(this const BacktestChartWindow& self,
-                            const backtest::BacktestTimeline& timeline,
-                            std::size_t index)
-  {
-    if(index >= timeline.size()) {
-      return;
-    }
-
-    const auto equity = timeline.equity(index);
-    const auto initial_capital = timeline.initial_capital(index);
-    const auto percentage =
-     initial_capital != 0.0 ? equity / initial_capital * 100.0 : NAN;
-    const auto color = ImGui::GetColorU32(
-     percentage >= 100.0 ? self.bullish_color_ : self.bearish_color_);
-    self.draw_plot_legend(
-     {{{"Equity", IM_COL32_WHITE},
-       {format_currency(equity), color},
-       {std::isfinite(percentage) ? std::format("{:.2f}%", percentage)
-                                  : std::string{"â€”"},
-        color}}});
-  }
-
   static auto plot_item_color(const char* label) -> ImU32
   {
     const auto* item = ImPlot::GetItem(label);
@@ -925,8 +944,9 @@ private:
   render_top_plot_legend(this const BacktestChartWindow& self,
                          const backtest::PortfolioTimeline& portfolio_timeline,
                          const backtest::BacktestTimeline& backtest_timeline,
+                         const std::vector<SingleAssetPnlPoint>& pnl_points,
                          std::size_t index,
-                      std::size_t strategy_index)
+                         std::size_t strategy_index)
   {
     if(index >= backtest_timeline.size()) {
       return;
@@ -937,13 +957,20 @@ private:
       return {std::format("{} {}", label, format_plot_value(value)), color};
     };
     const auto& strategy_state = backtest_timeline.strategy_state(index, strategy_index);
-     const auto& performance = strategy_state.model_performance;
+     const auto& performance = strategy_state.strategy_performance;
     auto line = LegendLine{};
 
     switch(self.chart_state_.top_plot()) {
-    case BacktestTopPlot::Equity:
-      self.render_equity_legend(backtest_timeline, index);
-      return;
+    case BacktestTopPlot::Equity: {
+      const auto equity = backtest_timeline.equity(index);
+      const auto initial_capital = backtest_timeline.initial_capital(index);
+      const auto percentage =
+       percentage_of_initial_capital(equity, initial_capital);
+      const auto color = ImGui::GetColorU32(
+       percentage >= 100.0 ? self.bullish_color_ : self.bearish_color_);
+      line = equity_legend(equity, percentage, color);
+      break;
+    }
     case BacktestTopPlot::Drawdown: {
       line.emplace_back("Drawdown", IM_COL32_WHITE);
       const auto timestamp = backtest_timeline.market_timestamp(index);
@@ -957,12 +984,26 @@ private:
        value_segment("Drawdown", value, plot_item_color("Drawdown")));
       break;
     }
+    case BacktestTopPlot::NetPnl: {
+      const auto& point = pnl_points[index];
+      const auto color = ImGui::GetColorU32(
+       point.amount >= 0.0 ? self.bullish_color_ : self.bearish_color_);
+      line = {{"Net P&L", IM_COL32_WHITE},
+              {format_currency(point.amount), color},
+              {format_percentage(point.percentage), color}};
+      break;
+    }
+    case BacktestTopPlot::PnlDrawdown:
+      line = {{"P&L Drawdown", IM_COL32_WHITE},
+              {format_percentage(pnl_points[index].drawdown_percentage),
+               plot_item_color("P&L Drawdown")}};
+      break;
     case BacktestTopPlot::ShadowReturn: {
       auto value = std::numeric_limits<double>::quiet_NaN();
-        const auto& closed = strategy_state.model_closed_positions;
+        const auto& closed = strategy_state.strategy_closed_positions;
       if(!closed.empty()) {
         value = closed.back().return_ratio();
-       } else if(const auto& open = strategy_state.model_open_position) {
+       } else if(const auto& open = strategy_state.strategy_open_position) {
         value = open->unrealized_return_ratio();
       }
       line.emplace_back("Shadow return", IM_COL32_WHITE);
@@ -1086,7 +1127,8 @@ private:
 
   void render_chart_context_menu(this BacktestChartWindow& self,
                                  ImVec2 chart_position,
-                                 ImVec2 chart_size)
+                                 ImVec2 chart_size,
+                                 bool single_asset)
   {
     const auto chart_maximum =
      ImVec2{chart_position.x + chart_size.x, chart_position.y + chart_size.y};
@@ -1124,6 +1166,11 @@ private:
       self.chart_state_.reset_row_ratios();
     }
 
+    if(!single_asset) {
+      ImGui::EndPopup();
+      return;
+    }
+
     ImGui::Separator();
     if(ImGui::BeginMenu("Top subplot")) {
       const auto top_plot = self.chart_state_.top_plot();
@@ -1136,6 +1183,8 @@ private:
       };
       menu_item("Equity", BacktestTopPlot::Equity);
       menu_item("Drawdown", BacktestTopPlot::Drawdown);
+      menu_item("Net P&L", BacktestTopPlot::NetPnl);
+      menu_item("P&L Drawdown", BacktestTopPlot::PnlDrawdown);
       menu_item("Shadow return", BacktestTopPlot::ShadowReturn);
       menu_item("Frequentist performance",
                 BacktestTopPlot::FrequentistPerformance);
@@ -1291,7 +1340,7 @@ private:
          high_pos,
          color,
          ImMax(1.0f, ImAbs(open_left_pos.x - close_right_pos.x) / 10.0f));
-        draw_list->AddRectFilled(open_left_pos, close_right_pos, color);
+        fill_chart_bar(*draw_list, open_left_pos, close_right_pos, color);
 
         const auto open_close_points = std::array{
          open_left_pos, close_left_pos, close_right_pos, open_right_pos};
@@ -1355,7 +1404,7 @@ private:
 
         const auto line_points =
          std::array{low_left_pos, high_left_pos, high_right_pos, low_right_pos};
-        draw_list->AddRectFilled(low_left_pos, high_right_pos, color);
+        fill_chart_bar(*draw_list, low_left_pos, high_right_pos, color);
         draw_list->AddPolyline(line_points.data(),
                                line_points.size(),
                                color,
@@ -1592,7 +1641,7 @@ private:
               const auto strategy_label =
                event.strategy_index() == 0
                 ? std::string{"Main"}
-                : std::format("Failsafe {}", event.strategy_index());
+                : std::format("Alternate {}", event.strategy_index());
               ImGui::Text("Strategy: %s", strategy_label.c_str());
               if(event.type() ==
                  backtest::TradeEvent::Type::rejected_maximum_open_trades) {
@@ -1662,7 +1711,7 @@ private:
               const auto strategy_label =
                event.strategy_index() == 0
                 ? std::string{"Main"}
-                : std::format("Failsafe {}", event.strategy_index());
+                : std::format("Alternate {}", event.strategy_index());
               ImGui::BeginTooltip();
               ImGui::TextUnformatted(event.is_scale_in() ? "Scale in"
                                                          : "Entry");
@@ -1742,12 +1791,12 @@ private:
       xs[index] = static_cast<double>(index);
       const auto& strategy_state =
        timeline.strategy_state(index, strategy_index);
-       const auto& closed = strategy_state.model_closed_positions;
+       const auto& closed = strategy_state.strategy_closed_positions;
       if(!closed.empty()) {
         returns[index] = closed.back().return_ratio();
       }
       if(std::isnan(returns[index])) {
-         const auto& open = strategy_state.model_open_position;
+         const auto& open = strategy_state.strategy_open_position;
         if(open) {
           returns[index] = open->unrealized_return_ratio();
         }
@@ -1768,7 +1817,7 @@ private:
     for(auto index = std::size_t{0}; index < timeline.size(); ++index) {
       xs[index] = static_cast<double>(index);
       const auto& performance =
-        timeline.strategy_state(index, strategy_index).model_performance;
+        timeline.strategy_state(index, strategy_index).strategy_performance;
       win_rate[index] = performance.win_rate();
       break_even_rate[index] = performance.break_even_rate();
       loss_rate[index] = performance.loss_rate();
@@ -1791,7 +1840,7 @@ private:
     for(auto index = std::size_t{0}; index < timeline.size(); ++index) {
       xs[index] = static_cast<double>(index);
       const auto& performance =
-        timeline.strategy_state(index, strategy_index).model_performance;
+        timeline.strategy_state(index, strategy_index).strategy_performance;
       winning[index] =
        static_cast<double>(performance.current_winning_streak());
       losing[index] = static_cast<double>(performance.current_losing_streak());
@@ -1812,7 +1861,7 @@ private:
       xs[index] = static_cast<double>(index);
       const auto& posterior =
        timeline.strategy_state(index, strategy_index)
-         .model_performance.win_probability_posterior();
+         .strategy_performance.win_probability_posterior();
       mean[index] = posterior.probability;
       lower[index] = posterior.lower_95;
       upper[index] = posterior.upper_95;
@@ -1836,7 +1885,7 @@ private:
     for(auto index = std::size_t{0}; index < timeline.size(); ++index) {
       xs[index] = static_cast<double>(index);
       const auto& performance =
-        timeline.strategy_state(index, strategy_index).model_performance;
+        timeline.strategy_state(index, strategy_index).strategy_performance;
       const auto& winning = performance.winning_payoff_posterior();
       const auto& losing = performance.losing_payoff_posterior();
       winning_mean[index] = winning.mean;
@@ -1872,9 +1921,12 @@ private:
     const auto& results = context.app_state().get_portfolio_results(
      context.app_state().selected_portfolio_handle());
     const auto& timeline = results.timeline();
-    if(timeline.empty()) {
-      const auto status = context.backtest_execution_status(
-       context.app_state().selected_portfolio_handle());
+    const auto timeline_size = timeline.size();
+    const auto size_changed =
+     self.chart_state_.update_result_count(timeline_size);
+    const auto status = context.backtest_execution_status(
+     context.app_state().selected_portfolio_handle());
+    if(timeline_size == 0) {
       const auto failed =
        status && status->phase() == BacktestExecutionPhase::Failed;
       self.render_status_panel(
@@ -1885,32 +1937,17 @@ private:
       return;
     }
     auto timestamps = std::vector<double>{};
-    timestamps.reserve(timeline.size());
-    for(auto index = std::size_t{}; index < timeline.size(); ++index) {
+    timestamps.reserve(timeline_size);
+    for(auto index = std::size_t{}; index < timeline_size; ++index) {
       timestamps.push_back(static_cast<double>(timeline.row(index).timestamp));
     }
-    const auto handle = context.app_state().selected_portfolio_handle();
-    const auto fit = self.portfolio_chart_handle_ != handle ||
-                     self.portfolio_chart_size_ != timeline.size();
-    self.portfolio_chart_handle_ = handle;
-    self.portfolio_chart_size_ = timeline.size();
-    const auto setup_time_axis = [&](bool last_row) {
-      ImPlot::SetupAxis(ImAxis_X1,
-                        nullptr,
-                        last_row ? ImPlotAxisFlags_None
-                                 : ImPlotAxisFlags_NoTickLabels |
-                                    ImPlotAxisFlags_NoHighlight);
-      ImPlot::SetupAxisFormat(ImAxis_X1, date_formatter, &timestamps);
-      if(fit) {
-        const auto right_padding_bars =
-         std::clamp(static_cast<double>(timeline.size()) * 0.05, 3.0, 20.0);
-        ImPlot::SetupAxisLimits(ImAxis_X1,
-                                -0.5,
-                                static_cast<double>(timeline.size() - 1) +
-                                 right_padding_bars,
-                                ImPlotCond_Always);
-      }
-    };
+    const auto& row = timeline.row(*self.chart_state_.inspected_bar());
+    const auto chart_position = ImGui::GetCursorScreenPos();
+    const auto chart_size = ImGui::GetContentRegionAvail();
+    auto crosshair = CrosshairState{};
+    self.legend_hovered_ = false;
+    auto& row_ratios = self.chart_state_.row_ratios(2);
+    const auto fit = self.chart_state_.consume_fit_request() || size_changed;
     auto axis_y_flags = ImPlotAxisFlags_RangeFit | ImPlotAxisFlags_Opposite |
                         ImPlotAxisFlags_Foreground |
                         ImPlotAxisFlags_NoHighlight;
@@ -1926,30 +1963,35 @@ private:
                              1,
                              ImVec2{-1, -1},
                              ImPlotSubplotFlags_LinkAllX |
-                              ImPlotSubplotFlags_NoMenus)) {
+                              ImPlotSubplotFlags_NoMenus,
+                             row_ratios.data())) {
       if(ImPlot::BeginPlot("##PortfolioEquity", ImVec2{-1, 0}, plot_flags)) {
-        setup_time_axis(false);
+        self.setup_time_axis(timestamps, false, fit);
         ImPlot::SetupAxis(ImAxis_Y1, "% Equity", axis_y_flags);
         ImPlot::SetupAxisFormat(ImAxis_Y1, "%.0f");
-        self.plot_equity(timeline, timestamps, portfolio.initial_capital());
-        const auto& row = timeline.row(timeline.size() - 1);
+        const auto initial_capital = portfolio.initial_capital();
+        self.plot_equity(timeline, timestamps, initial_capital);
+        const auto percentage =
+         percentage_of_initial_capital(row.equity, initial_capital);
         self.draw_plot_legend(
-         {{{"Equity", IM_COL32_WHITE},
-           {format_currency(row.equity), plot_item_color("Equity")}}});
+         {equity_legend(row.equity, percentage, plot_item_color("Equity"))});
+        self.record_crosshair_plot(
+         crosshair, timeline_size, self.chart_state_.pinned_bar());
         ImPlot::EndPlot();
       }
       if(ImPlot::BeginPlot("##PortfolioDrawdown", ImVec2{-1, 0}, plot_flags)) {
-        setup_time_axis(true);
-        ImPlot::SetupAxis(ImAxis_Y1, "% Drawdown", axis_y_flags);
-        ImPlot::SetupAxisFormat(ImAxis_Y1, "%.2f");
+        self.setup_time_axis(timestamps, true, fit);
+        setup_drawdown_axis("% Drawdown", axis_y_flags);
         self.plot_drawdown(timeline, timestamps);
-        self.draw_plot_legend(
-         {{{"Drawdown", IM_COL32_WHITE},
-           {std::format("{:.2f}%", timeline.row(timeline.size() - 1).drawdown),
-            plot_item_color("Drawdown")}}});
+        self.draw_plot_legend({{{"Drawdown", IM_COL32_WHITE},
+                                {std::format("{:.2f}%", row.drawdown),
+                                 plot_item_color("Drawdown")}}});
+        self.record_crosshair_plot(
+         crosshair, timeline_size, self.chart_state_.pinned_bar());
         ImPlot::EndPlot();
       }
-      ImPlot::EndSubplots();
+      self.finish_chart(
+       crosshair, chart_position, chart_size, status, timeline_size, false);
     }
     ImPlot::PopStyleVar();
   }
@@ -1965,8 +2007,7 @@ private:
     for(auto backtest_index = std::size_t{};
         backtest_index < backtest_timestamps.size();
         ++backtest_index) {
-      const auto timestamp =
-       static_cast<std::time_t>(backtest_timestamps[backtest_index]);
+      const auto timestamp = backtest_timestamps[backtest_index];
       while(portfolio_index < timeline.size() &&
             timeline.row(portfolio_index).timestamp < timestamp) {
         ++portfolio_index;
@@ -1976,7 +2017,8 @@ private:
         continue;
       }
       const auto& row = timeline.row(portfolio_index);
-      const auto equity_percentage = row.equity / initial_capital * 100.0;
+      const auto equity_percentage =
+       percentage_of_initial_capital(row.equity, initial_capital);
       xs.push_back(static_cast<double>(backtest_index));
       ys.push_back(equity_percentage);
     }
@@ -2002,8 +2044,7 @@ private:
     for(auto backtest_index = std::size_t{};
         backtest_index < backtest_timestamps.size();
         ++backtest_index) {
-      const auto timestamp =
-       static_cast<std::time_t>(backtest_timestamps[backtest_index]);
+      const auto timestamp = backtest_timestamps[backtest_index];
       while(portfolio_index < timeline.size() &&
             timeline.row(portfolio_index).timestamp < timestamp) {
         ++portfolio_index;
@@ -2030,16 +2071,16 @@ private:
     const auto portfolio_handle = app_state.selected_portfolio_handle();
     const auto run = selected_strategy.run;
     const auto& system = app_state.get_system(run.system_handle);
-    const auto* strategy = app_state.get_strategy_if_present(
+    const auto* strategy_ptr = app_state.get_strategy_if_present(
      system.strategy_handle(selected_strategy.strategy_index));
-    if(!strategy) return;
-    const auto& model = app_state.get_model(strategy->model_handle());
+    if(!strategy_ptr) return;
+    const auto& strategy = *strategy_ptr;
     const auto& results = app_state.get_portfolio_results(portfolio_handle);
     const auto& backtest_results = *results.backtest(run);
     const auto& backtest_timeline = backtest_results.timeline();
     const auto& series_results =
       backtest_results.series_results(selected_strategy.strategy_index);
-    const auto& plots = model.plots();
+    const auto& plots = strategy.plots();
 
     auto group_index = std::size_t{0};
     for(const auto& plot_group :

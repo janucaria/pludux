@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -19,25 +20,35 @@ using pludux::backtest::Asset;
 using pludux::backtest::Portfolio;
 using pludux::backtest::Profile;
 using pludux::backtest::Strategy;
+using pludux::backtest::StrategySetup;
 using pludux::backtest::System;
 using pludux::backtest::Watchlist;
+using pludux::backtest::WatchlistEvent;
+using pludux::backtest::WatchlistEventAction;
 
-auto add_ready_strategy(ApplicationState& state, std::string name = "Strategy")
+auto add_strategy(ApplicationState& state, std::string name = "Strategy")
  -> pludux::backtest::StrategyStoreHandle
 {
-  state.add_model(pludux::backtest::Model{});
-  state.add_profile(Profile{});
-  state.add_strategy(Strategy{std::move(name), state.get_model_handles().back(),
-                              state.get_profile_handles().back()});
+  auto strategy = Strategy{};
+  strategy.name(std::move(name));
+  state.add_strategy(std::move(strategy));
   return state.get_strategy_handles().back();
+}
+
+auto add_profile(ApplicationState& state)
+ -> pludux::backtest::ProfileStoreHandle
+{
+  state.add_profile(Profile{});
+  return state.get_profile_handles().back();
 }
 
 TEST(WatchlistState, EmptyWatchlistIsSaveableButSystemIsNotReady)
 {
   auto state = ApplicationState{};
   const auto watchlist = *state.add_watchlist(Watchlist{"Empty"});
-  const auto strategy = add_ready_strategy(state);
-  EXPECT_FALSE(state.is_system_ready(System{"Test", watchlist, {}, strategy}));
+  const auto strategy = add_strategy(state);
+  EXPECT_FALSE(state.is_system_ready(
+   System{"Test", watchlist, add_profile(state), {}, StrategySetup{strategy}}));
 }
 
 TEST(WatchlistState, SystemIsReadyWhenEveryWatchlistAssetExists)
@@ -45,9 +56,11 @@ TEST(WatchlistState, SystemIsReadyWhenEveryWatchlistAssetExists)
   auto state = ApplicationState{};
   state.add_asset(Asset{"BTC"});
   state.add_asset(Asset{"ETH"});
-  const auto watchlist = *state.add_watchlist(Watchlist{"Crypto", state.get_asset_handles()});
-  const auto strategy = add_ready_strategy(state);
-  EXPECT_TRUE(state.is_system_ready(System{"Test", watchlist, {}, strategy}));
+  const auto watchlist =
+   *state.add_watchlist(Watchlist{"Crypto", state.get_asset_handles()});
+  const auto strategy = add_strategy(state);
+  EXPECT_TRUE(state.is_system_ready(
+   System{"Test", watchlist, add_profile(state), {}, StrategySetup{strategy}}));
 }
 
 TEST(WatchlistState, DeletingAssetRetainsMissingWatchlistReference)
@@ -118,12 +131,17 @@ TEST(WatchlistState, ExpandsSystemsThenAssetsThenStrategies)
   const auto second_asset = state.get_asset_handles().back();
   const auto first_watchlist = *state.add_watchlist(Watchlist{"First", {first_asset, second_asset}});
   const auto second_watchlist = *state.add_watchlist(Watchlist{"Second", {second_asset}});
-  const auto main = add_ready_strategy(state, "Main");
-  const auto first_failsafe = add_ready_strategy(state, "First failsafe");
-  const auto second_failsafe = add_ready_strategy(state, "Second failsafe");
-  const auto first_system = *state.add_system(System{"First", first_watchlist, {}, main,
-                                                      {{first_failsafe}, {second_failsafe}}});
-  const auto second_system = *state.add_system(System{"Second", second_watchlist, {}, main});
+  const auto main = add_strategy(state, "Main");
+  const auto first_alternate = add_strategy(state, "First alternate");
+  const auto second_alternate = add_strategy(state, "Second alternate");
+  const auto first_system = *state.add_system(
+   System{"First",
+          first_watchlist,
+          add_profile(state),
+          {},
+          StrategySetup{main},
+          {{StrategySetup{first_alternate}}, {StrategySetup{second_alternate}}}});
+  const auto second_system = *state.add_system(System{"Second", second_watchlist, add_profile(state), {}, StrategySetup{main}});
   const auto portfolio = Portfolio{"Portfolio", 1'000.0, {}, {}, 10, 10, {}, {first_system, second_system}};
   EXPECT_EQ(state.expanded_system_strategies(portfolio),
             (std::vector<pludux::apps::PortfolioStrategyKey>{
@@ -133,19 +151,123 @@ TEST(WatchlistState, ExpandsSystemsThenAssetsThenStrategies)
              {{second_system, second_asset}, 0}}));
 }
 
+TEST(ExternalReferences, PersistsDifferentBindingsForTheSameStrategy)
+{
+  auto state = ApplicationState{};
+  state.add_asset(Asset{"BBCA"});
+  state.add_asset(Asset{"IHSG", {{"Datetime", {1}}, {"Close", {7100}}}});
+  state.add_asset(Asset{"Other index", {{"Datetime", {1}}, {"Close", {6800}}}});
+  const auto bbca = state.get_asset_handles()[0];
+  const auto ihsg = state.get_asset_handles()[1];
+  const auto other = state.get_asset_handles()[2];
+  const auto watchlist = *state.add_watchlist(Watchlist{"BBCA only", {bbca}});
+  auto sample = std::ifstream{
+   std::filesystem::path{PLUDUX_BACKTEST_SAMPLE_DIR} / "bbca_ihsg_filter.json"};
+  ASSERT_TRUE(sample);
+  state.add_strategy(pludux::backtest::parse_strategy("Market filter", sample));
+  const auto strategy = state.get_strategy_handles().back();
+  const auto profile = add_profile(state);
+  auto first = System{"First", watchlist, profile, {}, StrategySetup{strategy}};
+  first.external_bindings()["market"] = ihsg;
+  auto second = first;
+  second.name("Second");
+  second.external_bindings()["market"] = other;
+  EXPECT_FALSE(first.equivalent_rules(second));
+  const auto first_handle = *state.add_system(std::move(first));
+  const auto second_handle = *state.add_system(std::move(second));
+  auto stream = std::stringstream{};
+  pludux::apps::save_application_state_json(stream, state);
+  const auto restored = pludux::apps::load_application_state_json(stream);
+
+  const auto& first_system = restored.get_system(first_handle);
+  const auto& second_system = restored.get_system(second_handle);
+  EXPECT_EQ(first_system.external_bindings().at("market"), ihsg);
+  EXPECT_EQ(second_system.external_bindings().at("market"), other);
+  EXPECT_TRUE(restored.is_system_ready(first_system));
+  EXPECT_TRUE(restored.is_system_ready(second_system));
+  EXPECT_DOUBLE_EQ(
+   restored.compile_external_data(first_system)->value("market", "CLOSE", 1),
+   7100);
+  EXPECT_DOUBLE_EQ(
+   restored.compile_external_data(second_system)->value("market", "CLOSE", 1),
+   6800);
+  EXPECT_EQ(restored.get_watchlist(watchlist).asset_handles(),
+            (std::vector{bbca}));
+}
+
+TEST(ExternalReferences, ValidatesAndInvalidatesReferencesOutsideWatchlist)
+{
+  auto state = ApplicationState{};
+  state.add_asset(Asset{"BBCA"});
+  state.add_asset(Asset{"IHSG", {{"Datetime", {1}}, {"Close", {7100}}}});
+  state.add_asset(Asset{"Without close", {{"Datetime", {1}}}});
+  const auto bbca = state.get_asset_handles()[0];
+  const auto ihsg = state.get_asset_handles()[1];
+  const auto missing_field = state.get_asset_handles()[2];
+  const auto watchlist = *state.add_watchlist(Watchlist{"BBCA only", {bbca}});
+  const auto main = add_strategy(state, "Main");
+  auto alternate = Strategy{};
+  alternate.name("Alternate");
+  alternate.series_nodes().set(
+   "external_close", pludux::backtest::ExternFieldNode{"market", "CLOSE"});
+  state.add_strategy(std::move(alternate));
+  const auto alternate_handle = state.get_strategy_handles().back();
+  auto system = System{"BBCA System",
+                       watchlist,
+                       add_profile(state),
+                       {},
+                       StrategySetup{main},
+                       {{StrategySetup{alternate_handle}}}};
+  auto error = state.external_configuration_error(system);
+  EXPECT_NE(error.find("BBCA System"), std::string::npos);
+  EXPECT_NE(error.find("market"), std::string::npos);
+  EXPECT_NE(error.find("CLOSE"), std::string::npos);
+  EXPECT_FALSE(state.is_system_ready(system));
+  system.external_bindings()["market"] = missing_field;
+  EXPECT_NE(state.external_configuration_error(system).find("does not provide"),
+            std::string::npos);
+  EXPECT_FALSE(state.is_system_ready(system));
+  system.external_bindings()["market"] = ihsg;
+  ASSERT_TRUE(state.is_system_ready(system));
+  const auto system_handle = *state.add_system(std::move(system));
+  const auto portfolio = *state.add_portfolio(
+   Portfolio{"Portfolio", 1'000.0, {}, {}, 10, 10, {}, {system_handle}});
+  const auto seed_results = [&] {
+    auto timeline = pludux::backtest::PortfolioTimeline{};
+    timeline.append({.timestamp = 1, .capital = 42.0});
+    return state.update_portfolio_results(
+     portfolio, pludux::backtest::PortfolioResults{std::move(timeline), {}});
+  };
+
+  ASSERT_TRUE(seed_results());
+  state.import_asset(Asset{"IHSG", {{"Datetime", {1}}, {"Close", {7200}}}});
+  EXPECT_TRUE(state.get_portfolio_results(portfolio).timeline().empty());
+  const auto& bound_system = state.get_system(system_handle);
+  EXPECT_DOUBLE_EQ(
+   state.compile_external_data(bound_system)->value("market", "CLOSE", 1),
+   7200);
+
+  ASSERT_TRUE(seed_results());
+  ASSERT_TRUE(state.remove_asset(ihsg));
+  EXPECT_EQ(state.get_system(system_handle).external_bindings().at("market"),
+            ihsg);
+  EXPECT_TRUE(state.get_portfolio_results(portfolio).timeline().empty());
+  state.add_asset(Asset{"IHSG", {{"Datetime", {1}}, {"Close", {7300}}}});
+  EXPECT_FALSE(state.is_system_ready(state.get_system(system_handle)));
+  EXPECT_NE(state.external_configuration_error(state.get_system(system_handle))
+             .find("bound Asset is missing"),
+            std::string::npos);
+}
+
 TEST(ApplicationState, MissingStrategyRemainsReferencedAndInvalidatesPortfolio)
 {
   auto state = pludux::apps::ApplicationState{};
-  state.add_model(pludux::backtest::Model{});
-  state.add_profile(pludux::backtest::Profile{});
   state.add_asset(pludux::backtest::Asset{"Asset"});
   const auto watchlist = *state.add_watchlist(
    pludux::backtest::Watchlist{"List", {state.get_asset_handles().front()}});
-  state.add_strategy(pludux::backtest::Strategy{
-   "Strategy", state.get_model_handles().front(), state.get_profile_handles().front()});
-  const auto strategy = state.get_strategy_handles().front();
-  const auto system = *state.add_system(
-   pludux::backtest::System{"System", watchlist, {}, strategy});
+  const auto strategy = add_strategy(state);
+  const auto system = *state.add_system(pludux::backtest::System{
+   "System", watchlist, add_profile(state), {}, StrategySetup{strategy}});
   const auto portfolio = *state.add_portfolio(pludux::backtest::Portfolio{
    "Portfolio", 1'000.0, {}, {}, 10, 10, {}, {system}});
 
@@ -155,7 +277,7 @@ TEST(ApplicationState, MissingStrategyRemainsReferencedAndInvalidatesPortfolio)
    portfolio, pludux::backtest::PortfolioResults{std::move(timeline), {}}));
   ASSERT_TRUE(state.remove_strategy(strategy));
 
-  EXPECT_EQ(state.get_system(system).main_strategy_handle(), strategy);
+  EXPECT_EQ(state.get_system(system).main_setup().strategy_handle(), strategy);
   EXPECT_FALSE(state.is_portfolio_ready(state.get_portfolio(portfolio)));
   EXPECT_TRUE(state.get_portfolio_results(portfolio).timeline().empty());
 }
@@ -163,15 +285,12 @@ TEST(ApplicationState, MissingStrategyRemainsReferencedAndInvalidatesPortfolio)
 TEST(ApplicationState, MissingSystemRemainsReferencedAndInvalidatesPortfolio)
 {
   auto state = pludux::apps::ApplicationState{};
-  state.add_model(pludux::backtest::Model{});
-  state.add_profile(pludux::backtest::Profile{});
   state.add_asset(pludux::backtest::Asset{"Asset"});
   const auto watchlist = *state.add_watchlist(
    pludux::backtest::Watchlist{"List", {state.get_asset_handles().front()}});
-  state.add_strategy(pludux::backtest::Strategy{
-   "Strategy", state.get_model_handles().front(), state.get_profile_handles().front()});
+  const auto strategy = add_strategy(state);
   const auto system = *state.add_system(pludux::backtest::System{
-   "System", watchlist, {}, state.get_strategy_handles().front()});
+   "System", watchlist, add_profile(state), {}, StrategySetup{strategy}});
   const auto portfolio = *state.add_portfolio(pludux::backtest::Portfolio{
    "Portfolio", 1'000.0, {}, {}, 10, 10, {}, {system}});
   auto timeline = pludux::backtest::PortfolioTimeline{};
@@ -186,34 +305,34 @@ TEST(ApplicationState, MissingSystemRemainsReferencedAndInvalidatesPortfolio)
   EXPECT_TRUE(state.get_portfolio_results(portfolio).timeline().empty());
 }
 
-TEST(StrategyEditor, ChangingModelResetsInputsToNewModelDefaults)
+TEST(SystemEditor, ChangingStrategyResetsSetupInputsToNewDefaults)
 {
   auto first_series =
-   pludux::OrderedNamedRegistry<pludux::backtest::ModelNode>{};
+   pludux::OrderedNamedRegistry<pludux::backtest::StrategyNode>{};
   first_series.set("first", pludux::NumericInputNode{
    "First", pludux::NumericInputNode::ValueRepresentation::Decimal, 2.5});
   auto second_series =
-   pludux::OrderedNamedRegistry<pludux::backtest::ModelNode>{};
+   pludux::OrderedNamedRegistry<pludux::backtest::StrategyNode>{};
   second_series.set("second", pludux::NumericInputNode{
    "Second", pludux::NumericInputNode::ValueRepresentation::UnsignedInteger, 14.0});
-  const auto first = pludux::backtest::Model{
+  const auto first = pludux::backtest::Strategy{
    "First", std::move(first_series), {}, {}, {}};
-  const auto second = pludux::backtest::Model{
+  const auto second = pludux::backtest::Strategy{
    "Second", std::move(second_series), {}, {}, {}};
-  auto strategy = pludux::backtest::Strategy{};
+  auto setup = pludux::backtest::StrategySetup{};
 
-  pludux::backtest::assign_strategy_model(
-   strategy, pludux::backtest::ModelStoreHandle{1, 1}, first);
-  auto overridden_inputs = strategy.inputs();
+  pludux::backtest::assign_setup_strategy(
+   setup, pludux::backtest::StrategyStoreHandle{1, 1}, first);
+  auto overridden_inputs = setup.inputs();
   overridden_inputs.front().value(99.0);
-  strategy.inputs(std::move(overridden_inputs));
-  pludux::backtest::assign_strategy_model(
-   strategy, pludux::backtest::ModelStoreHandle{2, 1}, second);
+  setup.inputs(std::move(overridden_inputs));
+  pludux::backtest::assign_setup_strategy(
+   setup, pludux::backtest::StrategyStoreHandle{2, 1}, second);
 
-  ASSERT_EQ(strategy.inputs().size(), 1U);
-  EXPECT_EQ(strategy.inputs().front().label(), "Second");
-  EXPECT_DOUBLE_EQ(strategy.inputs().front().value(), 14.0);
-  EXPECT_EQ(strategy.model_handle(), (pludux::backtest::ModelStoreHandle{2, 1}));
+  ASSERT_EQ(setup.inputs().size(), 1U);
+  EXPECT_EQ(setup.inputs().front().label(), "Second");
+  EXPECT_DOUBLE_EQ(setup.inputs().front().value(), 14.0);
+  EXPECT_EQ(setup.strategy_handle(), (pludux::backtest::StrategyStoreHandle{2, 1}));
 }
 
 TEST(WatchlistState, SetupSelectionSurvivesReorderAndClearsAfterRemoval)
@@ -222,18 +341,25 @@ TEST(WatchlistState, SetupSelectionSurvivesReorderAndClearsAfterRemoval)
   state.add_asset(Asset{"Asset"});
   const auto asset = state.get_asset_handles().front();
   const auto watchlist = *state.add_watchlist(Watchlist{"List", {asset}});
-  const auto main = add_ready_strategy(state, "Main");
-  const auto first = add_ready_strategy(state, "First");
-  const auto second = add_ready_strategy(state, "Second");
-  const auto system = *state.add_system(System{"System", watchlist, {}, main, {{first}, {second}}});
-  const auto portfolio = *state.add_portfolio(Portfolio{"Portfolio", 1'000.0, {}, {}, 10, 10, {}, {system}});
+  const auto main = add_strategy(state, "Main");
+  const auto first = add_strategy(state, "First");
+  const auto second = add_strategy(state, "Second");
+  const auto system =
+   *state.add_system(System{"System",
+                            watchlist,
+                            add_profile(state),
+                            {},
+                            StrategySetup{main},
+                            {{StrategySetup{first}}, {StrategySetup{second}}}});
+  const auto portfolio = *state.add_portfolio(
+   Portfolio{"Portfolio", 1'000.0, {}, {}, 10, 10, {}, {system}});
   const auto selected = pludux::apps::PortfolioStrategyKey{{system, asset}, 2};
   ASSERT_TRUE(state.select_portfolio_strategy(portfolio, selected));
   auto edited = state.get_system(system);
-  std::swap(edited.failsafe_strategies()[0], edited.failsafe_strategies()[1]);
+  std::swap(edited.alternate_strategies()[0], edited.alternate_strategies()[1]);
   ASSERT_TRUE(state.update_system(system, edited));
   EXPECT_EQ(state.selected_portfolio_strategy(), selected);
-  edited.failsafe_strategies().pop_back();
+  edited.alternate_strategies().pop_back();
   ASSERT_TRUE(state.update_system(system, std::move(edited)));
   EXPECT_FALSE(state.selected_portfolio_strategy());
 }
@@ -244,9 +370,9 @@ TEST(WatchlistState, PortfolioScopeAndChildSelectionAreRememberedIndependently)
   state.add_asset(Asset{"Asset"});
   const auto asset = state.get_asset_handles().front();
   const auto watchlist = *state.add_watchlist(Watchlist{"List", {asset}});
-  const auto strategy = add_ready_strategy(state);
-  const auto system =
-   *state.add_system(System{"System", watchlist, {}, strategy});
+  const auto strategy = add_strategy(state);
+  const auto system = *state.add_system(System{
+   "System", watchlist, add_profile(state), {}, StrategySetup{strategy}});
   const auto first =
    *state.add_portfolio(Portfolio{"First", 1000, {}, {}, 10, 10, {}, {system}});
   const auto second = *state.add_portfolio(
@@ -281,10 +407,14 @@ TEST(WatchlistState,
   state.add_asset(Asset{"Asset"});
   const auto asset = state.get_asset_handles().front();
   const auto watchlist = *state.add_watchlist(Watchlist{"List", {asset}});
-  const auto main = add_ready_strategy(state, "Main");
-  const auto failsafe = add_ready_strategy(state, "Failsafe");
-  const auto system =
-   *state.add_system(System{"System", watchlist, {}, main, {{failsafe}}});
+  const auto main = add_strategy(state, "Main");
+  const auto alternate = add_strategy(state, "Alternate");
+  const auto system = *state.add_system(System{"System",
+                                               watchlist,
+                                               add_profile(state),
+                                               {},
+                                               StrategySetup{main},
+                                               {{StrategySetup{alternate}}}});
   const auto portfolio = *state.add_portfolio(
    Portfolio{"Portfolio", 1000, {}, {}, 10, 10, {}, {system}});
   state.select_portfolio_context(portfolio, false);
@@ -310,7 +440,7 @@ TEST(WatchlistState,
   EXPECT_EQ(restored.selected_portfolio_strategy(), other);
   // A removed remembered child falls back to the first valid child.
   state.select_portfolio_context(portfolio, false);
-  ASSERT_TRUE(state.remove_strategy(failsafe));
+  ASSERT_TRUE(state.remove_strategy(alternate));
   state.select_portfolio_context(portfolio, true);
   EXPECT_EQ(state.selected_portfolio_strategy(),
             (pludux::apps::PortfolioStrategyKey{{system, asset}, 0}));
@@ -325,9 +455,9 @@ TEST(WatchlistState, MissingReferencesRemainAsDisabledStrategyRows)
   state.add_asset(Asset{"Asset"});
   const auto asset = state.get_asset_handles().front();
   const auto watchlist = *state.add_watchlist(Watchlist{"List", {asset}});
-  const auto strategy = add_ready_strategy(state);
-  const auto system =
-   *state.add_system(System{"System", watchlist, {}, strategy});
+  const auto strategy = add_strategy(state);
+  const auto system = *state.add_system(System{
+   "System", watchlist, add_profile(state), {}, StrategySetup{strategy}});
   const auto portfolio = *state.add_portfolio(
    Portfolio{"Portfolio", 1'000.0, {}, {}, 10, 10, {}, {system}});
   const auto selected = pludux::apps::PortfolioStrategyKey{{system, asset}, 0};
@@ -348,15 +478,57 @@ TEST(WatchlistState, MissingStrategyDependencyReturnsToPortfolioScope)
   state.add_asset(Asset{"Asset"});
   const auto asset = state.get_asset_handles().front();
   const auto watchlist = *state.add_watchlist(Watchlist{"List", {asset}});
-  const auto main = add_ready_strategy(state, "Main");
-  const auto failsafe = add_ready_strategy(state, "Failsafe");
-  const auto system = *state.add_system(System{"System", watchlist, {}, main, {{failsafe}}});
-  const auto portfolio = *state.add_portfolio(Portfolio{"Portfolio", 1'000.0, {}, {}, 10, 10, {}, {system}});
+  const auto main = add_strategy(state, "Main");
+  const auto alternate = add_strategy(state, "Alternate");
+  const auto system = *state.add_system(System{"System",
+                                               watchlist,
+                                               add_profile(state),
+                                               {},
+                                               StrategySetup{main},
+                                               {{StrategySetup{alternate}}}});
+  const auto portfolio = *state.add_portfolio(
+   Portfolio{"Portfolio", 1'000.0, {}, {}, 10, 10, {}, {system}});
   const auto selected = pludux::apps::PortfolioStrategyKey{{system, asset}, 1};
   ASSERT_TRUE(state.select_portfolio_strategy(portfolio, selected));
-  ASSERT_TRUE(state.remove_strategy(failsafe));
+  ASSERT_TRUE(state.remove_strategy(alternate));
   EXPECT_FALSE(state.selected_portfolio_strategy());
   EXPECT_FALSE(state.select_portfolio_strategy(portfolio, selected));
+}
+
+TEST(WatchlistState, DeletingSharedProfileDisablesBothSetupsUntilReassigned)
+{
+  auto state = ApplicationState{};
+  state.add_asset(Asset{"Asset"});
+  const auto asset = state.get_asset_handles().front();
+  const auto watchlist = *state.add_watchlist(Watchlist{"List", {asset}});
+  const auto strategy = add_strategy(state);
+  const auto profile = add_profile(state);
+  const auto system = *state.add_system(System{"Turtle",
+                                               watchlist,
+                                               profile,
+                                               {},
+                                               StrategySetup{strategy},
+                                               {{StrategySetup{strategy}}}});
+  const auto portfolio = *state.add_portfolio(
+   Portfolio{"Portfolio", 1000, {}, {}, 10, 10, {}, {system}});
+  const auto main = pludux::apps::PortfolioStrategyKey{{system, asset}, 0};
+  const auto alternate = pludux::apps::PortfolioStrategyKey{{system, asset}, 1};
+  ASSERT_TRUE(state.is_system_ready(state.get_system(system)));
+  ASSERT_TRUE(state.select_portfolio_strategy(portfolio, alternate));
+
+  ASSERT_TRUE(state.remove_profile(profile));
+  EXPECT_EQ(state.get_system(system).profile_handle(), profile);
+  EXPECT_FALSE(state.is_system_ready(state.get_system(system)));
+  EXPECT_FALSE(state.selected_portfolio_strategy());
+  EXPECT_FALSE(state.select_portfolio_strategy(portfolio, main));
+  EXPECT_FALSE(state.select_portfolio_strategy(portfolio, alternate));
+
+  auto edited = state.get_system(system);
+  edited.profile_handle(add_profile(state));
+  ASSERT_TRUE(state.update_system(system, std::move(edited)));
+  EXPECT_TRUE(state.is_system_ready(state.get_system(system)));
+  EXPECT_TRUE(state.select_portfolio_strategy(portfolio, main));
+  EXPECT_TRUE(state.select_portfolio_strategy(portfolio, alternate));
 }
 
 TEST(WatchlistState, PersistsWatchlistStoreAndReusableReferences)
@@ -365,8 +537,9 @@ TEST(WatchlistState, PersistsWatchlistStoreAndReusableReferences)
   state.add_asset(Asset{"BTC"});
   const auto asset = state.get_asset_handles().front();
   const auto watchlist = *state.add_watchlist(Watchlist{"Crypto", {asset}});
-  const auto strategy = add_ready_strategy(state, "Momentum");
-  const auto system = *state.add_system(System{"Trend", watchlist, {}, strategy});
+  const auto strategy = add_strategy(state, "Momentum");
+  const auto system = *state.add_system(
+   System{"Trend", watchlist, add_profile(state), {}, StrategySetup{strategy}});
   state.select_system(system);
   auto stream = std::stringstream{};
   pludux::apps::save_application_state_json(stream, state);
@@ -380,9 +553,50 @@ TEST(WatchlistState, PersistsWatchlistStoreAndReusableReferences)
   ASSERT_EQ(loaded.get_watchlist_handles().size(), 1U);
   EXPECT_EQ(loaded.get_watchlist(loaded.get_watchlist_handles().front()).name(), "Crypto");
   EXPECT_EQ(loaded.get_system(loaded.get_system_handles().front()).name(), "Trend");
-  EXPECT_EQ(loaded.get_system(loaded.get_system_handles().front()).main_strategy_handle(),
+  EXPECT_EQ(loaded.get_system(loaded.get_system_handles().front()).main_setup().strategy_handle(),
             loaded.get_strategy_handles().front());
   EXPECT_EQ(loaded.selected_system_handle(), loaded.get_system_handles().front());
+}
+
+TEST(WatchlistState, PersistsDatedEventsAndMissingOpenFromCsv)
+{
+  auto state = ApplicationState{};
+  state.add_asset(Asset{"Initial"});
+  pludux::apps::LoadAssetCsvAction{
+   "Joining.csv",
+   "Date,Open,High,Low,Close,Volume\n100,NaN,112,95,109,1000\n"}(state);
+  const auto handles = state.get_asset_handles();
+  ASSERT_EQ(handles.size(), 2U);
+  const auto events = std::vector<WatchlistEvent>{
+   {100.0, handles[0], WatchlistEventAction::Remove},
+   {100.0, handles[1], WatchlistEventAction::Add}};
+  const auto watchlist =
+   *state.add_watchlist(Watchlist{"Dated", {handles[0]}, events});
+  const auto system =
+   *state.add_system(System{"System",
+                            watchlist,
+                            add_profile(state),
+                            {},
+                            StrategySetup{add_strategy(state)}});
+  auto stream = std::stringstream{};
+  pludux::apps::save_application_state_json(stream, state);
+
+  auto loaded = pludux::apps::load_application_state_json(stream);
+
+  EXPECT_EQ(loaded.get_watchlist(watchlist).events(), events);
+  ASSERT_EQ(loaded.get_asset(handles[1]).size(), 1U);
+  const auto& fields = loaded.get_asset(handles[1]).history().field_data();
+  EXPECT_TRUE(std::isnan(fields.at("Open")[0]));
+  EXPECT_DOUBLE_EQ(fields.at("Close")[0], 109.0);
+  const auto portfolio =
+   Portfolio{"Portfolio", 1'000, {}, {}, 10, 10, {}, {system}};
+  EXPECT_EQ(loaded.expanded_system_strategies(portfolio),
+            (std::vector<pludux::apps::PortfolioStrategyKey>{
+             {{system, handles[0]}, 0}, {{system, handles[1]}, 0}}));
+  EXPECT_TRUE(loaded.is_system_ready(loaded.get_system(system)));
+  ASSERT_TRUE(loaded.remove_asset(handles[1]));
+  EXPECT_FALSE(loaded.is_system_ready(loaded.get_system(system)));
+  EXPECT_EQ(loaded.get_watchlist(watchlist).events(), events);
 }
 
 } // namespace

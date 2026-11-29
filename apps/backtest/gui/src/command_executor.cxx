@@ -12,6 +12,7 @@ module;
 
 export module pludux.apps.backtest.command_executor;
 
+import pludux.backtest;
 import pludux.apps.backtest.application_state;
 import pludux.apps.backtest.state_diff;
 
@@ -46,6 +47,7 @@ using CommandVariant = std::variant<EditCommand,
 enum class ExecutionEffect {
   None,
   ViewChanged,
+  CallsChanged,
   DocumentChanged,
   ApplicationReplaced
 };
@@ -57,7 +59,8 @@ public:
   auto execute(this CommandExecutor& self, ApplicationState& app_state)
    -> ExecutionEffect
   {
-    auto effect = ExecutionEffect::None;
+    self.affected_call_portfolios_.clear();
+    self.last_effect_ = ExecutionEffect::None;
     while(!self.pending_commands_.empty()) {
       auto command = std::move(self.pending_commands_.front());
       self.pending_commands_.pop_front();
@@ -66,14 +69,25 @@ public:
          return self.visit_command(std::forward<TCommand>(value), app_state);
        },
        std::move(command));
-      effect = std::max(effect, command_effect);
+      self.last_effect_ = std::max(self.last_effect_, command_effect);
     }
-    return effect;
+    return self.last_effect_;
+  }
+
+  ExecutionEffect last_effect() const noexcept
+  {
+    return last_effect_;
   }
 
   void push(this CommandExecutor& self, CommandVariant command)
   {
     self.pending_commands_.push_back(std::move(command));
+  }
+
+  auto affected_call_portfolios() const noexcept
+   -> const std::vector<backtest::PortfolioStoreHandle>&
+  {
+    return affected_call_portfolios_;
   }
 
   auto can_undo(this const CommandExecutor& self) noexcept -> bool
@@ -121,6 +135,18 @@ private:
   std::vector<HistoryEntry> undo_stack_;
   std::vector<HistoryEntry> redo_stack_;
   bool can_coalesce_{};
+  ExecutionEffect last_effect_{ExecutionEffect::None};
+  std::vector<backtest::PortfolioStoreHandle> affected_call_portfolios_;
+
+  void record_affected_call_portfolios(
+   const std::vector<backtest::PortfolioStoreHandle>& affected)
+  {
+    for(const auto portfolio : affected) {
+      if(std::ranges::find(affected_call_portfolios_, portfolio) ==
+         affected_call_portfolios_.end())
+        affected_call_portfolios_.push_back(portfolio);
+    }
+  }
 
   static void push_bounded(std::vector<HistoryEntry>& stack, HistoryEntry entry)
   {
@@ -145,14 +171,25 @@ private:
     const auto document_changed = !inverse.empty(candidate);
     const auto view_changed = candidate.view_state() != app_state.view_state();
 
-    if(document_changed) {
+    const auto calls_changed = inverse.only_calls_changed(candidate);
+    if(document_changed && !calls_changed) {
       // Application replaces its runners for every document edit.  Include
       // result invalidation in this same candidate transaction so a fresh
       // runner can never resume a partial result from the previous snapshot.
       candidate.reset_all_portfolios();
       inverse = create_state_diff(candidate, app_state);
     }
-    app_state = std::move(candidate);
+    // Existing runners hold references to Asset, Market, and Broker objects.
+    // A Calls-only or view-only edit keeps those objects in place.
+    if(calls_changed)
+      self.record_affected_call_portfolios(app_state.apply_call_resources(
+       candidate.document_state().call_handles(),
+       candidate.store().descriptor().call_resolver(),
+       candidate.store().arena().calls()));
+    else if(document_changed)
+      app_state = std::move(candidate);
+    if(view_changed && (!document_changed || calls_changed))
+      app_state.view_state(candidate.view_state());
 
     if(!document_changed) {
       self.end_coalescing();
@@ -171,7 +208,8 @@ private:
     }
     self.redo_stack_.clear();
     self.can_coalesce_ = self.undo_stack_.back().merge_key.has_value();
-    return ExecutionEffect::DocumentChanged;
+    return calls_changed ? ExecutionEffect::CallsChanged
+                         : ExecutionEffect::DocumentChanged;
   }
 
   auto visit_command(this CommandExecutor& self,
@@ -223,13 +261,19 @@ private:
     }
 
     const auto previous = app_state;
-    app_state = std::get<StateDiff>(entry.state).apply(previous);
+    const auto& patch = std::get<StateDiff>(entry.state);
+    const auto calls_changed = patch.only_calls_changed(previous);
+    if(calls_changed)
+      self.record_affected_call_portfolios(patch.apply_calls(app_state));
+    else
+      app_state = patch.apply(previous);
     auto inverse = create_state_diff(app_state, previous);
     push_bounded(self.redo_stack_,
                  HistoryEntry{std::move(entry.label),
                               std::move(inverse),
                               std::nullopt});
-    return ExecutionEffect::DocumentChanged;
+    return calls_changed ? ExecutionEffect::CallsChanged
+                         : ExecutionEffect::DocumentChanged;
   }
 
   auto visit_command(this CommandExecutor& self,
@@ -254,13 +298,19 @@ private:
     }
 
     const auto previous = app_state;
-    app_state = std::get<StateDiff>(entry.state).apply(previous);
+    const auto& patch = std::get<StateDiff>(entry.state);
+    const auto calls_changed = patch.only_calls_changed(previous);
+    if(calls_changed)
+      self.record_affected_call_portfolios(patch.apply_calls(app_state));
+    else
+      app_state = patch.apply(previous);
     auto inverse = create_state_diff(app_state, previous);
     push_bounded(self.undo_stack_,
                  HistoryEntry{std::move(entry.label),
                               std::move(inverse),
                               std::nullopt});
-    return ExecutionEffect::DocumentChanged;
+    return calls_changed ? ExecutionEffect::CallsChanged
+                         : ExecutionEffect::DocumentChanged;
   }
 };
 

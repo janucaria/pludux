@@ -1,10 +1,13 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
+
 #include <jsoncons/json.hpp>
 
 #include <exception>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -25,13 +28,25 @@ using pludux::apps::RedoCommand;
 using pludux::apps::ReplaceApplicationCommand;
 using pludux::apps::UndoCommand;
 using pludux::apps::ViewCommand;
+using pludux::backtest::Call;
+using pludux::backtest::CallRecords;
+using pludux::backtest::IntrabarPath;
 using pludux::backtest::Portfolio;
 using pludux::backtest::PortfolioResults;
 using pludux::backtest::PortfolioTimeline;
+using pludux::backtest::StrategySetup;
+
+auto example_calls() -> CallRecords
+{
+  return {{1, "ABC", "buy", {{"SL1", 90}, {"SL2", 85}}},
+          {2, "XYZ", "sell", {{"SL1", 210}, {"SL2", NAN}}}};
+}
 
 auto add_strategy(ApplicationState& state, std::string name)
 {
-  state.add_strategy(pludux::backtest::Strategy{std::move(name)});
+  auto strategy = pludux::backtest::Strategy{};
+  strategy.name(std::move(name));
+  state.add_strategy(std::move(strategy));
   return state.get_strategy_handles().back();
 }
 
@@ -152,6 +167,41 @@ TEST(CommandHistory, UndoRestoresCachedPortfolioResults)
    state.get_portfolio_results(portfolio).timeline().row(0).capital, 42.0);
 }
 
+TEST(CommandHistory, IntrabarPathEditsInvalidateResultsAndSupportUndoRedo)
+{
+  auto state = ApplicationState{};
+  const auto handle = state.add_portfolio(Portfolio{});
+  ASSERT_TRUE(handle);
+  auto timeline = PortfolioTimeline{};
+  timeline.append({.timestamp = 1, .capital = 42.0});
+  ASSERT_TRUE(state.update_portfolio_results(
+   *handle, PortfolioResults{std::move(timeline), {}}));
+
+  auto executor = CommandExecutor{};
+  executor.push(EditCommand{"Set Intrabar Path",
+                            [handle = *handle](auto& candidate) {
+                              auto portfolio = candidate.get_portfolio(handle);
+                              portfolio.intrabar_path(IntrabarPath::HighFirst);
+                              ASSERT_TRUE(candidate.update_portfolio(
+                               handle, std::move(portfolio)));
+                            },
+                            std::nullopt});
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::DocumentChanged);
+  EXPECT_EQ(state.get_portfolio(*handle).intrabar_path(),
+            IntrabarPath::HighFirst);
+  EXPECT_TRUE(state.get_portfolio_results(*handle).timeline().empty());
+
+  executor.push(UndoCommand{});
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::DocumentChanged);
+  EXPECT_EQ(state.get_portfolio(*handle).intrabar_path(),
+            IntrabarPath::CandleDirection);
+
+  executor.push(RedoCommand{});
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::DocumentChanged);
+  EXPECT_EQ(state.get_portfolio(*handle).intrabar_path(),
+            IntrabarPath::HighFirst);
+}
+
 TEST(CommandHistory, ExplicitMergeKeyCoalescesAdjacentEdits)
 {
   auto state = ApplicationState{};
@@ -253,18 +303,18 @@ TEST(CommandHistory, ApplicationReplacementIsUndoableAndRedoable)
 TEST(CommandHistory, StrategyEditsInvalidateDependentPortfolioResults)
 {
   auto state = pludux::apps::ApplicationState{};
-  state.add_model(pludux::backtest::Model{});
+  state.add_strategy(pludux::backtest::Strategy{});
   state.add_profile(pludux::backtest::Profile{});
   state.add_asset(pludux::backtest::Asset{"Asset"});
   const auto watchlist = *state.add_watchlist(
    pludux::backtest::Watchlist{"List", {state.get_asset_handles().front()}});
-  state.add_strategy(
-   pludux::backtest::Strategy{"Original",
-                              state.get_model_handles().front(),
-                              state.get_profile_handles().front()});
   const auto strategy = state.get_strategy_handles().front();
   const auto system = *state.add_system(
-   pludux::backtest::System{"System", watchlist, {}, strategy});
+   pludux::backtest::System{"System",
+                            watchlist,
+                            state.get_profile_handles().front(),
+                            {},
+                            StrategySetup{strategy}});
   const auto portfolio = *state.add_portfolio(pludux::backtest::Portfolio{
    "Portfolio", 1'000.0, {}, {}, 10, 10, {}, {system}});
   auto timeline = pludux::backtest::PortfolioTimeline{};
@@ -311,7 +361,212 @@ TEST(CommandHistory, UnrelatedEditClearsPartialResultsBeforeRunnerReplacement)
             pludux::backtest::PortfolioResults{});
 }
 
-TEST(CommandHistory, ModelInputSynchronizationIsUndoable)
+TEST(CommandHistory, ReplacingCallOnlyInvalidatesPortfoliosThatSelectIt)
+{
+  auto state = ApplicationState{};
+  const auto original = example_calls();
+  const auto selected = *state.add_call(Call{"Technical", original});
+  const auto other = *state.add_call(Call{"Research", original});
+  state.add_asset(pludux::backtest::Asset{"Keep alive"});
+  const auto asset = state.get_asset_handles().front();
+  const auto* stored_asset = &state.get_asset(asset);
+  auto system = pludux::backtest::System{};
+  system.call_handle(selected);
+  const auto using_calls = *state.add_system(system);
+  const auto also_using_calls = *state.add_system(system);
+  system.call_handle(other);
+  const auto using_other_call = *state.add_system(system);
+  const auto without_calls = *state.add_system(pludux::backtest::System{});
+  const auto dependent = *state.add_portfolio(Portfolio{
+   "Dependent", 1'000.0, {}, {}, 10, 10, {}, {using_calls, also_using_calls}});
+  const auto unrelated =
+   *state.add_portfolio(Portfolio{"Unrelated",
+                                  1'000.0,
+                                  {},
+                                  {},
+                                  10,
+                                  10,
+                                  {},
+                                  {using_other_call, without_calls}});
+  auto timeline = PortfolioTimeline{};
+  timeline.append({.timestamp = 1, .capital = 42.0});
+  const auto results = PortfolioResults{timeline, {}};
+  ASSERT_TRUE(state.update_portfolio_results(dependent, results));
+  ASSERT_TRUE(state.update_portfolio_results(unrelated, results));
+
+  auto executor = CommandExecutor{};
+  executor.push(EditCommand{"Import identical Calls",
+                            [original, selected](auto& candidate) {
+                              EXPECT_FALSE(candidate.update_call(
+                               selected, Call{"Technical", original}));
+                            },
+                            std::nullopt});
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::None);
+  EXPECT_EQ(executor.undo_size(), 0U);
+  EXPECT_EQ(state.get_portfolio_results(dependent), results);
+  EXPECT_EQ(&state.get_asset(asset), stored_asset);
+
+  auto replacement = CallRecords{original.front()};
+  replacement.front().fields["SL1"] = 93;
+  executor.push(EditCommand{"Replace Calls",
+                            [replacement, selected](auto& candidate) {
+                              EXPECT_TRUE(candidate.update_call(
+                               selected, Call{"Technical", replacement}));
+                            },
+                            std::nullopt});
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::CallsChanged);
+  EXPECT_EQ(executor.affected_call_portfolios(), (std::vector{dependent}));
+  EXPECT_EQ(state.get_call_if_present(selected)->records(), replacement);
+  EXPECT_EQ(&state.get_asset(asset), stored_asset);
+  EXPECT_TRUE(state.get_portfolio_results(dependent).timeline().empty());
+  EXPECT_EQ(state.get_portfolio_results(unrelated), results);
+
+  executor.push(UndoCommand{});
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::CallsChanged);
+  EXPECT_EQ(executor.affected_call_portfolios(), (std::vector{dependent}));
+  EXPECT_EQ(state.get_call_if_present(selected)->records(), original);
+  EXPECT_EQ(&state.get_asset(asset), stored_asset);
+  EXPECT_TRUE(state.get_portfolio_results(dependent).timeline().empty());
+  EXPECT_EQ(state.get_portfolio_results(unrelated), results);
+
+  executor.push(RedoCommand{});
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::CallsChanged);
+  EXPECT_EQ(executor.affected_call_portfolios(), (std::vector{dependent}));
+  EXPECT_EQ(state.get_call_if_present(selected)->records(), replacement);
+  EXPECT_EQ(state.get_portfolio_results(unrelated), results);
+  EXPECT_EQ(state.get_system(using_calls).call_handle(), selected);
+  EXPECT_EQ(state.get_call_if_present(other)->records(), original);
+
+  executor.push(EditCommand{"Replace Technical",
+                            [selected, original](auto& candidate) {
+                              ASSERT_TRUE(candidate.update_call(
+                               selected, Call{"Technical", original}));
+                            },
+                            {}});
+  executor.push(EditCommand{"Replace Research",
+                            [other, replacement](auto& candidate) {
+                              ASSERT_TRUE(candidate.update_call(
+                               other, Call{"Research", replacement}));
+                            },
+                            {}});
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::CallsChanged);
+  EXPECT_EQ(executor.affected_call_portfolios(),
+            (std::vector{dependent, unrelated}));
+  EXPECT_EQ(&state.get_asset(asset), stored_asset);
+
+  executor.push(EditCommand{"Restore Research",
+                            [other, original](auto& candidate) {
+                              ASSERT_TRUE(candidate.update_call(
+                               other, Call{"Research", original}));
+                            },
+                            {}});
+  executor.push(
+   EditCommand{"Failed edit",
+               [](auto&) { throw std::invalid_argument{"Invalid edit"}; },
+               {}});
+  EXPECT_THROW(executor.execute(state), std::invalid_argument);
+  EXPECT_EQ(executor.last_effect(), ExecutionEffect::CallsChanged);
+  EXPECT_EQ(executor.affected_call_portfolios(), (std::vector{unrelated}));
+  EXPECT_EQ(state.get_call_if_present(other)->records(), original);
+}
+
+TEST(CommandHistory, AddingRemovingAndRestoringAnUnusedCallPreservesRunners)
+{
+  auto state = ApplicationState{};
+  const auto selected = *state.add_call(Call{"Selected", example_calls()});
+  auto system = pludux::backtest::System{};
+  system.call_handle(selected);
+  const auto system_handle = *state.add_system(std::move(system));
+  const auto portfolio = *state.add_portfolio(
+   Portfolio{"Portfolio", 1000, {}, {}, 10, 10, {}, {system_handle}});
+  auto timeline = PortfolioTimeline{};
+  timeline.append({.timestamp = 1, .capital = 42.0});
+  const auto results = PortfolioResults{timeline, {}};
+  ASSERT_TRUE(state.update_portfolio_results(portfolio, results));
+  EXPECT_FALSE(state.remove_call(selected));
+
+  auto executor = CommandExecutor{};
+  executor.push(EditCommand{
+   "Add Call",
+   [](auto& candidate) { ASSERT_TRUE(candidate.add_call(Call{"Unused", {}})); },
+   {}});
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::CallsChanged);
+  EXPECT_TRUE(executor.affected_call_portfolios().empty());
+  const auto unused = state.get_call_handles().back();
+
+  executor.push(EditCommand{
+   "Delete Call",
+   [unused](auto& candidate) { ASSERT_TRUE(candidate.remove_call(unused)); },
+   {}});
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::CallsChanged);
+  EXPECT_TRUE(executor.affected_call_portfolios().empty());
+  EXPECT_FALSE(state.get_call_if_present(unused));
+  executor.push(UndoCommand{});
+  EXPECT_EQ(executor.execute(state), ExecutionEffect::CallsChanged);
+  ASSERT_TRUE(state.get_call_if_present(unused));
+  EXPECT_EQ(state.get_call_if_present(unused)->name(), "Unused");
+  EXPECT_EQ(state.get_portfolio_results(portfolio), results);
+  EXPECT_EQ(state.get_system(system_handle).call_handle(), selected);
+}
+
+TEST(ApplicationStateCalls, UsesPerTagMappingAndRefreshesTheWatchlist)
+{
+  using namespace pludux::backtest;
+  auto state = ApplicationState{};
+  state.add_profile(Profile{});
+  state.add_asset(Asset{"ABC"});
+  const auto watchlist =
+   *state.add_watchlist(Watchlist{"Desk", {state.get_asset_handles().front()}});
+  auto series = pludux::OrderedNamedRegistry<StrategyNode>{};
+  series.set("stop", CallNode{"buy", "stop"});
+  auto position = Strategy::Position{};
+  position.entry(
+   Strategy::Entry{CallMatchesNode{"buy"}, pludux::OpenNode{}, 0});
+  state.add_strategy(Strategy{"Strat", series, position, {}, {}});
+  const auto strategy = state.get_strategy_handles().front();
+  auto setup = StrategySetup{strategy};
+  setup.call_mappings()["buy"]["stop"] = "SL1";
+  const auto technical = *state.add_call(Call{"Technical", example_calls()});
+  auto research_records = example_calls();
+  research_records.front().fields["SL1"] = 73;
+  const auto research = *state.add_call(Call{"Research", research_records});
+  auto system =
+   System{"Desk", watchlist, state.get_profile_handles().front(), {}, setup};
+  EXPECT_FALSE(state.compiled_calls(system));
+  system.call_handle(technical);
+  EXPECT_TRUE(state.is_system_ready(system));
+  EXPECT_EQ(state.compiled_calls(system)->outside_watchlist,
+            (std::vector<std::size_t>{2}));
+  EXPECT_DOUBLE_EQ(
+   state.compiled_calls(system)->values[0][0].at(1).at("buy").fields.at("stop"),
+   90);
+
+  system.call_handle(research);
+  EXPECT_DOUBLE_EQ(
+   state.compiled_calls(system)->values[0][0].at(1).at("buy").fields.at("stop"),
+   73);
+  system.call_handle(technical);
+  auto changed = example_calls();
+  changed.front().fields.erase("SL1");
+  EXPECT_TRUE(state.update_call(technical, Call{"Technical", changed}));
+  EXPECT_TRUE(state.is_system_ready(system));
+  EXPECT_FALSE(
+   state.compiled_calls(system)->values[0][0].at(1).at("buy").fields.contains(
+    "stop"));
+  state.add_asset(Asset{"XYZ"});
+  ASSERT_TRUE(state.update_watchlist(
+   watchlist, Watchlist{"Desk", {state.get_asset_handles().back()}}));
+  EXPECT_EQ(state.compiled_calls(system)->outside_watchlist,
+            (std::vector<std::size_t>{1}));
+  series.set("target", CallNode{"sell", "target"});
+  ASSERT_TRUE(state.update_strategy(
+   strategy, Strategy{"Strat", series, position, {}, {}}));
+  EXPECT_FALSE(state.is_system_ready(system));
+  system.main_setup().call_mappings()["sell"]["target"] = "SL2";
+  EXPECT_TRUE(state.is_system_ready(system));
+}
+
+TEST(CommandHistory, StrategyInputSynchronizationIsUndoable)
 {
   auto original_series = pludux::OrderedNamedRegistry<
    pludux::ErasedNode<pludux::backtest::BacktestMethodContext>>{};
@@ -320,55 +575,71 @@ TEST(CommandHistory, ModelInputSynchronizationIsUndoable)
    pludux::NumericInputNode{
     "Original", pludux::NumericInputNode::ValueRepresentation::Decimal, 2.5});
   auto state = pludux::apps::ApplicationState{};
-  state.add_model(
-   pludux::backtest::Model{"Model", std::move(original_series), {}, {}, {}});
-  const auto model = state.get_model_handles().front();
+  state.add_strategy(pludux::backtest::Strategy{
+   "Strategy", std::move(original_series), {}, {}, {}});
+  const auto strategy = state.get_strategy_handles().front();
   state.add_profile(pludux::backtest::Profile{});
-  auto strategy = pludux::backtest::Strategy{};
-  pludux::backtest::assign_strategy_model(
-   strategy, model, state.get_model(model));
-  auto inputs = strategy.inputs();
+  auto setup = StrategySetup{};
+  pludux::backtest::assign_setup_strategy(
+   setup, strategy, state.get_strategy(strategy));
+  auto inputs = setup.inputs();
   inputs.front().value(99.0);
-  strategy.inputs(std::move(inputs));
-  state.add_strategy(std::move(strategy));
-  const auto strategy_handle = state.get_strategy_handles().front();
+  setup.inputs(std::move(inputs));
+  auto alternate = setup;
+  inputs = alternate.inputs();
+  inputs.front().value(55.0);
+  alternate.inputs(std::move(inputs));
+  const auto system = *state.add_system(pludux::backtest::System{
+   "Turtle", {}, state.get_profile_handles().front(), {}, setup, {{alternate}}});
 
   auto executor = pludux::apps::CommandExecutor{};
   executor.push(pludux::apps::EditCommand{
-   "Remove Model Input",
-   [model](auto& candidate) {
-     ASSERT_TRUE(candidate.update_model(
-      model, pludux::backtest::Model{"Model", {}, {}, {}, {}}));
+   "Remove Strategy Input",
+   [strategy](auto& candidate) {
+     ASSERT_TRUE(candidate.update_strategy(
+      strategy, pludux::backtest::Strategy{"Strategy", {}, {}, {}, {}}));
    },
    std::nullopt});
   EXPECT_EQ(executor.execute(state),
             pludux::apps::ExecutionEffect::DocumentChanged);
-  EXPECT_TRUE(state.get_strategy(strategy_handle).inputs().empty());
+  EXPECT_TRUE(state.get_system(system).main_setup().inputs().empty());
+  EXPECT_TRUE(state.get_system(system).strategy_setup(1).inputs().empty());
 
   executor.push(pludux::apps::UndoCommand{});
   EXPECT_EQ(executor.execute(state),
             pludux::apps::ExecutionEffect::DocumentChanged);
-  ASSERT_EQ(state.get_strategy(strategy_handle).inputs().size(), 1U);
-  EXPECT_EQ(state.get_strategy(strategy_handle).inputs().front().label(),
+  ASSERT_EQ(state.get_system(system).main_setup().inputs().size(), 1U);
+  EXPECT_EQ(state.get_system(system).main_setup().inputs().front().label(),
             "Original");
-  EXPECT_DOUBLE_EQ(state.get_strategy(strategy_handle).inputs().front().value(),
-                   99.0);
+  EXPECT_DOUBLE_EQ(
+   state.get_system(system).main_setup().inputs().front().value(), 99.0);
+  ASSERT_EQ(state.get_system(system).strategy_setup(1).inputs().size(), 1U);
+  EXPECT_DOUBLE_EQ(
+   state.get_system(system).strategy_setup(1).inputs().front().value(), 55.0);
   EXPECT_EQ(
-   pludux::backtest::collect_model_inputs(state.get_model(model)).size(), 1U);
+   pludux::backtest::collect_strategy_inputs(state.get_strategy(strategy))
+    .size(),
+   1U);
 
   executor.push(pludux::apps::RedoCommand{});
   EXPECT_EQ(executor.execute(state),
             pludux::apps::ExecutionEffect::DocumentChanged);
-  EXPECT_TRUE(state.get_strategy(strategy_handle).inputs().empty());
+  EXPECT_TRUE(state.get_system(system).main_setup().inputs().empty());
+  EXPECT_TRUE(state.get_system(system).strategy_setup(1).inputs().empty());
 }
 
 TEST(ApplicationStateSerialization, RoundTripsStoredStrategyReferences)
 {
   auto state = pludux::apps::ApplicationState{};
-  state.add_strategy(pludux::backtest::Strategy{"Stored"});
+  add_strategy(state, "Stored");
   const auto strategy = state.get_strategy_handles().front();
-  ASSERT_TRUE(state.add_system(
-   pludux::backtest::System{"System", {}, {}, strategy, {{strategy}}}));
+  ASSERT_TRUE(
+   state.add_system(pludux::backtest::System{"System",
+                                             {},
+                                             {},
+                                             {},
+                                             StrategySetup{strategy},
+                                             {{StrategySetup{strategy}}}}));
   auto json = std::stringstream{};
   pludux::apps::save_application_state_json(json, state);
   EXPECT_NE(json.str().find("\"strategies\""), std::string::npos);
@@ -377,14 +648,15 @@ TEST(ApplicationStateSerialization, RoundTripsStoredStrategyReferences)
   const auto loaded = pludux::apps::load_application_state_json(json);
   ASSERT_EQ(loaded.get_strategy_handles().size(), 1U);
   const auto& system = loaded.get_system(loaded.get_system_handles().front());
-  EXPECT_EQ(system.main_strategy_handle(), strategy);
-  EXPECT_EQ(system.failsafe_strategies().front().strategy_handle(), strategy);
+  EXPECT_EQ(system.main_setup().strategy_handle(), strategy);
+  EXPECT_EQ(system.alternate_strategies().front().setup().strategy_handle(),
+            strategy);
 }
 
 TEST(ApplicationStateSerialization, RoundTripsStandaloneStrategySelection)
 {
   auto state = pludux::apps::ApplicationState{};
-  state.add_strategy(pludux::backtest::Strategy{"Selected"});
+  add_strategy(state, "Selected");
   const auto strategy = state.get_strategy_handles().front();
   state.select_strategy(strategy);
 
@@ -394,6 +666,111 @@ TEST(ApplicationStateSerialization, RoundTripsStandaloneStrategySelection)
   EXPECT_NE(json.str().find("\"selectedStrategyHandle\""), std::string::npos);
   const auto loaded = pludux::apps::load_application_state_json(json);
   EXPECT_EQ(loaded.selected_strategy_handle(), strategy);
+}
+
+TEST(ApplicationStateSerialization, RoundTripsCallsAndTaggedSetupMappings)
+{
+  auto state = ApplicationState{};
+  auto calls = example_calls();
+  const auto precise = 0.12345678912345678;
+  calls.front().fields["SL1"] = precise;
+  calls.front().tag.clear();
+  const auto call = *state.add_call(Call{"Technical", calls});
+  const auto other = *state.add_call(Call{"Research", example_calls()});
+  auto series = pludux::OrderedNamedRegistry<pludux::backtest::StrategyNode>{};
+  series.set("call stop", pludux::backtest::CallNode{"", "stop"});
+  state.add_strategy(
+   pludux::backtest::Strategy{"Calls", std::move(series), {}, {}, {}});
+  const auto strategy = state.get_strategy_handles().front();
+  auto main_setup = StrategySetup{strategy};
+  auto alternate_setup = StrategySetup{strategy};
+  main_setup.call_mappings()[""]["stop"] = "SL1";
+  alternate_setup.call_mappings()[""]["stop"] = "SL2";
+  ASSERT_TRUE(state.add_system(pludux::backtest::System{
+   "System", {}, {}, {}, main_setup, {{alternate_setup}}, call}));
+  auto json = std::stringstream{};
+  pludux::apps::save_application_state_json(json, state);
+  const auto document = jsoncons::ojson::parse(json.str());
+  EXPECT_TRUE(document.at("pludux")
+               .at("store")
+               .at("arena")
+               .at("callResources")
+               .at(0)
+               .at("records")
+               .at(1)
+               .at("fields")
+               .at("SL2")
+               .is_null());
+  const auto loaded = pludux::apps::load_application_state_json(json);
+  ASSERT_EQ(loaded.get_call_handles(), (std::vector{call, other}));
+  const auto* restored_call = loaded.get_call_if_present(call);
+  ASSERT_TRUE(restored_call);
+  EXPECT_EQ(restored_call->name(), "Technical");
+  EXPECT_EQ(restored_call->records(), calls);
+  EXPECT_EQ(restored_call->records().at(0).fields.at("SL1"), precise);
+  EXPECT_TRUE(std::isnan(restored_call->records().at(1).fields.at("SL2")));
+  EXPECT_EQ(loaded.get_call_if_present(other)->name(), "Research");
+  const auto& restored = loaded.get_system(loaded.get_system_handles().front());
+  EXPECT_EQ(restored.call_handle(), call);
+  EXPECT_EQ(restored.main_setup().call_mappings(), main_setup.call_mappings());
+  ASSERT_EQ(restored.alternate_strategies().size(), 1U);
+  EXPECT_EQ(restored.alternate_strategies().front().setup().call_mappings(),
+            alternate_setup.call_mappings());
+}
+
+TEST(ApplicationStateSerialization, OpensWorkspaceWithOldCallResources)
+{
+  auto state = ApplicationState{};
+  auto series = pludux::OrderedNamedRegistry<pludux::backtest::StrategyNode>{};
+  series.set("old stop", pludux::backtest::CallNode{"buy", "stop"});
+  state.add_strategy(
+   pludux::backtest::Strategy{"Keep me", std::move(series), {}, {}, {}});
+  const auto strategy = state.get_strategy_handles().front();
+  ASSERT_TRUE(state.add_system(pludux::backtest::System{}));
+  auto json = std::stringstream{};
+  pludux::apps::save_application_state_json(json, state);
+  auto legacy = jsoncons::ojson::parse(json.str());
+  auto& workspace = legacy.at("pludux");
+  auto& document = workspace.at("documentState");
+  document.erase("callResourceHandles");
+  document["calls"] = jsoncons::ojson::parse(
+   R"([{"asset":"ABC","datetime":1,"tag":"Buy","fields":{}}])");
+  workspace.at("store").at("descriptor").erase("callResourceResolver");
+  document["callHandles"] = jsoncons::ojson::array();
+  auto& arena = workspace.at("store").at("arena");
+  arena.erase("callResources");
+  arena["calls"] = jsoncons::ojson::parse(
+   R"([{"name":"Old Calls","headers":["Asset"],"rows":[["ABC"]]}])");
+  auto& old_call =
+   arena.at("strategies").at(0).at("config").at("series").at("old stop");
+  old_call["method"] = "OTHER.CALL";
+  old_call.at("params").erase("tag");
+  auto& system = arena.at("systems").at(0);
+  system.erase("call");
+  system["useCalls"] = true;
+  system["callTable"] =
+   jsoncons::ojson::parse(R"({"slotIndex":0,"generation":1})");
+  auto old_workspace = std::stringstream{legacy.to_string()};
+  const auto loaded = pludux::apps::load_application_state_json(old_workspace);
+  EXPECT_EQ(loaded.get_strategy(strategy).name(), "Keep me");
+  EXPECT_TRUE(loaded.get_call_handles().empty());
+  EXPECT_FALSE(loaded.get_system(loaded.get_system_handles().front())
+                .call_handle()
+                .valid());
+  auto resaved = std::stringstream{};
+  pludux::apps::save_application_state_json(resaved, loaded);
+  const auto updated = jsoncons::ojson::parse(resaved.str());
+  const auto& call = updated.at("pludux")
+                      .at("store")
+                      .at("arena")
+                      .at("strategies")
+                      .at(0)
+                      .at("config")
+                      .at("series")
+                      .at("old stop");
+  EXPECT_EQ(call.at("method").as<std::string>(), "CALL.FIELD");
+  EXPECT_EQ(call.at("params").at("tag").as<std::string>(), "");
+  EXPECT_EQ(call.at("params").at("field").as<std::string>(), "stop");
 }
 
 TEST(ApplicationStateSerialization, RoundTripsDocumentAndViewSeparately)
@@ -413,6 +790,117 @@ TEST(ApplicationStateSerialization, RoundTripsDocumentAndViewSeparately)
   EXPECT_EQ(loaded.selected_strategy_handle(),
             loaded.get_strategy_handles().front());
   EXPECT_EQ(loaded.imgui_ini_settings(), "layout-data");
+}
+
+TEST(ApplicationStateSerialization, WritesNullForUnsetOptionalHandles)
+{
+  auto state = ApplicationState{};
+  const auto system = state.add_system(pludux::backtest::System{});
+  const auto portfolio = state.add_portfolio(Portfolio{});
+  ASSERT_TRUE(system);
+  ASSERT_TRUE(portfolio);
+  auto stream = std::stringstream{};
+  pludux::apps::save_application_state_json(stream, state);
+
+  const auto saved = jsoncons::ojson::parse(stream.str());
+  const auto& workspace = saved.at("pludux");
+  const auto& view = workspace.at("viewState");
+  EXPECT_TRUE(view.at("selectedPortfolioHandle").is_null());
+  EXPECT_TRUE(view.at("selectedSystemHandle").is_null());
+  EXPECT_TRUE(view.at("selectedStrategyHandle").is_null());
+  const auto& arena = workspace.at("store").at("arena");
+  const auto& saved_system = arena.at("systems").at(0);
+  EXPECT_TRUE(saved_system.at("watchlist").is_null());
+  EXPECT_TRUE(saved_system.at("profile").is_null());
+  EXPECT_TRUE(saved_system.at("call").is_null());
+  EXPECT_TRUE(saved_system.at("mainSetup").at("strategy").is_null());
+  const auto& saved_portfolio = arena.at("portfolios").at(0);
+  EXPECT_TRUE(saved_portfolio.at("market").is_null());
+  EXPECT_TRUE(saved_portfolio.at("broker").is_null());
+
+  const auto loaded = pludux::apps::load_application_state_json(stream);
+  EXPECT_EQ(loaded.view_state(), pludux::apps::ViewState{});
+  EXPECT_EQ(loaded.get_system(*system), state.get_system(*system));
+  EXPECT_EQ(loaded.get_portfolio(*portfolio), state.get_portfolio(*portfolio));
+}
+
+TEST(ApplicationStateSerialization, PreservesExact64BitHandleGenerations)
+{
+  constexpr auto generation =
+   pludux::backtest::StoreGeneration{9'007'199'254'740'993};
+  auto state = ApplicationState{};
+  state.select_strategy(add_strategy(state, "Selected"));
+  auto stream = std::stringstream{};
+  pludux::apps::save_application_state_json(stream, state);
+  auto saved = jsoncons::ojson::parse(stream.str());
+  auto& workspace = saved.at("pludux");
+  workspace.at("viewState").at("selectedStrategyHandle")["generation"] =
+   generation;
+  workspace.at("documentState").at("strategyHandles").at(0)["generation"] =
+   generation;
+  workspace.at("store")
+   .at("descriptor")
+   .at("strategyStoreDataResolver")
+   .at("slots")
+   .at(0)["generation"] = generation;
+
+  auto input = std::stringstream{saved.to_string()};
+  const auto loaded = pludux::apps::load_application_state_json(input);
+  const auto expected = pludux::backtest::StrategyStoreHandle{0, generation};
+  EXPECT_EQ(loaded.selected_strategy_handle(), expected);
+  ASSERT_EQ(loaded.get_strategy_handles().size(), 1U);
+  EXPECT_EQ(loaded.get_strategy_handles().front(), expected);
+  ASSERT_NE(loaded.get_strategy_if_present(expected), nullptr);
+  EXPECT_EQ(loaded.get_strategy(expected).name(), "Selected");
+
+  auto output = std::stringstream{};
+  pludux::apps::save_application_state_json(output, loaded);
+  EXPECT_NE(output.str().find("\"generation\":9007199254740993"),
+            std::string::npos);
+}
+
+TEST(ApplicationStateSerialization, RejectsInvalidHandleAndArenaIndices)
+{
+  auto state = ApplicationState{};
+  state.select_strategy(add_strategy(state, "Selected"));
+  auto stream = std::stringstream{};
+  pludux::apps::save_application_state_json(stream, state);
+  const auto saved = jsoncons::ojson::parse(stream.str());
+  const auto expect_rejected = [](const jsoncons::ojson& json) {
+    auto input = std::stringstream{json.to_string()};
+    EXPECT_THROW(pludux::apps::load_application_state_json(input),
+                 std::exception);
+  };
+
+  for(const auto* value :
+      {"4294967295", "4294967296", "18446744073709551615"}) {
+    SCOPED_TRACE(value);
+    auto json = saved;
+    json.at("pludux")
+     .at("viewState")
+     .at("selectedStrategyHandle")["slotIndex"] = jsoncons::ojson::parse(value);
+    expect_rejected(json);
+  }
+
+  auto json = saved;
+  json.at("pludux").at("documentState").at("strategyHandles").at(0) =
+   jsoncons::ojson::null();
+  expect_rejected(json);
+
+  for(const auto* field : {"valueToSlotIndices", "freeSlotIndices"}) {
+    SCOPED_TRACE(field);
+    for(const auto* indices :
+        {"[-1]", "[0.5]", "[4294967295]", "[4294967296]"}) {
+      SCOPED_TRACE(indices);
+      json = saved;
+      json.at("pludux")
+       .at("store")
+       .at("descriptor")
+       .at("strategyStoreDataResolver")[field] =
+       jsoncons::ojson::parse(indices);
+      expect_rejected(json);
+    }
+  }
 }
 
 TEST(ApplicationStateSerialization, DefaultsAbsentViewStateAndIgnoresUnknownKeys)
@@ -475,7 +963,6 @@ TEST(ApplicationStateSerialization, RequiresWorkspaceBookkeeping)
                            "portfolios",
                            "assets",
                            "watchlists",
-                           "models",
                            "markets",
                            "brokers",
                            "profiles",
@@ -489,7 +976,6 @@ TEST(ApplicationStateSerialization, RequiresWorkspaceBookkeeping)
                            "systemHandles",
                            "assetHandles",
                            "watchlistHandles",
-                           "modelHandles",
                            "marketHandles",
                            "brokerHandles",
                            "profileHandles",
@@ -509,7 +995,7 @@ TEST(ApplicationStateSerialization, RejectsMalformedSuppliedDefaults)
   pludux::apps::save_application_state_json(stream, state);
   const auto saved = jsoncons::ojson::parse(stream.str());
   for(const auto* invalid :
-      {"null", "\"10\"", "2.5", "-1", "9007199254740993.0"}) {
+      {"null", "\"10\"", "2.5", "-1", "4294967296", "9007199254740993.0"}) {
     SCOPED_TRACE(invalid);
     auto json = saved;
     json.at("pludux")
@@ -584,15 +1070,14 @@ TEST(ApplicationStateSerialization, RoundTripsPortfolioStrategySelection)
   const auto asset = state.get_asset_handles().front();
   const auto watchlist =
    *state.add_watchlist(pludux::backtest::Watchlist{"List", {asset}});
-  state.add_model(pludux::backtest::Model{});
   state.add_profile(pludux::backtest::Profile{});
   const auto strategy = add_strategy(state, "Strategy");
-  auto value = state.get_strategy(strategy);
-  value.model_handle(state.get_model_handles().front());
-  value.profile_handle(state.get_profile_handles().front());
-  ASSERT_TRUE(state.update_strategy(strategy, std::move(value)));
   const auto system = *state.add_system(
-   pludux::backtest::System{"System", watchlist, {}, strategy});
+   pludux::backtest::System{"System",
+                            watchlist,
+                            state.get_profile_handles().front(),
+                            {},
+                            StrategySetup{strategy}});
   const auto portfolio = *state.add_portfolio(
    Portfolio{"Portfolio", 1'000.0, {}, {}, 10, 10, {}, {system}});
   const auto selected = pludux::apps::PortfolioStrategyKey{{system, asset}, 0};
@@ -635,26 +1120,28 @@ TEST(ApplicationStateSerialization, IgnoresLegacyPortfolioStrategySelections)
 
 TEST(ApplicationStateSerialization, RoundTripsOrderedSystemStrategies)
 {
+  using pludux::backtest::AlternateStrategyActivation;
+
   auto state = ApplicationState{};
-  state.add_strategy(pludux::backtest::Strategy{"Main"});
-  state.add_strategy(pludux::backtest::Strategy{"Failsafe"});
+  add_strategy(state, "Main");
+  add_strategy(state, "Alternate");
   const auto main = state.get_strategy_handles()[0];
-  const auto failsafe = state.get_strategy_handles()[1];
-  const auto performance = pludux::backtest::ModelPerformanceConfig{
-   pludux::backtest::ModelPerformanceHistoryPolicy{
-    pludux::backtest::ModelPerformanceHistoryMode::RollingWindow, 25, 0.99}};
+  const auto alternate = state.get_strategy_handles()[1];
+  const auto performance = pludux::backtest::StrategyPerformanceConfig{
+   pludux::backtest::StrategyPerformanceHistoryPolicy{
+    pludux::backtest::StrategyPerformanceHistoryMode::RollingWindow, 25, 0.99}};
   ASSERT_TRUE(state.add_system(
    pludux::backtest::System{"Ordered",
                             {},
+                            {},
                             performance,
-                            main,
-                            {{failsafe,
-                              pludux::backtest::FailsafeStrategyActivation::
-                               PreviousStrategyEntryFilteredPosition}}}));
+                            StrategySetup{main},
+                            {{StrategySetup{alternate},
+                              AlternateStrategyActivation::Failsafe}}}));
   auto stream = std::stringstream{};
   pludux::apps::save_application_state_json(stream, state);
   const auto json = stream.str();
-  EXPECT_NE(json.find("\"mainStrategy\""), std::string::npos);
+  EXPECT_NE(json.find("\"mainSetup\""), std::string::npos);
   EXPECT_NE(json.find("\"failsafeStrategies\""), std::string::npos);
   EXPECT_NE(json.find("PREVIOUS_STRATEGY_ENTRY_FILTERED_POSITION"),
             std::string::npos);
@@ -663,9 +1150,11 @@ TEST(ApplicationStateSerialization, RoundTripsOrderedSystemStrategies)
             std::string::npos);
   const auto loaded = pludux::apps::load_application_state_json(stream);
   const auto& system = loaded.get_system(loaded.get_system_handles().front());
-  EXPECT_EQ(system.main_strategy_handle(), main);
-  EXPECT_EQ(system.failsafe_strategies().front().strategy_handle(), failsafe);
-  EXPECT_EQ(system.model_performance(), performance);
+  EXPECT_EQ(system.main_setup().strategy_handle(), main);
+  EXPECT_EQ(system.alternate_strategies().front().setup().strategy_handle(), alternate);
+  EXPECT_EQ(system.alternate_strategies().front().activation(),
+            AlternateStrategyActivation::Failsafe);
+  EXPECT_EQ(system.strategy_performance(), performance);
 
   for(const auto& [canonical, legacy] :
       {std::pair{"DISTRIBUTION.BETA_BERNOULLI", "BETA_BERNOULLI"},
@@ -687,20 +1176,20 @@ TEST(ApplicationStateSerialization, DefaultsMissingSystemFields)
   auto stream = std::stringstream{};
   pludux::apps::save_application_state_json(stream, state);
   auto json = stream.str();
-  const auto key = json.find("\"mainStrategy\"");
+  const auto key = json.find("\"mainSetup\"");
   ASSERT_NE(key, std::string::npos);
   json.replace(
-   key, std::string{"\"mainStrategy\""}.size(), "\"removedMainStrategy\"");
+   key, std::string{"\"mainSetup\""}.size(), "\"removedMainSetup\"");
   auto input = std::stringstream{json};
   const auto loaded = pludux::apps::load_application_state_json(input);
   EXPECT_EQ(loaded.get_system(loaded.get_system_handles().front()),
             pludux::backtest::System{});
 }
 
-TEST(ApplicationStateSerialization, DefaultsFailsafeWithoutActivation)
+TEST(ApplicationStateSerialization, DefaultsAlternateWithoutActivation)
 {
   auto state = ApplicationState{};
-  ASSERT_TRUE(state.add_system(pludux::backtest::System{"", {}, {}, {}, {{}}}));
+  ASSERT_TRUE(state.add_system(pludux::backtest::System{"", {}, {}, {}, StrategySetup{}, {{}}}));
   auto stream = std::stringstream{};
   pludux::apps::save_application_state_json(stream, state);
   auto json = stream.str();
@@ -711,9 +1200,9 @@ TEST(ApplicationStateSerialization, DefaultsFailsafeWithoutActivation)
   auto input = std::stringstream{json};
   const auto loaded = pludux::apps::load_application_state_json(input);
   EXPECT_EQ(loaded.get_system(loaded.get_system_handles().front())
-             .failsafe_strategies()
+             .alternate_strategies()
              .front(),
-            pludux::backtest::SystemFailsafeStrategy{});
+            pludux::backtest::SystemAlternateStrategy{});
 }
 
 TEST(CommandHistory, StandaloneStrategyCrudAndReorderAreUndoable)
@@ -723,8 +1212,8 @@ TEST(CommandHistory, StandaloneStrategyCrudAndReorderAreUndoable)
   executor.push(pludux::apps::EditCommand{
    "Add Strategy",
    [](auto& candidate) {
-     candidate.add_strategy(pludux::backtest::Strategy{"First"});
-     candidate.add_strategy(pludux::backtest::Strategy{"Second"});
+     add_strategy(candidate, "First");
+     add_strategy(candidate, "Second");
    },
    std::nullopt});
   EXPECT_EQ(executor.execute(state),
@@ -784,6 +1273,65 @@ TEST(ApplicationStateSerialization, DefaultsMissingPortfolioLimits)
               Portfolio{}.maximum_open_trades());
     EXPECT_EQ(portfolio.maximum_combined_layers(),
               Portfolio{}.maximum_combined_layers());
+  }
+}
+
+TEST(ApplicationStateSerialization, RoundTripsPortfolioIntrabarPath)
+{
+  auto state = ApplicationState{};
+  auto portfolio = Portfolio{};
+  portfolio.intrabar_path(IntrabarPath::LowFirst);
+  const auto handle = state.add_portfolio(portfolio);
+  ASSERT_TRUE(handle);
+
+  auto stream = std::stringstream{};
+  pludux::apps::save_application_state_json(stream, state);
+  const auto saved = jsoncons::ojson::parse(stream.str());
+  const auto& value =
+   saved.at("pludux").at("store").at("arena").at("portfolios").at(0);
+  EXPECT_EQ(value.at("intrabarPath").as<std::string>(), "LOW_FIRST");
+
+  const auto loaded = pludux::apps::load_application_state_json(stream);
+  EXPECT_EQ(loaded.get_portfolio(*handle), portfolio);
+}
+
+TEST(ApplicationStateSerialization, IgnoresLegacyStrategyIntrabarPath)
+{
+  auto state = ApplicationState{};
+  const auto strategy = add_strategy(state, "Legacy");
+  const auto portfolio = state.add_portfolio(Portfolio{});
+  ASSERT_TRUE(portfolio);
+  auto stream = std::stringstream{};
+  pludux::apps::save_application_state_json(stream, state);
+  auto saved = jsoncons::ojson::parse(stream.str());
+  auto& arena = saved.at("pludux").at("store").at("arena");
+  arena.at("portfolios").at(0).erase("intrabarPath");
+  auto& config = arena.at("strategies").at(0).at("config");
+  config["execution"] = jsoncons::ojson::object();
+  config["execution"]["intrabarPath"] = "HIGH_FIRST";
+
+  auto input = std::stringstream{saved.to_string()};
+  const auto loaded = pludux::apps::load_application_state_json(input);
+  EXPECT_EQ(loaded.get_strategy(strategy), state.get_strategy(strategy));
+  EXPECT_EQ(loaded.get_portfolio(*portfolio).intrabar_path(),
+            IntrabarPath::CandleDirection);
+}
+
+TEST(ApplicationStateSerialization, RejectsInvalidPortfolioIntrabarPath)
+{
+  auto state = ApplicationState{};
+  ASSERT_TRUE(state.add_portfolio(Portfolio{}));
+  auto stream = std::stringstream{};
+  pludux::apps::save_application_state_json(stream, state);
+  auto saved = jsoncons::ojson::parse(stream.str());
+  auto& portfolio =
+   saved.at("pludux").at("store").at("arena").at("portfolios").at(0);
+  for(const auto* value : {"null", R"("INVALID")", "2"}) {
+    SCOPED_TRACE(value);
+    portfolio["intrabarPath"] = jsoncons::ojson::parse(value);
+    auto input = std::stringstream{saved.to_string()};
+    EXPECT_THROW(pludux::apps::load_application_state_json(input),
+                 std::exception);
   }
 }
 
@@ -865,8 +1413,8 @@ TEST(ApplicationStateSerialization, RoundTripsOrderedPortfolioEntryComparators)
     {pludux::DivideNode<pludux::backtest::RequestedOrderMethodContext>{
       pludux::backtest::RequestedRiskWithFeesNode{}, pludux::ValueNode{2.0}},
      pludux::backtest::PortfolioEntryComparatorOrder::LowerFirst},
-    {pludux::backtest::ModelPerformanceNode{
-      pludux::backtest::ModelPerformanceMetric::BayesianWinProbabilityLower95},
+    {pludux::backtest::StrategyPerformanceNode{
+      pludux::backtest::StrategyPerformanceMetric::BayesianWinProbabilityLower95},
      pludux::backtest::PortfolioEntryComparatorOrder::HigherFirst}};
   auto portfolio = Portfolio{};
   portfolio.entry_comparators(comparators);
@@ -881,7 +1429,7 @@ TEST(ApplicationStateSerialization, RoundTripsOrderedPortfolioEntryComparators)
   EXPECT_NE(json.find("\"OPERATOR.LOOKBACK\""), std::string::npos);
   EXPECT_NE(json.find("\"MARKET_DATA.CLOSE\""), std::string::npos);
   EXPECT_NE(json.find("\"REQUESTED_ORDER.RISK_WITH_FEES\""), std::string::npos);
-  EXPECT_NE(json.find("\"MODEL_PERFORMANCE.VALUE\""), std::string::npos);
+  EXPECT_NE(json.find("\"STRATEGY_PERFORMANCE.VALUE\""), std::string::npos);
   EXPECT_NE(json.find("\"BAYESIAN_WIN_PROBABILITY_LOWER_95\""),
             std::string::npos);
 
@@ -967,7 +1515,7 @@ TEST(ApplicationStateSerialization, UsesFixedBudgetWithoutLegacyAlias)
   state.add_profile(pludux::backtest::Profile{
    "Kelly",
    pludux::backtest::PositionSizingNode{
-    pludux::backtest::ModelPerformanceBayesianKellySizing{}}});
+    pludux::backtest::StrategyPerformanceBayesianKellySizing{}}});
   auto stream = std::stringstream{};
   pludux::apps::save_application_state_json(stream, state);
   const auto json = stream.str();
@@ -976,7 +1524,7 @@ TEST(ApplicationStateSerialization, UsesFixedBudgetWithoutLegacyAlias)
   EXPECT_NE(json.find("\"POSITION_SIZING.FIXED_QUANTITY\""), std::string::npos);
   EXPECT_NE(json.find("\"POSITION_SIZING.EQUITY_FRACTION\""),
             std::string::npos);
-  EXPECT_NE(json.find("\"POSITION_SIZING.MODEL_PERFORMANCE_BAYESIAN_KELLY\""),
+  EXPECT_NE(json.find("\"POSITION_SIZING.STRATEGY_PERFORMANCE_BAYESIAN_KELLY\""),
             std::string::npos);
   EXPECT_NE(json.find("\"budget\":750.0"), std::string::npos);
   EXPECT_EQ(json.find("FIXED_NOTIONAL"), std::string::npos);

@@ -1,26 +1,15 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://pludux.com/schemas/pludux.backtest.model.v1-draft.json",
-  "title": "Pludux Backtest Model Schema",
+  "$id": "https://pludux.com/schemas/pludux.backtest.strategy.v1-draft.json",
+  "title": "Pludux Backtest Strategy Schema",
   "type": "object",
   "additionalProperties": true,
   "properties": {
     "version": {
       "type": "integer",
       "const": 1,
-      "title": "Model JSON format version 1",
-      "description": "Version of the Pludux Model JSON format. Must be 1."
-    },
-    "execution": {
-      "type": "object",
-      "additionalProperties": true,
-      "properties": {
-        "intrabarPath": {
-          "$ref": "#/$defs/intrabarPath"
-        }
-      },
-      "title": "Execution",
-      "description": "Backtest execution assumptions shared by both position sides."
+      "title": "Strategy JSON format version 1",
+      "description": "Version of the Pludux Strategy JSON format. Must be 1."
     },
     "series": {
       "type": "object",
@@ -107,22 +96,25 @@
     "version"
   ],
   "$defs": {
-    "intrabarPath": {
-      "type": "string",
-      "enum": [
-        "LOW_FIRST",
-        "HIGH_FIRST",
-        "CANDLE_DIRECTION"
-      ],
-      "title": "Intrabar Path"
-    },
-    "signalTiming": {
+    "legacySignalTiming": {
       "type": "string",
       "enum": [
         "CURRENT_CLOSE",
         "NEXT_OPEN"
       ],
       "title": "Signal Timing"
+    },
+    "signalPrice": {
+      "$ref": "#/$defs/seriesAsParameter",
+      "default": { "method": "MARKET_DATA.OPEN" },
+      "description": "Strategy price expression. Open and Close used directly fill at the corresponding candle event. Other results must be reached on the candle."
+    },
+    "assetLookback": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295,
+      "default": 1,
+      "description": "Number of real Asset candles to look back for market data and indicators in the signal."
     },
     "pyramidingRetrigger": {
       "type": "string",
@@ -172,7 +164,24 @@
                   "description": "Boolean signal definition for this entry rule. It can be an inline signal object or a literal true/false value."
                 },
                 "timing": {
-                  "$ref": "#/$defs/signalTiming"
+                  "$ref": "#/$defs/legacySignalTiming",
+                  "deprecated": true,
+                  "description": "Legacy import field. Use price, assetLookback, and priceExitsStart in new entries."
+                },
+                "price": {
+                  "$ref": "#/$defs/signalPrice"
+                },
+                "assetLookback": {
+                  "$ref": "#/$defs/assetLookback"
+                },
+                "delay": {
+                  "$ref": "#/$defs/assetLookback",
+                  "deprecated": true
+                },
+                "priceExitsStart": {
+                  "enum": ["CURRENT_BAR", "NEXT_BAR"],
+                  "default": "CURRENT_BAR",
+                  "description": "When stop losses, trailing stops, and take profits first become active for the position."
                 }
               },
               "title": "Entry",
@@ -193,7 +202,18 @@
                   "description": "Boolean signal definition for this pyramiding rule. It can be an inline signal object or a literal true/false value."
                 },
                 "timing": {
-                  "$ref": "#/$defs/signalTiming"
+                  "$ref": "#/$defs/legacySignalTiming",
+                  "deprecated": true
+                },
+                "price": {
+                  "$ref": "#/$defs/signalPrice"
+                },
+                "assetLookback": {
+                  "$ref": "#/$defs/assetLookback"
+                },
+                "delay": {
+                  "$ref": "#/$defs/assetLookback",
+                  "deprecated": true
                 },
                 "retrigger": {
                   "$ref": "#/$defs/pyramidingRetrigger"
@@ -201,12 +221,14 @@
                 "cooldown": {
                   "type": "integer",
                   "minimum": 0,
+                  "maximum": 4294967295,
                   "title": "Cooldown Bars",
                   "description": "Number of complete bars after each accepted entry during which all pyramiding processing is paused. Zero disables the cooldown."
                 },
                 "maxLayers": {
                   "type": "integer",
                   "minimum": 1,
+                  "maximum": 4294967295,
                   "title": "Max Layers",
                   "description": "Maximum number of pyramiding layers allowed. For example, maxLayers 3 means the initial position plus 2 additional layers."
                 },
@@ -235,7 +257,8 @@
               },
               "default": {
                 "signal": false,
-                "timing": "NEXT_OPEN",
+                "price": { "method": "MARKET_DATA.OPEN" },
+                "assetLookback": 1,
                 "retrigger": "EVERY_EVALUATION",
                 "cooldown": 0,
                 "maxLayers": 1,
@@ -339,7 +362,7 @@
           "type": "boolean",
           "default": true,
           "title": "Enabled",
-          "description": "Whether the model exits the position when price reaches the stop price."
+          "description": "Whether the strategy exits the position when price reaches the stop price."
         },
         "trailing": {
           "type": "boolean",
@@ -375,7 +398,18 @@
           "description": "Boolean signal definition for this exit rule."
         },
         "timing": {
-          "$ref": "#/$defs/signalTiming"
+          "$ref": "#/$defs/legacySignalTiming",
+          "deprecated": true
+        },
+        "price": {
+          "$ref": "#/$defs/signalPrice"
+        },
+        "assetLookback": {
+          "$ref": "#/$defs/assetLookback"
+        },
+        "delay": {
+          "$ref": "#/$defs/assetLookback",
+          "deprecated": true
         },
         "reduce": {
           "$ref": "#/$defs/exitReduce"
@@ -392,7 +426,7 @@
           "type": "boolean",
           "default": false,
           "title": "Enabled",
-          "description": "Whether the model exits the position when price reaches the target price."
+          "description": "Whether the strategy exits the position when price reaches the target price."
         },
         "targetPrice": {
           "$ref": "#/$defs/seriesAsParameter",
@@ -684,6 +718,7 @@
                 "period": {
                   "type": "integer",
                   "minimum": 0,
+                  "maximum": 4294967295,
                   "title": "Lookback Period",
                   "description": "Number of bars to look back. 0 means the current bar, 1 means one bar ago, and so on."
                 }
@@ -694,6 +729,47 @@
       ],
       "title": "Lookback",
       "description": "Returns the value of a source series from a previous bar. For example, period 1 means one bar ago."
+    },
+    "callMethod": {
+      "oneOf": [
+        { "const": "CALL.MATCHES" },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/baseMethod" },
+            {
+              "properties": {
+                "method": { "const": "CALL.MATCHES" },
+                "params": {
+                  "type": "object",
+                  "properties": { "tag": { "type": "string", "default": "" } }
+                }
+              }
+            }
+          ]
+        },
+        {
+          "allOf": [
+            { "$ref": "#/$defs/baseMethod" },
+            {
+              "required": ["params"],
+              "properties": {
+                "method": { "const": "CALL.FIELD" },
+                "params": {
+                  "type": "object",
+                  "required": ["field"],
+                  "properties": {
+                    "tag": { "type": "string", "default": "" },
+                    "field": { "type": "string", "minLength": 1 },
+                    "source": { "enum": ["AUTO", "CURRENT_CANDLE"], "default": "AUTO" },
+                    "representation": { "$ref": "#/$defs/valueRepresentation", "default": "Decimal" }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "title": "Call"
     },
     "inputMethod": {
       "allOf": [
@@ -730,7 +806,7 @@
             }
           }
       ],
-      "title": "Model Input",
+      "title": "Strategy Input",
       "description": "Defines an inline numeric input parameter. Backtests collect INPUT nodes from series and signals in traversal order and may override their values."
     },
     "valueMethod": {
@@ -798,6 +874,27 @@
       ],
       "title": "Data Field",
       "description": "Reads a custom data field from the input dataset, such as a user-provided column in the historical data file."
+    },
+    "externFieldMethod": {
+      "allOf": [
+        { "$ref": "#/$defs/baseMethod" },
+        {
+          "properties": {
+            "method": { "const": "EXTERN.FIELD" },
+            "params": {
+              "type": "object",
+              "properties": {
+                "reference": { "type": "string" },
+                "field": { "type": "string" }
+              },
+              "required": ["reference", "field"]
+            }
+          },
+          "required": ["params"]
+        }
+      ],
+      "title": "External Field",
+      "description": "Reads a field at the visible Strategy candle's timestamp from an Asset bound to a logical reference in the System."
     },
     "equityMethod": {
       "allOf": [
@@ -2786,6 +2883,9 @@
           "$ref": "#/$defs/lookbackMethod"
         },
         {
+          "$ref": "#/$defs/callMethod"
+        },
+        {
           "$ref": "#/$defs/inputMethod"
         },
         {
@@ -2796,6 +2896,9 @@
         },
         {
           "$ref": "#/$defs/dataMethod"
+        },
+        {
+          "$ref": "#/$defs/externFieldMethod"
         },
         {
           "$ref": "#/$defs/equityMethod"
@@ -2918,6 +3021,9 @@
           "$ref": "#/$defs/comparisonMethod"
         },
         {
+          "$ref": "#/$defs/offsetComparisonMethod"
+        },
+        {
           "$ref": "#/$defs/fixedMethod"
         },
         {
@@ -2932,6 +3038,8 @@
     },
     "signalAsParameter": {
       "oneOf": [
+        { "$ref": "#/$defs/callMethod" },
+        { "$ref": "#/$defs/externFieldMethod" },
         {
           "$ref": "#/$defs/signals"
         },
@@ -3050,6 +3158,51 @@
           }
         }
       ]
+    },
+    "offsetComparisonMethod": {
+      "allOf": [
+        { "$ref": "#/$defs/baseMethod" },
+        {
+          "if": {
+            "required": ["method"],
+            "properties": {
+              "method": {
+                "enum": [
+                  "COMPARISON.ABOVE_BY",
+                  "COMPARISON.ABOVE_BY_PERCENT",
+                  "COMPARISON.BELOW_BY",
+                  "COMPARISON.BELOW_BY_PERCENT"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": ["params"],
+            "properties": {
+              "params": {
+                "type": "object",
+                "properties": {
+                  "target": { "$ref": "#/$defs/seriesAsParameter" },
+                  "reference": { "$ref": "#/$defs/seriesAsParameter" },
+                  "gap": { "$ref": "#/$defs/seriesAsParameter" },
+                  "percent": { "$ref": "#/$defs/seriesAsParameter" }
+                },
+                "required": ["target", "reference"]
+              }
+            },
+            "if": {
+              "properties": {
+                "method": { "enum": ["COMPARISON.ABOVE_BY", "COMPARISON.BELOW_BY"] }
+              }
+            },
+            "then": { "properties": { "params": { "required": ["gap"] } } },
+            "else": { "properties": { "params": { "required": ["percent"] } } }
+          },
+          "else": false
+        }
+      ],
+      "title": "Offset Comparison Signal",
+      "description": "True when the target is at least the given gap or percentage above or below the reference."
     },
     "crossMethod": {
       "allOf": [
@@ -3235,6 +3388,9 @@
         },
         {
           "$ref": "#/$defs/comparisonMethod"
+        },
+        {
+          "$ref": "#/$defs/offsetComparisonMethod"
         },
         {
           "$ref": "#/$defs/fixedMethod"
@@ -3700,13 +3856,10 @@
       "description": "A group of one or more plot items, optionally overlaid on price."
     }
   },
-  "description": "Schema for a Pludux backtest model file. This schema is designed to be machine-validatable and AI-friendly so an AI can generate complete model JSON files with named series, inline numeric inputs, signals, trading rules, and optional chart plots. Use SERIES to reference a named series. For numeric inputs, specify representation (Decimal, SignedInteger, or UnsignedInteger) to constrain how values are formatted and displayed.",
+  "description": "Schema for a Pludux backtest strategy file. This schema is designed to be machine-validatable and AI-friendly so an AI can generate complete strategy JSON files with named series, inline numeric inputs, signals, trading rules, and optional chart plots. Use SERIES to reference a named series. For numeric inputs, specify representation (Decimal, SignedInteger, or UnsignedInteger) to constrain how values are formatted and displayed.",
   "examples": [
     {
       "version": 1,
-      "execution": {
-        "intrabarPath": "CANDLE_DIRECTION"
-      },
       "series": {
         "fast_ema": {
           "method": "INDICATOR.EMA",
@@ -3791,7 +3944,8 @@
                 }
               }
             },
-            "timing": "NEXT_OPEN"
+            "price": { "method": "MARKET_DATA.OPEN" },
+            "assetLookback": 1
           },
           "exits": {
             "activation": "SIMULTANEOUS",
@@ -3815,7 +3969,8 @@
                     }
                   }
                 },
-                "timing": "NEXT_OPEN"
+                "price": { "method": "MARKET_DATA.OPEN" },
+                "assetLookback": 1
               }
             ]
           },

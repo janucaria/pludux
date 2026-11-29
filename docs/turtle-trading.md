@@ -30,10 +30,10 @@ currency conversion, expiry, or rollover model.
 | `N`: 20-day Wilder average of True Range | 1R ATR Distance, period 20, multiplier 1, RMA | Close |
 | One Unit has 1N dollar volatility equal to 1% of equity | Profile Risk Distance sizing at 1% equity risk | Close |
 | Turtle System 1: 20-day breakout | Main Strategy using Donchian 20 | Close on daily bars |
-| Skip Turtle System 1 after a winning theoretical breakout | Main Strategy Entry Filter using theoretical Model Performance | Close |
-| Turtle System 2 failsafe: 55-day breakout | Failsafe Strategy binding with persistent filtered-position activation | Close |
+| Skip Turtle System 1 after a winning theoretical breakout | Main Strategy Entry Filter using theoretical Strategy Performance | Close |
+| Turtle System 2 failsafe: 55-day breakout | Alternate Strategy with **Failsafe** activation | Close |
 | Add one Unit every 0.5N | Position R-Multiple threshold of 0.5 | Close, one layer per bar |
-| Maximum four Units in one market | Model maximum pyramiding layers of 4 | Direct |
+| Maximum four Units in one market | Strategy maximum pyramiding layers of 4 | Direct |
 | Freeze Unit and N while building a position | Frozen initial executed quantity and risk distance | Direct |
 | Normal stop: 2N from the latest Unit | Stop Loss R-Multiple 2 using Latest Entry Price | Close |
 | System 1 exit: adverse 10-day breakout | Donchian 10 full exit | Close on daily bars |
@@ -49,31 +49,28 @@ quantity and frozen `R` for that open position.
 
 ## Configuration Overview in One Pludux System
 
-Use four configuration levels:
+Choose one Profile for the System. Both breakout setups then use its sizing,
+drawdown, and cash policy.
 
 ```text
 Portfolio
-|- Shared capital, Market, and Broker
-|- Portfolio capacity and entry ordering
-   `- Pludux System
-    |- Watchlist
-    |- Shared Model Performance calculation
-   |- Main Strategy: Turtle System 1
-   |  |- Turtle System 1 Model
-    |  |- Turtle Profile
-    |  `- Previous-breakout Entry Filter
-   `- Failsafe Strategy binding: Turtle System 2
-        |- Previous setup has an entry-filtered theoretical position
-       |- Turtle System 2 Model
-       |- Turtle Profile
-       `- Always-allow Entry Filter
+|- Shared capital, Market, Broker, capacity and entry ordering
+`- Pludux System
+   |- Watchlist
+   |- Turtle Profile
+   |- Strategy Performance calculation settings
+   |- Main setup
+   |  |- Turtle breakout Strategy with 20-bar entry and 10-bar exit
+   |  `- Previous-breakout Entry Filter
+   `- Alternate Strategy 1
+      |- Turtle breakout Strategy with 55-bar entry and 20-bar exit
+      |- Activation: Failsafe
+      `- Always-allow Entry Filter
 ```
 
-The Main and Failsafe Strategy bindings keep independent theoretical positions
-and Model Performance histories. They share the System's calculation policy,
-but not accumulated runtime state. The Portfolio executes at most one real
-position for each expanded Pludux System and Watchlist asset, and records which
-Strategy owns it.
+Each setup maintains its own theoretical positions and performance history for
+each Asset. The Portfolio executes at most one real position for each System
+and Asset. That position belongs to the setup that opened it.
 
 ## 1. Market Data and Watchlist
 
@@ -184,7 +181,8 @@ layer in Pludux and does not redefine the frozen Unit for later additions.
 
 ## 3. Shared Strategy Building Blocks
 
-Create these named series or their equivalent node trees in both Strategies:
+Create a reusable Turtle breakout Strategy with numeric inputs for the entry
+and exit periods. Use those inputs in the channel calculations:
 
 ```text
 N             = ATR(period: 20, smoothing: RMA)
@@ -223,12 +221,12 @@ Because the current Donchian band includes the current bar, comparing it with
 its one-bar lookback detects a new 20-bar extreme. It is the daily-bar analogue
 of exceeding the preceding 20-day extreme by one tick.
 
-Choose one timing policy and use it consistently:
+Choose the entry Price and Asset Lookback for the backtest.
 
-- `Next Open` is the recommended auditable backtest setting. It observes the
-  completed breakout bar and trades the next available open.
-- `Current Close` trades on the breakout bar's close. It is closer in calendar
-  time, but the close is not the original intraday breakout price.
+- **Open** with Asset Lookback 1 observes the completed breakout bar and
+  trades the next available open.
+- **Close** with Asset Lookback 0 trades at the breakout bar's closing print,
+  which may differ from the intraday breakout price.
 
 Neither option exactly reproduces the original rule, which traded when the
 level was crossed intraday and entered at the open when the market gapped
@@ -240,9 +238,9 @@ The System 1 setup must continue tracking every theoretical breakout even when
 real execution is filtered. Configure its Entry Filter as the equivalent of:
 
 ```text
-Model Performance Lifetime Count == 0
+Strategy Performance Lifetime Count == 0
 OR
-Model Performance Current Losing Streak >= 1
+Strategy Performance Current Losing Streak >= 1
 ```
 
 This allows the first theoretical breakout and allows later breakouts only when
@@ -250,7 +248,7 @@ the most recently completed theoretical System 1 position lost. A winning most
 recent position resets Current Losing Streak to zero, so the next System 1
 Requested Order is entry-filtered.
 
-Use `All History` for the Pludux System Model Performance history policy. Current
+Use `All History` for the Pludux System Strategy Performance history policy. Current
 winning and losing streaks are lifetime chronological state in Pludux, so they
 do not decay or roll out under other history modes; `All History` nevertheless
 makes the intent of this configuration clearest.
@@ -265,7 +263,8 @@ differently.
 
 ### Exit
 
-Configure a full exit:
+Configure a full signal exit with **Price** set to **Open** and **Asset
+Lookback** set to 1 to check for an exit using the previous completed candle.
 
 ```text
 Long:  current 10-bar lower band < previous 10-bar lower band
@@ -276,10 +275,10 @@ Reduce: 100%
 Disable profit targets. Turtle trend exits deliberately allowed substantial
 open profit to be given back in exchange for remaining in large trends.
 
-## 5. Turtle System 2 Strategy and Failsafe
+## 5. Turtle System 2 as an Alternate Strategy
 
-Create Turtle System 2 with the same risk, stop, and pyramiding rules as Turtle System 1, but
-use:
+In the alternate setup, select the same Turtle breakout Strategy. Override the
+channel inputs and configure the Entry Filter as follows:
 
 ```text
 Entry channel: 55 bars
@@ -287,11 +286,8 @@ Exit channel:  20 bars
 Entry Filter:  Always
 ```
 
-Add it as `Failsafe 1` in the same System and select:
-
-```text
-Activation: Previous setup has an entry-filtered theoretical position
-```
+Add it as **Alternate Strategy 1** in the same System and set **Activation**
+to **Failsafe**.
 
 This activation is persistent. When Turtle System 1 produces a fresh breakout that is
 rejected by its Entry Filter, Turtle System 1 still opens its theoretical position and
@@ -300,32 +296,35 @@ the marker remains active until that theoretical position fully closes. Turtle S
 fresh 55-day entry signal. An old Turtle System 2 shadow position is never converted
 into a real position merely because activation changes.
 
-This is the closest Pludux representation of the Turtle System 1 failsafe rule. A
-Failsafe is internal to the Pludux System; it does not create another Portfolio row
-or another simultaneous real position for that Pludux System and asset.
+This is the closest Pludux representation of the Turtle System 1 failsafe rule.
+Both setups run within the same Pludux System, which can hold one real position
+per Asset.
 
-The original Turtles could also allocate capital to Turtle System 2 as an independent
-model rather than only as a Turtle System 1 failsafe. To study that behavior, add a
-separate Pludux System whose Main Strategy uses the Turtle System 2 Model. If Turtle System 1 and
-Turtle System 2 are intended to split one risk allocation, reduce their Profile risk
-fractions accordingly; otherwise each setup can independently request a full
-1% Unit from the same Portfolio equity.
+To study Turtle System 2 as an independent allocation, create a separate
+Pludux System and use the 55/20-bar setup as its Main. Both Systems can then
+request positions against the same Portfolio equity. If the experiment splits a
+single risk allocation, choose the appropriate risk fraction in each System's
+Profile.
 
 ## 6. Pyramiding
 
 Configure both long and short positions as follows:
 
 ```text
-Signal:       Position R-Multiple >= 0.5
-Retrigger:    Every Evaluation
-Cooldown:     0
-Max layers:   4
+Signal:         Position R-Multiple >= 0.5
+Price:          Open
+Asset Lookback: 1
+Retrigger:      Every Evaluation
+Cooldown:       0
+Max layers:     4
 ```
 
 Use High as the Position R-Multiple source for long signals and Low for short
 signals if the goal is to detect that the bar touched the 0.5R threshold. Use
-Close instead for a close-confirmed variant. The selected entry timing still
-determines the actual fill price.
+Close as the signal source for a close-confirmed variant. The Price setting
+determines the fill independently of the source used to detect the signal.
+Asset Lookback shifts the selected price source while R-Multiple uses the
+position state visible at execution. [Signal prices and Asset Lookback](execution.md#signal-prices-and-asset-lookback)
 
 Set both favorable and unfavorable stop/target references to:
 
@@ -450,11 +449,11 @@ The original Turtles bought the strongest markets and sold short the weakest
 when simultaneous signals competed for limited capacity. Some used movement in
 `N` since breakout or a three-month price change divided by current `N`.
 
-Pludux ranks immutable Requested Orders at each Next Open or Current Close
-phase. Portfolio comparators can combine Requested Order values with the
+Pludux ranks immutable Requested Orders at each modeled execution point.
+Portfolio comparators can combine Requested Order values with the
 order's asset OHLCV fields, custom `DATA` fields, lookbacks, constants, and
 basic scalar math. They cannot inspect technical-indicator nodes or named
-Model series.
+Strategy series.
 
 For a practical three-month strength ranking, add this Portfolio Entry
 Comparator and select **Higher First**:
@@ -478,15 +477,14 @@ Watchlist order.
 
 Asset visibility follows the execution phase:
 
-- At Current Close, OHLCV and `DATA` refer to the completed current bar.
-- At Next Open, OHLCV and `DATA` refer to the previous completed bar. Requested
-  Order Price is the current executable open price.
+- At the close, OHLCV and `DATA` refer to the completed current bar.
+- At the open or an intrabar touch, OHLCV and `DATA` refer to the previous
+  completed bar. Requested Order Price gives the executable fill price.
 
 The alternative strength interpretation based on movement from the exact
-breakout price is not represented precisely. Pludux does not detect and fill a
-Donchian entry at its intraday crossing price. Requested Order Price is the
-configured Current Close or Next Open execution price, not necessarily the
-historical breakout threshold or first traded breakout price.
+breakout price is approximate in this setup. Requested Order Price is the
+configured execution price, which can differ from the historical breakout
+threshold or first traded breakout price.
 
 Every Requested Order in a phase is built from the same pre-entry account
 snapshot. Ranking values remain immutable. Cash and capacity are then refreshed
@@ -532,10 +530,11 @@ frozen Unit requested by all later layers.
 ### Intraday breakout fills
 
 The Turtles entered and exited when the market traded through a channel level,
-including gap-open handling. Pludux Model signals are evaluated at Current
-Close or scheduled for Next Open. OHLC price stops can be processed inside a
-bar using the configured intrabar path, but Donchian entry and exit signals are
-not continuously evaluated and filled at their exact intraday threshold.
+including gap-open handling. Pludux reads Signal data from the candle selected
+by Asset Lookback and evaluates the rule in its execution phase. A custom
+Price can fill when the modeled OHLC path touches that price. The modeled
+sequence approximates intraday movement using candle data. The Open and Close
+settings used in the examples fill at those candle events.
 
 ### One layer per bar
 
@@ -600,7 +599,7 @@ Before treating a run as a Turtle-style result, verify:
 - Turtle System 1 uses 20-day entry and 10-day exit channels.
 - Turtle System 1 Entry Filter allows the first trade or a current losing streak.
 - Turtle System 2 uses 55-day entry and 20-day exit channels.
-- Failsafe 1 activation is Previous Setup Entry-Filtered Position.
+- **Alternate Strategy 1** uses **Failsafe** activation.
 - Pyramiding uses 0.5 Position R-Multiple, Every Evaluation, no cooldown, and
   four maximum layers.
 - Stop Loss R-Multiple is 2, full reduction, non-trailing, and references Latest
@@ -613,10 +612,10 @@ Before treating a run as a Turtle-style result, verify:
   three-month price movement divided by Requested Order Risk Distance.
 - The strength lookback has sufficient warm-up history, and any non-finite
   ranking scores are reviewed.
-- Entry timing and High/Low versus Close signal sources are recorded with the
-  results.
-- Sensitivity runs compare Current Close and Next Open when execution timing is
-  material.
+- Price and Asset Lookback for entries, signal exits, and pyramiding are
+  recorded with the results, along with which price fields each Signal reads.
+- Sensitivity runs compare **Close** with Asset Lookback 0 and **Open** with
+  Asset Lookback 1 when execution timing is material.
 
 ## Interpretation
 
