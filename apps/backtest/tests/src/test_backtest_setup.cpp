@@ -1,12 +1,82 @@
 #include <gtest/gtest.h>
+#include <jsoncons/json.hpp>
 
 #include <limits>
+#include <sstream>
+#include <utility>
 #include <vector>
 
 import pludux.backtest;
+import pludux.backtest.workspace_io;
 
 using namespace pludux;
 using namespace pludux::backtest;
+
+TEST(WorkspaceTest, LoadsAndRunsWithoutGuiState)
+{
+  auto workspace = Workspace{};
+  auto asset = Asset{"Test"};
+  auto candles = std::istringstream{
+   "Date,Open,High,Low,Close,Volume\n1,10,12,9,11,100\n2,11,13,10,12,200\n"};
+  update_asset_from_csv(asset, candles);
+  workspace.add_asset(std::move(asset));
+  workspace.add_market(Market{"Test"});
+  workspace.add_broker(Broker{"Test"});
+  workspace.add_profile(Profile{});
+  workspace.add_strategy(Strategy{});
+  const auto watchlist =
+   workspace.add_watchlist(Watchlist{"Test", workspace.get_asset_handles()});
+  ASSERT_TRUE(watchlist);
+  const auto system = workspace.add_system(
+   System{"Test",
+          *watchlist,
+          workspace.get_profile_handles().front(),
+          {},
+          StrategySetup{workspace.get_strategy_handles().front()}});
+  ASSERT_TRUE(system);
+  const auto portfolio =
+   workspace.add_portfolio(Portfolio{"Test",
+                                     1'000.0,
+                                     workspace.get_market_handles().front(),
+                                     workspace.get_broker_handles().front(),
+                                     10,
+                                     10,
+                                     {},
+                                     {*system}});
+  ASSERT_TRUE(portfolio);
+
+  auto stream = std::stringstream{};
+  save_workspace_json(stream, workspace);
+  const auto loaded = load_workspace_json(stream);
+  EXPECT_FALSE(loaded.view_state);
+  ASSERT_EQ(loaded.workspace.get_portfolio_handles(),
+            workspace.get_portfolio_handles());
+
+  auto runner = loaded.workspace.make_portfolio_runner(*portfolio);
+  ASSERT_TRUE(runner);
+  auto results = PortfolioResults{};
+  ASSERT_EQ(runner->run_batch(results, 3), 2u);
+  ASSERT_EQ(results.timeline().size(), 2u);
+  EXPECT_DOUBLE_EQ(results.timeline().row(0).timestamp, 1.0);
+  EXPECT_DOUBLE_EQ(results.timeline().row(1).timestamp, 2.0);
+  EXPECT_DOUBLE_EQ(results.timeline().row(1).equity, 1'000.0);
+}
+
+TEST(WorkspaceTest, PreservesOpaqueViewStateWhenSavingAWorkspaceFile)
+{
+  const auto view = jsoncons::ojson::parse(R"({"futureView":{"zoom":2}})");
+  auto original = std::stringstream{};
+  save_workspace_json(original, Workspace{}, view);
+  auto file = load_workspace_json(original);
+  file.workspace.add_market(Market{"Added without the GUI"});
+
+  auto saved = std::stringstream{};
+  save_workspace_json(saved, file);
+  const auto reopened = load_workspace_json(saved);
+  ASSERT_TRUE(reopened.view_state);
+  EXPECT_EQ(*reopened.view_state, view);
+  EXPECT_EQ(reopened.workspace.get_market_handles().size(), 1u);
+}
 
 TEST(StrategySetupTest, DefaultsToIncompleteConfiguration)
 {

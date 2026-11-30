@@ -156,7 +156,6 @@ target_sources(${PROJECT_NAME} PRIVATE
     FILES
 
     src/portfolio_strategy_selections.cxx
-    src/document_state.cxx
     src/view_state.cxx
     src/application_state.cxx
     src/backtest_execution_status.cxx
@@ -312,7 +311,6 @@ if(NOT EMSCRIPTEN AND BUILD_TESTING)
       BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src
       FILES
         src/portfolio_strategy_selections.cxx
-        src/document_state.cxx
         src/view_state.cxx
         src/application_state.cxx
         src/state_diff.cxx

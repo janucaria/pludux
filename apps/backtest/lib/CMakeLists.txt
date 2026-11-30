@@ -98,6 +98,9 @@ target_sources(${PROJECT_NAME}
     sources/backtest/calls.cxx
     sources/backtest/call_csv_import.cxx
     sources/backtest/store.cxx
+    sources/backtest/document_state.cxx
+    sources/backtest/workspace.cxx
+    sources/backtest/workspace_io.cxx
     sources/backtest/backtest_runner.cxx
     sources/backtest/portfolio_runner.cxx
     sources/backtest/config_parser.cxx
@@ -106,4 +109,5 @@ target_sources(${PROJECT_NAME}
 )
 target_link_libraries(${PROJECT_NAME} PUBLIC pludux::pludux-lib jsoncons rapidcsv ctre::ctre)
 target_include_directories(${PROJECT_NAME} PUBLIC ${boost_math_SOURCE_DIR}/include)
-target_compile_definitions(${PROJECT_NAME} PUBLIC BOOST_MATH_STANDALONE)
+target_compile_definitions(${PROJECT_NAME} PUBLIC BOOST_MATH_STANDALONE
+  PRIVATE PLUDUX_VERSION="${CMAKE_PROJECT_VERSION}")

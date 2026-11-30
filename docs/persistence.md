@@ -35,9 +35,10 @@ indices range from 0 to 4,294,967,294. Handle and arena slot generations are
 unsigned 64-bit integers. An unset optional resource reference is saved as JSON
 `null`. This includes unset selections in `viewState`.
 
-`documentState` stores document-related editing/selection state and `viewState`
-stores presentation state. This is application persistence, not a stable public
-JSON API. Prefer editing through the GUI.
+`documentState` stores the workspace's ordered resource handles. `viewState`
+stores the GUI layout and selections. The backtest library reads the workspace
+and can carry the view data through a save. The GUI interprets that data.
+Prefer editing `.pludux` files through the GUI.
 
 The workspace reader is intentionally tolerant of omitted resource fields.
 When a canonical field is absent, Pludux uses the value from a freshly

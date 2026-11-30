@@ -167,17 +167,19 @@ private:
   {
     auto candidate = app_state;
     command.action(candidate);
-    auto inverse = create_state_diff(candidate, app_state);
-    const auto document_changed = !inverse.empty(candidate);
+    auto inverse =
+     create_state_diff(candidate.workspace(), app_state.workspace());
+    const auto document_changed = !inverse.empty(candidate.workspace());
     const auto view_changed = candidate.view_state() != app_state.view_state();
 
-    const auto calls_changed = inverse.only_calls_changed(candidate);
+    const auto calls_changed =
+     inverse.only_calls_changed(candidate.workspace());
     if(document_changed && !calls_changed) {
       // Application replaces its runners for every document edit.  Include
       // result invalidation in this same candidate transaction so a fresh
       // runner can never resume a partial result from the previous snapshot.
       candidate.reset_all_portfolios();
-      inverse = create_state_diff(candidate, app_state);
+      inverse = create_state_diff(candidate.workspace(), app_state.workspace());
     }
     // Existing runners hold references to Asset, Market, and Broker objects.
     // A Calls-only or view-only edit keeps those objects in place.
@@ -262,16 +264,18 @@ private:
 
     const auto previous = app_state;
     const auto& patch = std::get<StateDiff>(entry.state);
-    const auto calls_changed = patch.only_calls_changed(previous);
+    const auto calls_changed = patch.only_calls_changed(previous.workspace());
     if(calls_changed)
-      self.record_affected_call_portfolios(patch.apply_calls(app_state));
+      self.record_affected_call_portfolios(
+       patch.apply_calls(app_state.workspace()));
     else
-      app_state = patch.apply(previous);
-    auto inverse = create_state_diff(app_state, previous);
-    push_bounded(self.redo_stack_,
-                 HistoryEntry{std::move(entry.label),
-                              std::move(inverse),
-                              std::nullopt});
+      app_state = ApplicationState{patch.apply(previous.workspace()),
+                                   previous.view_state()};
+    auto inverse =
+     create_state_diff(app_state.workspace(), previous.workspace());
+    push_bounded(
+     self.redo_stack_,
+     HistoryEntry{std::move(entry.label), std::move(inverse), std::nullopt});
     return calls_changed ? ExecutionEffect::CallsChanged
                          : ExecutionEffect::DocumentChanged;
   }
@@ -299,16 +303,18 @@ private:
 
     const auto previous = app_state;
     const auto& patch = std::get<StateDiff>(entry.state);
-    const auto calls_changed = patch.only_calls_changed(previous);
+    const auto calls_changed = patch.only_calls_changed(previous.workspace());
     if(calls_changed)
-      self.record_affected_call_portfolios(patch.apply_calls(app_state));
+      self.record_affected_call_portfolios(
+       patch.apply_calls(app_state.workspace()));
     else
-      app_state = patch.apply(previous);
-    auto inverse = create_state_diff(app_state, previous);
-    push_bounded(self.undo_stack_,
-                 HistoryEntry{std::move(entry.label),
-                              std::move(inverse),
-                              std::nullopt});
+      app_state = ApplicationState{patch.apply(previous.workspace()),
+                                   previous.view_state()};
+    auto inverse =
+     create_state_diff(app_state.workspace(), previous.workspace());
+    push_bounded(
+     self.undo_stack_,
+     HistoryEntry{std::move(entry.label), std::move(inverse), std::nullopt});
     return calls_changed ? ExecutionEffect::CallsChanged
                          : ExecutionEffect::DocumentChanged;
   }

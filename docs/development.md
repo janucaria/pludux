@@ -53,11 +53,11 @@ test for every bug fix or changed simulation rule.
 ## Architecture boundaries
 
 - Generic time-series containers and reusable primitives belong in `libs`.
-- Assets, Strategies, Profiles, Systems, Markets, Brokers, Portfolios,
-  runner state, accounting, and execution semantics belong in the backtest
-  domain library.
-- GUI windows, application state, workspace serialization, file interaction,
-  and rendering belong in the GUI application.
+- The backtest library owns `Workspace`, the ordered resource lists, Portfolio
+  runner setup, accounting, and execution. Its workspace reader and writer can
+  be used without the GUI.
+- The GUI's `ApplicationState` pairs the workspace with its view state. The GUI
+  owns layout and selection handling, dialogs, undo/redo, and rendering.
 - Strategy JSON parsing/serialization is a versioned interchange boundary. The
   schema is in `data/backtest/schemas` and examples are in
   `data/backtest/samples`.

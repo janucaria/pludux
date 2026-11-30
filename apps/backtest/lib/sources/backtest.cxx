@@ -25,6 +25,8 @@ export import :store_data_resolver;
 export import :store_descriptor;
 export import :store_arena;
 export import :store;
+export import :document_state;
+export import :workspace;
 export import :calls;
 export import :call_csv_import;
 export import :table_field_parsing;

@@ -7,11 +7,11 @@ module;
 #include <utility>
 #include <vector>
 
-export module pludux.apps.backtest.document_state;
+export module pludux.backtest:document_state;
 
-import pludux.backtest;
+import :store_handle;
 
-export namespace pludux::apps {
+export namespace pludux::backtest {
 
 class DocumentState {
   auto other_handles() const noexcept
@@ -123,4 +123,4 @@ private:
   std::vector<backtest::CallStoreHandle> call_handles_;
 };
 
-} // namespace pludux::apps
+} // namespace pludux::backtest
