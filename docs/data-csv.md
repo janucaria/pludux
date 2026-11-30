@@ -3,11 +3,13 @@
 Pludux imports market data into **Assets** and dated, tagged records into
 **Calls** from separate CSV files.
 
-Reimporting a CSV replaces the history of the first Asset with the same
-case-sensitive name in the Assets list. Its watchlist references and OHLCV
-mappings are preserved. Desktop and browser imports use the full filename,
-including its extension. To refresh an older Asset named `BTC` in place,
-rename it to `BTC.csv` before importing that file.
+Reimporting a CSV replaces the history of the matching Asset. Pludux trims the
+name and matches it case-sensitively. If an older workspace has multiple
+matching Assets, the first one in the workspace's Assets list receives the
+new history. Its watchlist references and OHLCV mappings are preserved.
+Desktop and browser imports use the full filename, including its extension.
+To refresh an older Asset named `BTC` in place, rename it to `BTC.csv` before
+importing that file.
 
 ## Verified behavior
 

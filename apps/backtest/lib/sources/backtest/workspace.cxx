@@ -6,6 +6,7 @@ module;
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -14,6 +15,7 @@ module;
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -51,6 +53,75 @@ public:
   : store_{std::move(store)}
   , document_state_{std::move(document_state)}
   {
+  }
+
+  static auto resource_name_key(std::string_view name) noexcept
+   -> std::string_view
+  {
+    constexpr auto whitespace = std::string_view{" \t\r\n\f\v"};
+    const auto start = name.find_first_not_of(whitespace);
+    if(start == std::string_view::npos) {
+      return "Unnamed";
+    }
+    return name.substr(start, name.find_last_not_of(whitespace) - start + 1);
+  }
+
+  template<typename Handle>
+  auto checked_resource_name(std::string_view name, Handle current = {}) const
+   -> std::string
+  {
+    const auto* resource = named_resource(current);
+    // Allow edits to other fields while legacy names are being cleaned up.
+    if(resource && resource->name() == name) {
+      return std::string{name};
+    }
+    const auto key = resource_name_key(name);
+    if(find_resource_name<Handle>(key, current)) {
+      throw std::invalid_argument{std::format(
+       "The name '{}' is already in use. Choose a different name.", key)};
+    }
+    return std::string{key};
+  }
+
+  template<typename Handle>
+  auto copy_resource_name(std::string_view name) const -> std::string
+  {
+    const auto base = std::format("{} Copy", resource_name_key(name));
+    auto candidate = base;
+    for(auto suffix = std::size_t{2}; find_resource_name<Handle>(candidate);
+        ++suffix) {
+      candidate = std::format("{} {}", base, suffix);
+    }
+    return candidate;
+  }
+
+  template<typename Handle>
+  auto duplicate_resource_names() const -> std::set<std::string, std::less<>>
+  {
+    auto seen = std::set<std::string_view>{};
+    auto duplicates = std::set<std::string, std::less<>>{};
+    for(const auto handle : named_handles(Handle{})) {
+      if(const auto* resource = named_resource(handle)) {
+        const auto key = resource_name_key(resource->name());
+        if(!seen.insert(key).second) {
+          duplicates.emplace(key);
+        }
+      }
+    }
+    return duplicates;
+  }
+
+  bool has_duplicate_resource_names() const
+  {
+    return has_duplicate_names<backtest::AssetStoreHandle,
+                               backtest::CallStoreHandle,
+                               backtest::WatchlistStoreHandle,
+                               backtest::StrategyStoreHandle,
+                               backtest::ProfileStoreHandle,
+                               backtest::SystemStoreHandle,
+                               backtest::MarketStoreHandle,
+                               backtest::BrokerStoreHandle,
+                               backtest::PortfolioStoreHandle>();
   }
 
   auto store(this const Workspace& self) noexcept -> const backtest::Store&
@@ -116,6 +187,8 @@ public:
   auto add_portfolio(this Workspace& self, backtest::Portfolio portfolio)
    -> std::optional<backtest::PortfolioStoreHandle>
   {
+    portfolio.name(self.checked_resource_name<backtest::PortfolioStoreHandle>(
+     portfolio.name()));
     const auto handle = self.store_.add_portfolio(std::move(portfolio));
     if(handle) {
       self.document_state_.add_portfolio_handle(*handle);
@@ -156,6 +229,10 @@ public:
                         backtest::PortfolioStoreHandle handle,
                         backtest::Portfolio portfolio) -> bool
   {
+    if(!self.get_portfolio_if_present(handle)) {
+      return false;
+    }
+    portfolio.name(self.checked_resource_name(portfolio.name(), handle));
     if(!self.store_.update_portfolio(handle, std::move(portfolio))) {
       return false;
     }
@@ -206,6 +283,8 @@ public:
   auto add_system(this Workspace& self, backtest::System system)
    -> std::optional<backtest::SystemStoreHandle>
   {
+    system.name(
+     self.checked_resource_name<backtest::SystemStoreHandle>(system.name()));
     const auto handle_opt = self.store_.add_system(std::move(system));
     if(handle_opt) {
       self.document_state_.add_system_handle(*handle_opt);
@@ -245,6 +324,10 @@ public:
                      backtest::SystemStoreHandle handle,
                      backtest::System system) -> bool
   {
+    if(!self.get_system_if_present(handle)) {
+      return false;
+    }
+    system.name(self.checked_resource_name(system.name(), handle));
     if(self.store_.update_system(handle, std::move(system))) {
       self.reset_system(handle);
       return true;
@@ -283,6 +366,8 @@ public:
 
   void add_asset(this Workspace& self, backtest::Asset asset)
   {
+    asset.name(
+     self.checked_resource_name<backtest::AssetStoreHandle>(asset.name()));
     const auto handle_opt = self.store_.add_asset(std::move(asset));
     if(handle_opt) {
       self.document_state_.add_asset_handle(*handle_opt);
@@ -291,15 +376,15 @@ public:
 
   void import_asset(this Workspace& self, backtest::Asset asset)
   {
-    for(const auto handle : self.get_asset_handles()) {
-      const auto& existing = self.get_asset(handle);
-      if(existing.name() == asset.name()) {
-        auto fields = existing.field_resolver();
-        fields.datetime_field(asset.field_resolver().datetime_field());
-        asset.field_resolver(std::move(fields));
-        self.update_asset(handle, std::move(asset));
-        return;
-      }
+    if(const auto handle =
+        self.find_resource_name<backtest::AssetStoreHandle>(asset.name())) {
+      const auto& existing = self.get_asset(*handle);
+      auto fields = existing.field_resolver();
+      fields.datetime_field(asset.field_resolver().datetime_field());
+      asset.field_resolver(std::move(fields));
+      asset.name(existing.name());
+      self.update_asset(*handle, std::move(asset));
+      return;
     }
     self.add_asset(std::move(asset));
   }
@@ -327,6 +412,7 @@ public:
       return false;
     }
 
+    edit_asset.name(self.checked_resource_name(edit_asset.name(), handle));
     const auto reset_backtests =
      asset->name() != edit_asset.name() || !asset->equivalent_rules(edit_asset);
 
@@ -393,6 +479,8 @@ public:
   auto add_watchlist(this Workspace& self, backtest::Watchlist watchlist)
    -> std::optional<backtest::WatchlistStoreHandle>
   {
+    watchlist.name(self.checked_resource_name<backtest::WatchlistStoreHandle>(
+     watchlist.name()));
     const auto handle = self.store_.add_watchlist(std::move(watchlist));
     if(handle) {
       self.document_state_.add_watchlist_handle(*handle);
@@ -422,6 +510,7 @@ public:
     if(!existing) {
       return false;
     }
+    watchlist.name(self.checked_resource_name(watchlist.name(), handle));
     const auto rules_changed = !existing->equivalent_rules(watchlist);
     if(!self.store_.update_watchlist(handle, std::move(watchlist))) {
       return false;
@@ -458,6 +547,8 @@ public:
 
   void add_strategy(this Workspace& self, backtest::Strategy strategy)
   {
+    strategy.name(self.checked_resource_name<backtest::StrategyStoreHandle>(
+     strategy.name()));
     const auto handle_opt = self.store_.add_strategy(std::move(strategy));
     if(handle_opt) {
       self.document_state_.add_strategy_handle(*handle_opt);
@@ -487,6 +578,8 @@ public:
       return false;
     }
 
+    edit_strategy.name(
+     self.checked_resource_name(edit_strategy.name(), handle));
     const auto rules_changed = !strategy->equivalent_rules(edit_strategy);
 
     if(self.store_.update_strategy(handle, std::move(edit_strategy))) {
@@ -537,6 +630,8 @@ public:
 
   void add_market(this Workspace& self, backtest::Market market)
   {
+    market.name(
+     self.checked_resource_name<backtest::MarketStoreHandle>(market.name()));
     const auto handle_opt = self.store_.add_market(std::move(market));
     if(handle_opt) {
       self.document_state_.add_market_handle(*handle_opt);
@@ -566,6 +661,7 @@ public:
       return false;
     }
 
+    edit_market.name(self.checked_resource_name(edit_market.name(), handle));
     const auto reset_portfolios = !market->equivalent_rules(edit_market);
 
     if(self.store_.update_market(handle, std::move(edit_market))) {
@@ -622,6 +718,8 @@ public:
 
   void add_broker(this Workspace& self, backtest::Broker broker)
   {
+    broker.name(
+     self.checked_resource_name<backtest::BrokerStoreHandle>(broker.name()));
     const auto handle_opt = self.store_.add_broker(std::move(broker));
     if(handle_opt) {
       self.document_state_.add_broker_handle(*handle_opt);
@@ -651,6 +749,7 @@ public:
       return false;
     }
 
+    edit_broker.name(self.checked_resource_name(edit_broker.name(), handle));
     const auto reset_portfolios = !broker->equivalent_rules(edit_broker);
 
     if(self.store_.update_broker(handle, std::move(edit_broker))) {
@@ -707,6 +806,8 @@ public:
 
   void add_profile(this Workspace& self, backtest::Profile profile)
   {
+    profile.name(
+     self.checked_resource_name<backtest::ProfileStoreHandle>(profile.name()));
     const auto handle_opt = self.store_.add_profile(std::move(profile));
     if(handle_opt) {
       self.document_state_.add_profile_handle(*handle_opt);
@@ -736,6 +837,7 @@ public:
       return false;
     }
 
+    edit_profile.name(self.checked_resource_name(edit_profile.name(), handle));
     const auto reset_backtests = !profile->equivalent_rules(edit_profile);
     if(self.store_.update_profile(handle, std::move(edit_profile))) {
       if(reset_backtests) {
@@ -837,6 +939,7 @@ public:
 
   auto add_call(backtest::Call call) -> std::optional<backtest::CallStoreHandle>
   {
+    call.name(checked_resource_name<backtest::CallStoreHandle>(call.name()));
     const auto handle = store_.add_call(std::move(call));
     if(handle)
       document_state_.add_call_handle(*handle);
@@ -846,7 +949,10 @@ public:
   bool update_call(backtest::CallStoreHandle handle, backtest::Call call)
   {
     const auto* previous = get_call_if_present(handle);
-    if(!previous || *previous == call)
+    if(!previous)
+      return false;
+    call.name(checked_resource_name(call.name(), handle));
+    if(*previous == call)
       return false;
     const auto records_changed = !previous->same_records(call);
     if(!store_.update_call(handle, std::move(call)))
@@ -1202,6 +1308,54 @@ public:
    -> std::optional<PortfolioRunner> = delete;
 
 private:
+  template<typename Handle>
+  auto find_resource_name(std::string_view name, Handle ignored = {}) const
+   -> std::optional<Handle>
+  {
+    const auto key = resource_name_key(name);
+    for(const auto handle : named_handles(Handle{})) {
+      if(handle == ignored) {
+        continue;
+      }
+      if(const auto* resource = named_resource(handle);
+         resource && resource_name_key(resource->name()) == key) {
+        return handle;
+      }
+    }
+    return std::nullopt;
+  }
+
+  template<typename... Handles>
+  bool has_duplicate_names() const
+  {
+    return (... || !duplicate_resource_names<Handles>().empty());
+  }
+
+#define PLUDUX_NAMED_RESOURCE(Resource, resource)                            \
+  auto named_handles(backtest::Resource##StoreHandle) const noexcept         \
+   -> const std::vector<backtest::Resource##StoreHandle>&                    \
+  {                                                                          \
+    return document_state_.resource##_handles();                             \
+  }                                                                          \
+                                                                             \
+  auto named_resource(backtest::Resource##StoreHandle handle) const noexcept \
+   -> const backtest::Resource*                                              \
+  {                                                                          \
+    return store_.get_##resource##_if_present(handle);                       \
+  }
+
+  PLUDUX_NAMED_RESOURCE(Asset, asset)
+  PLUDUX_NAMED_RESOURCE(Call, call)
+  PLUDUX_NAMED_RESOURCE(Watchlist, watchlist)
+  PLUDUX_NAMED_RESOURCE(Strategy, strategy)
+  PLUDUX_NAMED_RESOURCE(Profile, profile)
+  PLUDUX_NAMED_RESOURCE(System, system)
+  PLUDUX_NAMED_RESOURCE(Market, market)
+  PLUDUX_NAMED_RESOURCE(Broker, broker)
+  PLUDUX_NAMED_RESOURCE(Portfolio, portfolio)
+
+#undef PLUDUX_NAMED_RESOURCE
+
   static auto make_backtest_runner(
    const Workspace& workspace,
    const backtest::System& system,

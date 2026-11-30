@@ -18,6 +18,18 @@ Editing a Strategy changes its rules across all uses. Changing its inputs or
 Entry Filter in a System affects only that setup. Deleting a referenced
 resource leaves its owner incomplete until the reference is repaired.
 
+## Resource names
+
+Names are unique within each resource type in a workspace. A Strategy and a
+System can both be named `Breakout`. Pludux trims leading and trailing
+whitespace and matches names case-sensitively. A blank name on creation becomes
+`Unnamed`.
+
+If the name is already in use, Pludux asks you to choose a different name and
+keeps your draft open. Duplicating a resource picks the next available copy
+name, such as `Breakout Copy 2`. Older workspaces with duplicate names still
+open. Pludux marks the affected rows so you can rename them.
+
 ## Recommended workflow
 
 1. Import Assets from CSV and verify OHLCV mapping.

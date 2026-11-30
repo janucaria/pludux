@@ -5,7 +5,10 @@ module;
 #include <memory>
 #include <optional>
 #include <queue>
+#include <set>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -13,6 +16,7 @@ module;
 
 export module pludux.apps.backtest:window_context;
 
+import pludux.backtest;
 import pludux.apps.backtest.application_state;
 import :actions;
 import :backtest_execution_status;
@@ -81,6 +85,33 @@ public:
   void alert(this WindowContext& self, std::string alert_message)
   {
     self.alert_messages_.push_back(std::move(alert_message));
+  }
+
+  template<typename Handle, typename Resource>
+  bool prepare_resource_name(Resource& resource,
+                             std::optional<Handle> current = std::nullopt)
+  {
+    try {
+      resource.name(app_state_.checked_resource_name<Handle>(
+       resource.name(), current.value_or(Handle{})));
+      return true;
+    } catch(const std::invalid_argument& error) {
+      alert(error.what());
+      return false;
+    }
+  }
+
+  static auto
+  resource_label(std::string_view name,
+                 const std::set<std::string, std::less<>>& duplicates)
+   -> std::string
+  {
+    const auto key = backtest::Workspace::resource_name_key(name);
+    auto label = std::string{name.empty() ? key : name};
+    if(duplicates.contains(key)) {
+      label += " (Duplicate name)";
+    }
+    return label;
   }
 
   void push_undo(this WindowContext& self)

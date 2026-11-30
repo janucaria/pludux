@@ -371,9 +371,12 @@ TEST(CommandHistory, ReplacingCallOnlyInvalidatesPortfoliosThatSelectIt)
   const auto asset = state.get_asset_handles().front();
   const auto* stored_asset = &state.get_asset(asset);
   auto system = pludux::backtest::System{};
+  system.name("Technical signals");
   system.call_handle(selected);
   const auto using_calls = *state.add_system(system);
+  system.name("Other technical signals");
   const auto also_using_calls = *state.add_system(system);
+  system.name("Research signals");
   system.call_handle(other);
   const auto using_other_call = *state.add_system(system);
   const auto without_calls = *state.add_system(pludux::backtest::System{});
@@ -1172,7 +1175,9 @@ TEST(ApplicationStateSerialization, RoundTripsOrderedSystemStrategies)
 TEST(ApplicationStateSerialization, DefaultsMissingSystemFields)
 {
   auto state = ApplicationState{};
-  ASSERT_TRUE(state.add_system(pludux::backtest::System{}));
+  auto system = pludux::backtest::System{};
+  system.name("System");
+  ASSERT_TRUE(state.add_system(system));
   auto stream = std::stringstream{};
   pludux::apps::save_application_state_json(stream, state);
   auto json = stream.str();
@@ -1182,8 +1187,7 @@ TEST(ApplicationStateSerialization, DefaultsMissingSystemFields)
    key, std::string{"\"mainSetup\""}.size(), "\"removedMainSetup\"");
   auto input = std::stringstream{json};
   const auto loaded = pludux::apps::load_application_state_json(input);
-  EXPECT_EQ(loaded.get_system(loaded.get_system_handles().front()),
-            pludux::backtest::System{});
+  EXPECT_EQ(loaded.get_system(loaded.get_system_handles().front()), system);
 }
 
 TEST(ApplicationStateSerialization, DefaultsAlternateWithoutActivation)
@@ -1280,6 +1284,7 @@ TEST(ApplicationStateSerialization, RoundTripsPortfolioIntrabarPath)
 {
   auto state = ApplicationState{};
   auto portfolio = Portfolio{};
+  portfolio.name("Portfolio");
   portfolio.intrabar_path(IntrabarPath::LowFirst);
   const auto handle = state.add_portfolio(portfolio);
   ASSERT_TRUE(handle);
@@ -1362,7 +1367,9 @@ TEST(ApplicationStateSerialization,
      DefaultsMissingProfileCapitalFieldsAndIgnoresLegacyFilter)
 {
   auto state = ApplicationState{};
-  state.add_profile(pludux::backtest::Profile{});
+  auto profile = pludux::backtest::Profile{};
+  profile.name("Profile");
+  state.add_profile(profile);
   auto stream = std::stringstream{};
   pludux::apps::save_application_state_json(stream, state);
   for(const auto* field :
@@ -1373,8 +1380,7 @@ TEST(ApplicationStateSerialization,
     json.replace(key, std::string{field}.size(), "removed");
     auto input = std::stringstream{json};
     const auto loaded = pludux::apps::load_application_state_json(input);
-    EXPECT_EQ(loaded.get_profile(loaded.get_profile_handles().front()),
-              pludux::backtest::Profile{});
+    EXPECT_EQ(loaded.get_profile(loaded.get_profile_handles().front()), profile);
   }
   auto json = stream.str();
   const auto key = json.find("\"positionSizing\"");

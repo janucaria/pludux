@@ -130,6 +130,8 @@ private:
     ImGui::BeginChild("item view", ImVec2(0, 0));
 
     const auto& portfolio_handles = app_state.get_portfolio_handles();
+    const auto duplicates =
+     app_state.duplicate_resource_names<backtest::PortfolioStoreHandle>();
     auto visible_portfolio_count = std::size_t{};
     for(auto index = std::size_t{}; index < portfolio_handles.size(); ++index) {
       const auto handle = portfolio_handles[index];
@@ -172,22 +174,14 @@ private:
       if(selected) {
         tree_flags |= ImGuiTreeNodeFlags_Selected;
       }
+      const auto has_draft = self.editing_handle_ == handle && self.editing_ &&
+                             !self.same_portfolio(*self.editing_, *portfolio);
+      auto label = WindowContext::resource_label(portfolio->name(), duplicates);
+      if(has_draft) {
+        label += " (Unsaved)";
+      }
       const auto open =
-       ImGui::TreeNodeEx("##portfolio",
-                         tree_flags,
-                         "%s",
-                         [&] {
-                           const auto has_draft =
-                            self.editing_handle_ == handle && self.editing_ &&
-                            !self.same_portfolio(*self.editing_, *portfolio);
-                           if(has_draft) {
-                             return portfolio->name() + " (Unsaved)";
-                           }
-                           return portfolio->name().empty()
-                                   ? std::string{"Unnamed"}
-                                   : portfolio->name();
-                         }()
-                          .c_str());
+       ImGui::TreeNodeEx("##portfolio", tree_flags, "%s", label.c_str());
       const auto row_clicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
       const auto arrow_toggled = ImGui::IsItemToggledOpen();
       const auto has_valid_child =
@@ -211,7 +205,9 @@ private:
         context.push_edit("Duplicate Portfolio",
                           [handle](ApplicationState& state) {
                             auto copy = state.get_portfolio(handle);
-                            copy.name(copy.name() + " Copy");
+                            copy.name(
+                             state.copy_resource_name<
+                              backtest::PortfolioStoreHandle>(copy.name()));
                             state.add_portfolio(std::move(copy));
                           });
       } else if(action == ui::ResourceRowAction::Rerun) {
@@ -592,6 +588,10 @@ private:
                       bool close_editor)
   {
     const auto handle = self.editing_handle_;
+    if(!context.prepare_resource_name<backtest::PortfolioStoreHandle>(
+        *self.editing_, handle)) {
+      return;
+    }
     const auto value = *self.editing_;
     context.push_edit(handle ? "Edit Portfolio" : "Add Portfolio",
                       [handle, value](ApplicationState& state) {

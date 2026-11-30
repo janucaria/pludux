@@ -35,10 +35,12 @@ auto add_strategy(ApplicationState& state, std::string name = "Strategy")
   return state.get_strategy_handles().back();
 }
 
-auto add_profile(ApplicationState& state)
+auto add_profile(ApplicationState& state, std::string name = "Profile")
  -> pludux::backtest::ProfileStoreHandle
 {
-  state.add_profile(Profile{});
+  auto profile = Profile{};
+  profile.name(std::move(name));
+  state.add_profile(std::move(profile));
   return state.get_profile_handles().back();
 }
 
@@ -134,14 +136,17 @@ TEST(WatchlistState, ExpandsSystemsThenAssetsThenStrategies)
   const auto main = add_strategy(state, "Main");
   const auto first_alternate = add_strategy(state, "First alternate");
   const auto second_alternate = add_strategy(state, "Second alternate");
+  const auto first_profile = add_profile(state, "First");
+  const auto second_profile = add_profile(state, "Second");
   const auto first_system = *state.add_system(
    System{"First",
           first_watchlist,
-          add_profile(state),
+          first_profile,
           {},
           StrategySetup{main},
           {{StrategySetup{first_alternate}}, {StrategySetup{second_alternate}}}});
-  const auto second_system = *state.add_system(System{"Second", second_watchlist, add_profile(state), {}, StrategySetup{main}});
+  const auto second_system = *state.add_system(
+   System{"Second", second_watchlist, second_profile, {}, StrategySetup{main}});
   const auto portfolio = Portfolio{"Portfolio", 1'000.0, {}, {}, 10, 10, {}, {first_system, second_system}};
   EXPECT_EQ(state.expanded_system_strategies(portfolio),
             (std::vector<pludux::apps::PortfolioStrategyKey>{

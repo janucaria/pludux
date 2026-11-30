@@ -78,6 +78,8 @@ private:
   void render_resources(WindowContext& context)
   {
     const auto& state = context.app_state();
+    const auto duplicates =
+     state.duplicate_resource_names<backtest::CallStoreHandle>();
     if(ImGui::Button("Import New Call"))
       open_csv({});
     if(!state.get_call_if_present(selected_)) {
@@ -95,7 +97,9 @@ private:
         if(!call)
           continue;
         ImGui::PushID(static_cast<int>(handle.slot_index()));
-        if(ImGui::Selectable(call->name().c_str(), selected_ == handle)) {
+        const auto label =
+         WindowContext::resource_label(call->name(), duplicates);
+        if(ImGui::Selectable(label.c_str(), selected_ == handle)) {
           selected_ = handle;
           rename_.reset();
           error_.clear();
@@ -131,18 +135,19 @@ private:
 
     if(rename_) {
       ImGui::InputText("Name", &*rename_);
-      ImGui::BeginDisabled(!valid_name(*rename_));
       if(ImGui::Button("Save Name")) {
         auto updated = *call;
         updated.name(*rename_);
-        context.push_edit("Rename Call",
-                          [handle = selected_, call = std::move(updated)](
-                           ApplicationState& candidate) mutable {
-                            candidate.update_call(handle, std::move(call));
-                          });
-        rename_.reset();
+        if(context.prepare_resource_name<backtest::CallStoreHandle>(
+            updated, std::optional{selected_})) {
+          context.push_edit("Rename Call",
+                            [handle = selected_, call = std::move(updated)](
+                             ApplicationState& candidate) mutable {
+                              candidate.update_call(handle, std::move(call));
+                            });
+          rename_.reset();
+        }
       }
-      ImGui::EndDisabled();
       ImGui::SameLine();
       if(ImGui::Button("Cancel Rename"))
         rename_.reset();
@@ -150,11 +155,6 @@ private:
 
     ImGui::Text("%zu records", call->records().size());
     render_list(call->records());
-  }
-
-  static bool valid_name(const std::string& name)
-  {
-    return name.find_first_not_of(" \t\r\n") != std::string::npos;
   }
 
   static bool select_column(const char* label,
@@ -191,9 +191,11 @@ private:
     const auto* target = context.app_state().get_call_if_present(draft.target);
     ImGui::SeparatorText(draft.target.valid() ? "Replace Records"
                                               : "Import New Call");
-    if(!draft.target.valid())
-      ImGui::InputText("Name", &draft.name);
-    else if(target)
+    if(!draft.target.valid()) {
+      if(ImGui::InputText("Name", &draft.name)) {
+        error_.clear();
+      }
+    } else if(target)
       ImGui::TextUnformatted(target->name().c_str());
     else
       ImGui::TextUnformatted("The selected Call is unavailable.");
@@ -232,15 +234,20 @@ private:
       ImGui::PopID();
     }
 
-    const auto ready =
-     !draft.columns.datetime.empty() && !draft.columns.asset.empty() &&
-     (draft.target.valid() ? target != nullptr : valid_name(draft.name));
+    const auto ready = !draft.columns.datetime.empty() &&
+                       !draft.columns.asset.empty() &&
+                       (!draft.target.valid() || target != nullptr);
     ImGui::BeginDisabled(!ready);
     if(ImGui::Button(draft.target.valid() ? "Replace Records"
                                           : "Import Call")) {
       try {
+        const auto name =
+         target
+          ? target->name()
+          : context.app_state()
+             .checked_resource_name<backtest::CallStoreHandle>(draft.name);
         auto call =
-         backtest::Call{target ? target->name() : draft.name,
+         backtest::Call{name,
                         backtest::import_calls(
                          draft.csv, draft.columns, draft.fields.selected)};
         if(draft.target.valid()) {
@@ -258,6 +265,7 @@ private:
            });
         }
         draft_.reset();
+        error_.clear();
       } catch(const std::exception& error) {
         error_ = error.what();
       }

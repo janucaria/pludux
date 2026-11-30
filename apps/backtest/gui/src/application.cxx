@@ -272,6 +272,11 @@ public:
       if(effect == ExecutionEffect::ApplicationReplaced) {
         const auto& settings = app_state.imgui_ini_settings();
         ImGui::LoadIniSettingsFromMemory(settings.c_str(), settings.size());
+        if(app_state.has_duplicate_resource_names()) {
+          alert_messages.push_back(
+           "This workspace contains duplicate resource names. Look for "
+           "rows marked Duplicate name and rename them to resolve conflicts.");
+        }
       }
       if(effect == ExecutionEffect::CallsChanged) {
         const auto& affected =

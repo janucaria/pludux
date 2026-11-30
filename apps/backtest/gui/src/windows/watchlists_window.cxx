@@ -93,6 +93,8 @@ private:
     ui::search_filter(self.filter_, "##watchlists_search");
     ImGui::BeginChild("watchlists_list");
     const auto& handles = state.get_watchlist_handles();
+    const auto duplicates =
+     state.duplicate_resource_names<backtest::WatchlistStoreHandle>();
     auto visible = std::size_t{};
     for(auto index = std::size_t{}; index < handles.size(); ++index) {
       const auto handle = handles[index];
@@ -105,8 +107,9 @@ private:
       ImGui::PushID(static_cast<int>(handle.generation()));
       const auto row_start = ImGui::GetCursorScreenPos();
       const auto row_width = ImGui::GetContentRegionAvail().x;
-      ImGui::TextUnformatted(
-       watchlist->name().empty() ? "Unnamed" : watchlist->name().c_str());
+      const auto label =
+       WindowContext::resource_label(watchlist->name(), duplicates);
+      ImGui::TextUnformatted(label.c_str());
       ImGui::TextDisabled("%zu initial, %zu events",
                           watchlist->asset_handles().size(),
                           watchlist->events().size());
@@ -125,7 +128,8 @@ private:
       } else if(action == ui::ResourceRowAction::Duplicate) {
         context.push_edit("Duplicate Watchlist", [handle](ApplicationState& s) {
           auto copy = s.get_watchlist(handle);
-          copy.name(copy.name() + " Copy");
+          copy.name(
+           s.copy_resource_name<backtest::WatchlistStoreHandle>(copy.name()));
           s.add_watchlist(std::move(copy));
         });
       } else if(action == ui::ResourceRowAction::MoveUp) {
@@ -229,10 +233,12 @@ private:
           }
           events.push_back({datetime, event.asset_handle, event.action});
         }
-        const auto watchlist = backtest::Watchlist{
-         draft.name.empty() ? "Unnamed" : draft.name,
-         draft.initial_assets,
-         std::move(events)};
+        auto watchlist = backtest::Watchlist{
+         draft.name, draft.initial_assets, std::move(events)};
+        if(!context.prepare_resource_name<backtest::WatchlistStoreHandle>(
+            watchlist, self.editing_handle_)) {
+          return;
+        }
         if(self.editing_handle_) {
           const auto handle = *self.editing_handle_;
           context.push_edit("Edit Watchlist",

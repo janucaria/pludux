@@ -54,6 +54,8 @@ private:
   {
     const auto& state = context.app_state();
     const auto& handles = state.get_system_handles();
+    const auto duplicates =
+     state.duplicate_resource_names<backtest::SystemStoreHandle>();
     if(ImGui::Button(PLUDUX_ICON_ADD " New System")) {
       self.editing_handle_.reset();
       self.editing_ = std::make_shared<backtest::System>();
@@ -70,8 +72,10 @@ private:
         continue;
       ++visible;
       ImGui::PushID(static_cast<int>(index));
+      const auto label =
+       WindowContext::resource_label(system.name(), duplicates);
       const auto action =
-       ui::resource_row(system.name().c_str(),
+       ui::resource_row(label.c_str(),
                         state.selected_system_handle() == handle,
                         index,
                         handles.size());
@@ -87,7 +91,10 @@ private:
         context.push_edit("Duplicate System",
                           [handle](ApplicationState& candidate) {
                             auto copy = candidate.get_system(handle);
-                            copy.name(copy.name() + " Copy");
+                            copy.name(
+                             candidate
+                              .copy_resource_name<backtest::SystemStoreHandle>(
+                               copy.name()));
                             candidate.add_system(std::move(copy));
                           });
       } else if(action == ui::ResourceRowAction::MoveUp) {
@@ -595,8 +602,11 @@ private:
     auto value = *self.editing_;
     if(!context.app_state().is_system_ready(value))
       return;
-    if(value.name().empty())
-      value.name("Unnamed");
+    if(!context.prepare_resource_name<backtest::SystemStoreHandle>(
+        value, self.editing_handle_)) {
+      return;
+    }
+    self.editing_->name(value.name());
     context.push_edit(
      self.editing_handle_ ? "Edit System" : "Add System",
      [handle = self.editing_handle_,

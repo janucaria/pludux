@@ -75,7 +75,12 @@ private:
       }
     }();
 
-    app_state.add_strategy(std::move(parsed_strategy));
+    try {
+      app_state.add_strategy(std::move(parsed_strategy));
+    } catch(const std::invalid_argument& error) {
+      throw std::invalid_argument{std::format(
+       "{} Rename the JSON file and import it again.", error.what())};
+    }
   }
 };
 

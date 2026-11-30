@@ -65,6 +65,8 @@ private:
   {
     const auto& app_state = context.app_state();
     const auto& market_handles = app_state.get_market_handles();
+    const auto duplicates =
+     app_state.duplicate_resource_names<backtest::MarketStoreHandle>();
     const auto portfolio_ptr = app_state.selected_portfolio_if_present();
 
     ImGui::BeginGroup();
@@ -94,8 +96,11 @@ private:
         const auto has_draft =
          self.selected_market_handle_opt_ == market_handle &&
          self.editing_market_ptr_ && *self.editing_market_ptr_ != market;
-        const auto display_name =
-         has_draft ? market.name() + " (Unsaved)" : market.name();
+        auto display_name =
+         WindowContext::resource_label(market.name(), duplicates);
+        if(has_draft) {
+          display_name += " (Unsaved)";
+        }
         const auto action = ui::resource_row(
          display_name.c_str(), selected, i, market_handles.size());
         if(action == ui::ResourceRowAction::Edit) {
@@ -111,7 +116,9 @@ private:
            "Duplicate Market", [market_handle](ApplicationState& app_state) {
              const auto& value = app_state.get_market(market_handle);
              auto copy = value;
-             copy.name(value.name() + " Copy");
+             copy.name(
+              app_state.copy_resource_name<backtest::MarketStoreHandle>(
+               value.name()));
              app_state.add_market(std::move(copy));
            });
         } else if(action == ui::ResourceRowAction::MoveUp) {
@@ -158,8 +165,9 @@ private:
 
     ImGui::EndChild();
     if(ImGui::Button("Create Market")) {
-      self.submit_market_changes(context);
-      self.reset();
+      if(self.submit_market_changes(context)) {
+        self.reset();
+      }
     }
 
     ImGui::SameLine();
@@ -191,10 +199,9 @@ private:
     const auto same_market = selected_market == *(self.editing_market_ptr_);
 
     if(ImGui::Button("OK")) {
-      if(!same_market) {
-        self.submit_market_changes(context);
+      if(!(!same_market) || self.submit_market_changes(context)) {
+        self.reset();
       }
-      self.reset();
     }
 
     ImGui::SameLine();
@@ -246,16 +253,16 @@ private:
     }
   }
 
-  void submit_market_changes(this auto& self, WindowContext& context)
+  bool submit_market_changes(this auto& self, WindowContext& context)
   {
+    if(!context.prepare_resource_name<backtest::MarketStoreHandle>(
+        *self.editing_market_ptr_, self.selected_market_handle_opt_)) {
+      return false;
+    }
     context.push_edit(
      self.selected_market_handle_opt_ ? "Edit Market" : "Add Market",
      [market_handle_opt = self.selected_market_handle_opt_,
       edit_market_ptr = self.editing_market_ptr_](ApplicationState& app_state) {
-       if(edit_market_ptr->name().empty()) {
-         edit_market_ptr->name("Unnamed");
-       }
-
        if(!market_handle_opt) {
          app_state.add_market(*edit_market_ptr);
          return;
@@ -263,6 +270,7 @@ private:
 
        app_state.update_market(market_handle_opt.value(), *edit_market_ptr);
      });
+    return true;
   }
 
   void reset(this MarketsWindow& self) noexcept

@@ -1782,6 +1782,8 @@ private:
   {
     const auto& app_state = context.app_state();
     const auto& strategy_handles = app_state.get_strategy_handles();
+    const auto duplicates =
+     app_state.duplicate_resource_names<backtest::StrategyStoreHandle>();
 
     ImGui::BeginGroup();
     if(ImGui::Button(PLUDUX_ICON_ADD " New Strategy")) {
@@ -1834,8 +1836,11 @@ private:
       const auto is_selected = app_state.selected_strategy_handle() == strategy_handle;
       const auto has_draft = self.selected_strategy_handle_opt_ == strategy_handle &&
                              self.has_unsaved_changes();
-      const auto display_name =
-       has_draft ? strategy_name + " (Unsaved)" : strategy_name;
+      auto display_name =
+       WindowContext::resource_label(strategy_name, duplicates);
+      if(has_draft) {
+        display_name += " (Unsaved)";
+      }
       const auto row_start = ImGui::GetCursorScreenPos();
       const auto row_width = ImGui::GetContentRegionAvail().x;
       const auto row_height = ImGui::GetFrameHeight();
@@ -1888,7 +1893,9 @@ private:
            "Duplicate Strategy", [strategy_handle](ApplicationState& app_state) {
              const auto& strategy = app_state.get_strategy(strategy_handle);
              auto duplicate_strategy = strategy;
-             duplicate_strategy.name(strategy.name() + " Copy");
+             duplicate_strategy.name(
+              app_state.copy_resource_name<backtest::StrategyStoreHandle>(
+               strategy.name()));
              app_state.add_strategy(std::move(duplicate_strategy));
            });
         }
@@ -2026,8 +2033,9 @@ private:
     ImGui::EndChild();
 
     if(ImGui::Button(PLUDUX_ICON_ADD " Create")) {
-      self.submit_strategy_changes(context);
-      self.reset();
+      if(self.submit_strategy_changes(context)) {
+        self.reset();
+      }
     }
 
     ImGui::SameLine();
@@ -2061,10 +2069,9 @@ private:
 
     const auto changed = self.has_unsaved_changes();
     if(ImGui::Button("OK")) {
-      if(changed) {
-        self.submit_strategy_changes(context);
+      if(!changed || self.submit_strategy_changes(context)) {
+        self.reset();
       }
-      self.reset();
     }
 
     ImGui::SameLine();
@@ -2075,9 +2082,10 @@ private:
     ImGui::SameLine();
     const auto draft_action = ui::apply_reset_button(changed);
     if(draft_action == ui::DraftAction::Apply) {
-      self.submit_strategy_changes(context);
-      self.editor_baseline_ptr_ =
-       std::make_shared<backtest::Strategy>(*self.editing_strategy_ptr_);
+      if(self.submit_strategy_changes(context)) {
+        self.editor_baseline_ptr_ =
+         std::make_shared<backtest::Strategy>(*self.editing_strategy_ptr_);
+      }
     } else if(draft_action == ui::DraftAction::Reset) {
       const auto strategy_handle = self.selected_strategy_handle_opt_.value();
       const auto& strategy = context.app_state().get_strategy(strategy_handle);
@@ -4738,17 +4746,17 @@ private:
     }
   }
 
-  void submit_strategy_changes(this auto& self, WindowContext& context)
+  bool submit_strategy_changes(this auto& self, WindowContext& context)
   {
+    if(!context.prepare_resource_name<backtest::StrategyStoreHandle>(
+        *self.editing_strategy_ptr_, self.selected_strategy_handle_opt_)) {
+      return false;
+    }
     context.push_edit(
      self.selected_strategy_handle_opt_ ? "Edit Strategy" : "Add Strategy",
      [strategy_handle_opt = self.selected_strategy_handle_opt_,
       edit_strategy_ptr =
        self.editing_strategy_ptr_](ApplicationState& app_state) {
-       if(edit_strategy_ptr->name().empty()) {
-         edit_strategy_ptr->name("Unnamed");
-       }
-
        if(!strategy_handle_opt) {
          app_state.add_strategy(std::move(*edit_strategy_ptr));
          return;
@@ -4756,6 +4764,7 @@ private:
 
        app_state.update_strategy(strategy_handle_opt.value(), *edit_strategy_ptr);
      });
+    return true;
   }
 
   void reset(this auto& self)
