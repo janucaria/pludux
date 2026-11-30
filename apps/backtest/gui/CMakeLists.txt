@@ -161,6 +161,7 @@ target_sources(${PROJECT_NAME} PRIVATE
     src/backtest_execution_status.cxx
     src/state_diff.cxx
     src/built_in_strategies.cxx
+    src/watchlist_draft.cxx
 
     src/actions/load_strategy_json_action.cxx
     src/actions/load_asset_csv_action.cxx
@@ -316,6 +317,7 @@ if(NOT EMSCRIPTEN AND BUILD_TESTING)
         src/state_diff.cxx
         src/command_executor.cxx
         src/actions/load_asset_csv_action.cxx
+        src/watchlist_draft.cxx
         src/serialization.cxx
   )
   target_compile_definitions(pludux-backtest-test_command_history PRIVATE

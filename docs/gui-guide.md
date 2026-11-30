@@ -65,9 +65,45 @@ open position, **Automatic** uses the attached entry record for that tag and
 
 ## Watchlists window
 
-Create, rename, duplicate, and delete Watchlists, then maintain their ordered
-Asset members. Asset order is observable: it is the final tie-break within a
-System when Portfolio comparator keys are equal.
+The Watchlist editor shows **Initial Assets** in membership order, followed by
+one row per effective date with separate **Add** and **Remove** lists. Dates
+appear in chronological order. New members join in the order shown in **Add**.
+Asset order is the final tie-break within a System when Portfolio comparator
+keys are equal. [Watchlist membership rules](portfolio-backtesting.md#watchlist-membership)
+
+To start from a file, choose **Import JSON…** in **Watchlists**. Pludux opens the
+file as a draft in the same editor used to create and edit Watchlists.
+
+```json
+{
+  "name": "Monthly rotation",
+  "initialAssets": ["BBCA", "BBRI"],
+  "events": [
+    { "date": "2025-06-02", "add": ["ASII"] },
+    { "date": "2025-03-03", "remove": ["BBRI"], "add": ["BMRI"] },
+    { "date": "2025-03-03", "add": ["TLKM"] }
+  ]
+}
+```
+
+Provide `name` and `initialAssets`. Omit `events` for a static Watchlist. Each
+event needs a date in `YYYY-MM-DD` and at least one Asset in `add` or `remove`.
+If a date appears more than once, Pludux combines the two action lists
+separately in file order. In the example, March 3 appears first with `BMRI` and
+then `TLKM` in **Add**. [Draft Watchlist JSON schema](../data/backtest/schemas/pludux.backtest.watchlist.v1-draft.json)
+
+Review the resolved Assets in the draft. Pludux looks for an exact Asset name
+first. If there is no exact match, it uses a name containing the file entry
+when exactly one Asset matches. For example, `BBCA` can resolve to `BBCA.csv`.
+If a name has several matches or none, select the intended existing Asset or
+choose **Discard**. Both actions apply wherever the name appears in the draft.
+To discard a name Pludux matched automatically, enable **Show automatic
+matches** under **Imported Asset Names**. Discarding a name also removes any
+date groups left empty by that action.
+
+Choose **Create Watchlist** once all remaining names are resolved and the membership
+history is valid. For example, an Asset must be a member before it can be
+removed. **Cancel** discards the draft.
 
 ## Profiles window
 
@@ -159,8 +195,8 @@ and [Results and Accounting](results.md) for accounting details.
 
 ## Notes
 
-- Strategy JSON import/export is available in Strategies; `.pludux` opens and saves
-  the complete workspace. Other interchange formats are not claimed here.
+- Strategies imports and exports Strategy JSON. Watchlists imports Watchlist
+  JSON. Use `.pludux` to open and save the complete workspace.
 - When a label is not explicitly verified above, follow the current GUI prompt.
 
 ## Related docs

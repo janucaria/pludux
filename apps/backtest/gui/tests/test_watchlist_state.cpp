@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -11,6 +12,7 @@ import pludux.apps.backtest.application_state;
 import pludux.apps.backtest.load_asset_csv_action;
 import pludux.apps.backtest.portfolio_strategy_selections;
 import pludux.apps.backtest.serialization;
+import pludux.apps.backtest.watchlist_draft;
 import pludux.backtest;
 
 namespace {
@@ -51,6 +53,183 @@ TEST(WatchlistState, EmptyWatchlistIsSaveableButSystemIsNotReady)
   const auto strategy = add_strategy(state);
   EXPECT_FALSE(state.is_system_ready(
    System{"Test", watchlist, add_profile(state), {}, StrategySetup{strategy}}));
+}
+
+TEST(WatchlistImport, MergesRepeatedDatesAndPreservesEachListsOrder)
+{
+  auto state = ApplicationState{};
+  for(const auto* name : {"A", "B", "C", "D", "E", "F", "G"})
+    state.add_asset(Asset{name});
+  const auto& handles = state.get_asset_handles();
+  auto input = std::istringstream{R"({
+    "name": "Dated",
+    "initialAssets": ["B", "A"],
+    "events": [
+      {"date": "2021-06-21", "add": ["G"]},
+      {"date": "2021-02-01", "add": ["D", "C"], "remove": ["B"]},
+      {"date": "2021-06-21", "remove": ["D"]},
+      {"date": "2021-02-01", "add": ["F", "E"], "remove": ["A"]}
+    ]
+  })"};
+
+  const auto draft = pludux::apps::import_watchlist_draft(input, state);
+  ASSERT_EQ(draft.dates.size(), 2u);
+  EXPECT_EQ(draft.dates[0].date, "2021-02-01");
+  EXPECT_EQ(draft.dates[1].date, "2021-06-21");
+  const auto watchlist = pludux::apps::make_watchlist(draft, state);
+  EXPECT_EQ(watchlist.asset_handles(), (std::vector{handles[1], handles[0]}));
+  const auto february = pludux::backtest::parse_candle_datetime("2021-02-01");
+  const auto june = pludux::backtest::parse_candle_datetime("2021-06-21");
+  const auto add = WatchlistEventAction::Add;
+  const auto remove = WatchlistEventAction::Remove;
+  EXPECT_EQ(watchlist.events(),
+            (std::vector<WatchlistEvent>{{february, handles[3], add},
+                                         {february, handles[2], add},
+                                         {february, handles[1], remove},
+                                         {february, handles[5], add},
+                                         {february, handles[4], add},
+                                         {february, handles[0], remove},
+                                         {june, handles[6], add},
+                                         {june, handles[3], remove}}));
+  EXPECT_EQ(watchlist.all_asset_handles(),
+            (std::vector{handles[1],
+                         handles[0],
+                         handles[3],
+                         handles[2],
+                         handles[5],
+                         handles[4],
+                         handles[6]}));
+  EXPECT_TRUE(state.get_watchlist_handles().empty());
+}
+
+TEST(WatchlistImport, ResolvesExactAndUniqueNamesAndWaitsForManualChoices)
+{
+  auto state = ApplicationState{};
+  for(const auto* name :
+      {"AALI.csv", "AALI", "ACES.csv", "Market BMRI", "BMRI.csv", "ADHI"})
+    state.add_asset(Asset{name});
+  const auto& handles = state.get_asset_handles();
+  auto input = std::istringstream{R"({
+    "name": "Resolved",
+    "initialAssets": ["AALI", "ACES", "BMRI"],
+    "events": [{"date": "2021-02-01", "remove": ["BMRI"], "add": ["Unknown"]}]
+  })"};
+
+  auto draft = pludux::apps::import_watchlist_draft(input, state);
+  EXPECT_EQ(draft.matches.at("AALI").selected, handles[1]);
+  EXPECT_EQ(draft.matches.at("ACES").selected, handles[2]);
+  EXPECT_EQ(draft.matches.at("BMRI").candidates,
+            (std::vector{handles[3], handles[4]}));
+  EXPECT_FALSE(draft.matches.at("BMRI").selected.valid());
+  EXPECT_TRUE(draft.matches.at("Unknown").candidates.empty());
+  EXPECT_THROW(pludux::apps::make_watchlist(draft, state),
+               std::invalid_argument);
+
+  draft.matches.at("BMRI").selected = handles[4];
+  draft.matches.at("Unknown").selected = handles[2];
+  EXPECT_THROW(pludux::apps::make_watchlist(draft, state),
+               std::invalid_argument);
+  draft.matches.at("Unknown").selected = handles[5];
+  const auto watchlist = pludux::apps::make_watchlist(draft, state);
+  EXPECT_EQ(watchlist.asset_handles(),
+            (std::vector{handles[1], handles[2], handles[4]}));
+  ASSERT_EQ(watchlist.events().size(), 2u);
+  EXPECT_EQ(watchlist.events()[0].asset_handle, handles[5]);
+  EXPECT_EQ(watchlist.events()[1].asset_handle, handles[4]);
+
+  ASSERT_TRUE(state.remove_asset(handles[5]));
+  EXPECT_THROW(pludux::apps::make_watchlist(draft, state),
+               std::invalid_argument);
+}
+
+TEST(WatchlistImport, DiscardsEveryOccurrenceAndDropsOnlyEmptiedDates)
+{
+  auto state = ApplicationState{};
+  state.add_asset(Asset{"Keep.csv"});
+  state.add_asset(Asset{"Join"});
+  auto input = std::istringstream{R"({
+    "name": "Discard",
+    "initialAssets": ["Unknown"],
+    "events": [
+      {"date": "2021-01-01", "remove": ["Unknown"]},
+      {"date": "2021-02-01", "add": ["Keep", "Unknown", "Join"]},
+      {"date": "2021-03-01", "remove": ["Keep.csv", "Unknown"]}
+    ]
+  })"};
+  auto draft = pludux::apps::import_watchlist_draft(input, state);
+  EXPECT_THROW(pludux::apps::make_watchlist(draft, state),
+               std::invalid_argument);
+  draft.discard_asset_name("Unknown");
+
+  EXPECT_FALSE(draft.matches.contains("Unknown"));
+  EXPECT_TRUE(draft.initial_assets.empty());
+  ASSERT_EQ(draft.dates.size(), 2u);
+  EXPECT_EQ(draft.dates[0].date, "2021-02-01");
+  EXPECT_EQ(draft.dates[1].date, "2021-03-01");
+  const auto& handles = state.get_asset_handles();
+  const auto watchlist = pludux::apps::make_watchlist(draft, state);
+  ASSERT_EQ(watchlist.events().size(), 3u);
+  EXPECT_EQ(watchlist.events()[0].asset_handle, handles[0]);
+  EXPECT_EQ(watchlist.events()[1].asset_handle, handles[1]);
+
+  draft.discard_asset_name("Keep.csv");
+  EXPECT_TRUE(draft.matches.at("Keep").selected.valid());
+  ASSERT_EQ(draft.dates.size(), 1u);
+  EXPECT_EQ(pludux::apps::make_watchlist(draft, state).events().size(), 2u);
+}
+
+TEST(WatchlistImport, RejectsInvalidStructureAndCalendarDates)
+{
+  const auto state = ApplicationState{};
+  for(
+   const auto* json :
+   {R"({"name":"Invalid"})",
+    R"({"name":"Invalid","initialAssets":[1]})",
+    R"({"name":"Invalid","initialAssets":[" "]})",
+    R"({"name":"Invalid","initialAssets":[],"events":{}})",
+    R"({"name":"Invalid","initialAssets":[],"events":[{"date":"2021-02-01","add":["A"],"remov":["B"]}]})",
+    R"({"name":"Invalid","initialAssets":[],"events":[{"date":"2021-02-01","add":[],"remove":[]}]})",
+    R"({"name":"Invalid","initialAssets":[],"events":[{"date":"2021-02-29","add":["A"]}]})",
+    R"({"name":"Invalid","initialAssets":[],"events":[{"date":"2021-02-01T12:00","add":["A"]}]})"}) {
+    SCOPED_TRACE(json);
+    auto input = std::istringstream{json};
+    EXPECT_THROW(pludux::apps::import_watchlist_draft(input, state),
+                 std::invalid_argument);
+  }
+}
+
+TEST(WatchlistImport, AcceptsAStaticWatchlist)
+{
+  auto state = ApplicationState{};
+  state.add_asset(Asset{"AALI"});
+  auto input =
+   std::istringstream{R"({"name":"Static","initialAssets":["AALI"]})"};
+  const auto draft = pludux::apps::import_watchlist_draft(input, state);
+  const auto watchlist = pludux::apps::make_watchlist(draft, state);
+  EXPECT_EQ(watchlist.name(), "Static");
+  EXPECT_EQ(watchlist.asset_handles(), state.get_asset_handles());
+  EXPECT_TRUE(watchlist.events().empty());
+}
+
+TEST(WatchlistEditor, NoOpAndRenamePreserveLegacyTimestampsAndEventOrder)
+{
+  const auto state = ApplicationState{};
+  using pludux::backtest::AssetStoreHandle;
+  const auto initial = std::vector{AssetStoreHandle{0, 1}};
+  const auto events = std::vector<WatchlistEvent>{
+   {200000.125, AssetStoreHandle{1, 1}, WatchlistEventAction::Add},
+   {200000.125, initial.front(), WatchlistEventAction::Remove},
+   {200000.125, AssetStoreHandle{2, 1}, WatchlistEventAction::Add},
+   {200000.25, initial.front(), WatchlistEventAction::Add}};
+  const auto original = Watchlist{"Legacy", initial, events};
+
+  auto draft = pludux::apps::edit_watchlist_draft(original);
+  ASSERT_EQ(draft.dates.size(), 2u);
+  EXPECT_EQ(pludux::apps::make_watchlist(draft, state), original);
+  draft.name = "Renamed";
+  const auto renamed = pludux::apps::make_watchlist(draft, state);
+  EXPECT_EQ(renamed.name(), "Renamed");
+  EXPECT_TRUE(renamed.equivalent_rules(original));
 }
 
 TEST(WatchlistState, SystemIsReadyWhenEveryWatchlistAssetExists)

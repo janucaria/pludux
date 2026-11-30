@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://pludux.com/schemas/pludux.backtest.watchlist.v1-draft.json",
+  "title": "Pludux Backtest Watchlist Schema",
+  "description": "Import format for one Watchlist. Pludux resolves the Asset names and validates the resulting membership history before creating the Watchlist.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "initialAssets"],
+  "properties": {
+    "name": {
+      "$ref": "#/$defs/nonBlankName",
+      "description": "Name of the new Watchlist."
+    },
+    "initialAssets": {
+      "$ref": "#/$defs/assetNames",
+      "description": "Assets in the Watchlist before the first event, in membership order. Use an empty array if it starts empty."
+    },
+    "events": {
+      "type": "array",
+      "description": "Membership changes in any date order. Pludux combines objects for the same date by appending to the add and remove lists separately in file order, then sorts the groups by date.",
+      "items": { "$ref": "#/$defs/membershipEvent" }
+    }
+  },
+  "$defs": {
+    "nonBlankName": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "assetNames": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/nonBlankName" }
+    },
+    "membershipEvent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["date"],
+      "properties": {
+        "date": {
+          "type": "string",
+          "format": "date",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$",
+          "description": "Effective date in YYYY-MM-DD, using the same local calendar as imported Asset data."
+        },
+        "add": {
+          "$ref": "#/$defs/assetNames",
+          "description": "Assets that join on this date, in the order they are appended to the Watchlist."
+        },
+        "remove": {
+          "$ref": "#/$defs/assetNames",
+          "description": "Assets that leave on this date."
+        }
+      },
+      "anyOf": [
+        {
+          "required": ["add"],
+          "properties": { "add": { "minItems": 1 } }
+        },
+        {
+          "required": ["remove"],
+          "properties": { "remove": { "minItems": 1 } }
+        }
+      ]
+    }
+  }
+}
