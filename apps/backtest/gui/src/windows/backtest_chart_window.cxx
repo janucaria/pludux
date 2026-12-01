@@ -28,6 +28,7 @@ export module pludux.apps.backtest:windows.backtest_chart_window;
 import pludux.backtest;
 import pludux.apps.backtest.application_state;
 import pludux.apps.backtest.portfolio_strategy_selections;
+import pludux.apps.backtest.watchlist_draft;
 import :backtest_execution_status;
 import :charts.backtest_chart_state;
 import :window_context;
@@ -311,6 +312,21 @@ public:
       ImGui::TextDisabled("Stale price: valued at the backtest's last close");
     }
 
+    const auto* watchlist =
+     app_state.get_watchlist_if_present(system.watchlist_handle());
+    const auto watchlist_overlay =
+     watchlist ? make_watchlist_chart_overlay(
+                  *watchlist, asset_handle, backtest_timestamps)
+               : WatchlistChartOverlay{};
+    const auto draw_watchlist_shading = [&] {
+      draw_watchlist_gaps(watchlist_overlay);
+    };
+    const auto draw_watchlist_markers = [&] {
+      if(watchlist) {
+        draw_watchlist_transitions(watchlist_overlay, watchlist->name());
+      }
+    };
+
     const auto inspected_index = *self.chart_state_.inspected_bar();
     const auto chart_position = ImGui::GetCursorScreenPos();
     const auto chart_size = ImGui::GetContentRegionAvail();
@@ -367,27 +383,32 @@ public:
        drawdown_plot ? "##DrawdownTopPlot" : "##TopPlot";
       if(ImPlot::BeginPlot(top_plot_id, plot_size, plot_flags)) {
         setup_x_axis(++current_row == total_row_count);
+        const auto setup_y_axis = [&](const char* label, const char* format) {
+          ImPlot::SetupAxis(ImAxis_Y1, label, axis_y_flags);
+          ImPlot::SetupAxisFormat(ImAxis_Y1, format);
+          draw_watchlist_shading();
+        };
 
         auto pnl_points = std::vector<SingleAssetPnlPoint>{};
         switch(top_plot) {
         case BacktestTopPlot::Equity:
-          ImPlot::SetupAxis(ImAxis_Y1, "% Equity", axis_y_flags);
-          ImPlot::SetupAxisFormat(ImAxis_Y1, "%.0f");
+          setup_y_axis("% Equity", "%.0f");
           self.plot_equity(
            union_timeline, backtest_timestamps, portfolio.initial_capital());
           break;
         case BacktestTopPlot::Drawdown:
           setup_drawdown_axis("% Drawdown", axis_y_flags);
+          draw_watchlist_shading();
           self.plot_drawdown(union_timeline, backtest_timestamps);
           break;
         case BacktestTopPlot::NetPnl:
         case BacktestTopPlot::PnlDrawdown: {
           const auto net_pnl = !drawdown_plot;
           if(net_pnl) {
-            ImPlot::SetupAxis(ImAxis_Y1, "% Net P&L", axis_y_flags);
-            ImPlot::SetupAxisFormat(ImAxis_Y1, "%.0f");
+            setup_y_axis("% Net P&L", "%.0f");
           } else {
             setup_drawdown_axis("% P&L Drawdown", axis_y_flags);
+            draw_watchlist_shading();
           }
           const auto initial_capital = portfolio.initial_capital();
           pnl_points = single_asset_pnl(
@@ -407,31 +428,27 @@ public:
           break;
         }
         case BacktestTopPlot::ShadowReturn:
-          ImPlot::SetupAxis(ImAxis_Y1, "Shadow return", axis_y_flags);
-          ImPlot::SetupAxisFormat(ImAxis_Y1, "%.2f");
-           self.plot_shadow_return(backtest_timelines, strategy_index);
+          setup_y_axis("Shadow return", "%.2f");
+          self.plot_shadow_return(backtest_timelines, strategy_index);
           break;
         case BacktestTopPlot::FrequentistPerformance:
-          ImPlot::SetupAxis(ImAxis_Y1, "Win / mean", axis_y_flags);
-          ImPlot::SetupAxisFormat(ImAxis_Y1, "%.2f");
-           self.plot_frequentist_performance(backtest_timelines, strategy_index);
+          setup_y_axis("Win / mean", "%.2f");
+          self.plot_frequentist_performance(backtest_timelines, strategy_index);
           break;
         case BacktestTopPlot::CurrentStreaks:
-          ImPlot::SetupAxis(ImAxis_Y1, "Current streak", axis_y_flags);
-          ImPlot::SetupAxisFormat(ImAxis_Y1, "%.0f");
-           self.plot_strategy_streaks(backtest_timelines, strategy_index);
+          setup_y_axis("Current streak", "%.0f");
+          self.plot_strategy_streaks(backtest_timelines, strategy_index);
           break;
         case BacktestTopPlot::BayesianWin:
-          ImPlot::SetupAxis(ImAxis_Y1, "Bayesian win", axis_y_flags);
-          ImPlot::SetupAxisFormat(ImAxis_Y1, "%.2f");
-           self.plot_bayesian_win(backtest_timelines, strategy_index);
+          setup_y_axis("Bayesian win", "%.2f");
+          self.plot_bayesian_win(backtest_timelines, strategy_index);
           break;
         case BacktestTopPlot::BayesianPayoff:
-          ImPlot::SetupAxis(ImAxis_Y1, "Bayesian payoff", axis_y_flags);
-          ImPlot::SetupAxisFormat(ImAxis_Y1, "%.2f");
-           self.plot_bayesian_payoff(backtest_timelines, strategy_index);
+          setup_y_axis("Bayesian payoff", "%.2f");
+          self.plot_bayesian_payoff(backtest_timelines, strategy_index);
           break;
         }
+        draw_watchlist_markers();
         self.render_top_plot_legend(union_timeline,
                                     backtest_timelines,
                                     pnl_points,
@@ -448,6 +465,7 @@ public:
 
         ImPlot::SetupAxis(ImAxis_Y1, "Price", axis_y_flags);
         ImPlot::SetupAxisFormat(ImAxis_Y1, "%.0f");
+        draw_watchlist_shading();
 
         if(self.chart_state_.show_risk()) {
           self.plot_position(
@@ -463,6 +481,7 @@ public:
           self.plot_signal(
             "Trade Signals", backtest_timelines, asset, strategy_index);
         }
+        draw_watchlist_markers();
         self.render_price_legend(asset, inspected_index, overlay_value_groups);
 
         self.record_crosshair_plot(
@@ -478,8 +497,10 @@ public:
         ImPlot::SetupAxis(
          ImAxis_Y1, "Volume", axis_y_flags | ImPlotAxisFlags_LockMin);
         ImPlot::SetupAxisFormat(ImAxis_Y1, volume_formatter);
+        draw_watchlist_shading();
 
         self.plot_volume("Volume", asset, timeline_size);
+        draw_watchlist_markers();
         self.render_volume_legend(asset, inspected_index);
 
         self.record_crosshair_plot(
@@ -498,6 +519,7 @@ public:
 
             ImPlot::SetupAxis(
              ImAxis_Y1, plot_group.name().c_str(), axis_y_flags);
+            draw_watchlist_shading();
 
             auto plot_values = std::vector<PlotValue>{};
             auto item_index = std::size_t{0};
@@ -516,6 +538,7 @@ public:
               plot_method(context_for_plot);
               ++item_index;
             }
+            draw_watchlist_markers();
             self.render_plot_value_legend(plot_group.name(), plot_values);
 
             self.record_crosshair_plot(
@@ -539,6 +562,81 @@ public:
   }
 
 private:
+  static void draw_watchlist_gaps(const WatchlistChartOverlay& overlay)
+  {
+    if(overlay.gaps.empty()) {
+      return;
+    }
+
+    const auto limits = ImPlot::GetPlotLimits().X;
+    const auto top = ImPlot::GetPlotPos().y;
+    const auto bottom = top + ImPlot::GetPlotSize().y;
+    auto* draw_list = ImPlot::GetPlotDrawList();
+    ImPlot::PushPlotClipRect();
+    for(const auto& gap : overlay.gaps) {
+      const auto start = std::max(gap.start, limits.Min);
+      const auto end = std::min(gap.end, limits.Max);
+      if(start < end) {
+        const auto left = ImPlot::PlotToPixels(start, 0).x;
+        const auto right = ImPlot::PlotToPixels(end, 0).x;
+        draw_list->AddRectFilled(
+         {left, top}, {right, bottom}, IM_COL32(128, 128, 128, 48));
+      }
+    }
+    ImPlot::PopPlotClipRect();
+  }
+
+  static void draw_watchlist_transitions(const WatchlistChartOverlay& overlay,
+                                         const std::string& watchlist_name)
+  {
+    if(overlay.transitions.empty()) {
+      return;
+    }
+
+    const auto limits = ImPlot::GetPlotLimits().X;
+    const auto top = ImPlot::GetPlotPos().y;
+    const auto bottom = top + ImPlot::GetPlotSize().y;
+    const auto mouse_x = ImGui::GetMousePos().x;
+    const auto hovered = ImPlot::IsPlotHovered();
+    const auto color = ImGui::GetColorU32(ImGuiCol_Text, 0.65f);
+    constexpr auto thickness = 0.6f;
+    auto tooltip_open = false;
+    auto* draw_list = ImPlot::GetPlotDrawList();
+    ImPlot::PushPlotClipRect();
+    for(const auto& transition : overlay.transitions) {
+      if(transition.x < limits.Min || transition.x > limits.Max) {
+        continue;
+      }
+
+      const auto x = ImPlot::PlotToPixels(transition.x, 0).x;
+      const auto added =
+       transition.action == backtest::WatchlistEventAction::Add;
+      if(added) {
+        draw_list->AddLine({x, top}, {x, bottom}, color, thickness);
+      } else {
+        for(auto y = top; y < bottom; y += 8.0f) {
+          draw_list->AddLine(
+           {x, y}, {x, std::min(y + 4.0f, bottom)}, color, thickness);
+        }
+      }
+
+      if(hovered && std::abs(x - mouse_x) <= 4.0f) {
+        if(!tooltip_open) {
+          ImGui::BeginTooltip();
+          ImGui::TextUnformatted(watchlist_name.c_str());
+          tooltip_open = true;
+        }
+        ImGui::Text("%s (%s)",
+                    added ? "Added to Watchlist" : "Removed from Watchlist",
+                    watchlist_event_date_text(transition.datetime).c_str());
+      }
+    }
+    if(tooltip_open) {
+      ImGui::EndTooltip();
+    }
+    ImPlot::PopPlotClipRect();
+  }
+
   struct CrosshairState {
     std::vector<ImRect> plot_rects;
     std::optional<std::size_t> hovered_plot_index;

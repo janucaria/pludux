@@ -73,15 +73,7 @@ auto make_watchlist(const WatchlistDraft& draft,
                     const backtest::Workspace& workspace)
  -> backtest::Watchlist;
 
-} // namespace pludux::apps
-
-namespace pludux::apps {
-namespace {
-
-using backtest::WatchlistEventAction;
-using jsoncons::ojson;
-
-auto event_date_text(double datetime) -> std::string
+inline auto watchlist_event_date_text(double datetime) -> std::string
 {
   if(datetime >= static_cast<double>(std::numeric_limits<std::time_t>::min()) &&
      datetime < static_cast<double>(std::numeric_limits<std::time_t>::max())) {
@@ -101,6 +93,14 @@ auto event_date_text(double datetime) -> std::string
   }
   return std::format("{:.17g}", datetime);
 }
+
+} // namespace pludux::apps
+
+namespace pludux::apps {
+namespace {
+
+using backtest::WatchlistEventAction;
+using jsoncons::ojson;
 
 void check_fields(const ojson& value,
                   std::string_view path,
@@ -214,7 +214,7 @@ auto edit_watchlist_draft(const backtest::Watchlist& watchlist)
     if(draft.dates.empty() ||
        draft.dates.back().original_datetime != event.datetime)
       draft.dates.push_back(
-       {event_date_text(event.datetime), {}, event.datetime});
+       {watchlist_event_date_text(event.datetime), {}, event.datetime});
     draft.dates.back().changes.push_back({event.asset_handle, event.action});
   }
   return draft;
@@ -302,7 +302,7 @@ auto make_watchlist(const WatchlistDraft& draft,
       if(draft.imported)
         datetime = parse_import_date(group.date);
       else if(group.original_datetime &&
-              event_date_text(*group.original_datetime) == group.date)
+              watchlist_event_date_text(*group.original_datetime) == group.date)
         datetime = *group.original_datetime;
       else
         datetime = backtest::parse_candle_datetime(group.date);

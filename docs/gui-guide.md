@@ -182,6 +182,14 @@ Drawdown and P&L Drawdown keep 0% at the bottom of the Y-axis when you zoom.
 The Equity legend shows the amount and its percentage of Portfolio initial
 capital for the inspected timestamp.
 
+In the Single-Asset Chart, all visible plots shade the periods when the Asset
+was outside the selected System's Watchlist. Shading covers the time before the
+Asset first joins and each gap from removal to re-addition. If the Asset never
+rejoins, shading continues to the end of the chart. Vertical lines use distinct
+styles for additions and removals. When there is no candle on an effective date,
+its line appears between candles. Hover over a line to see the Watchlist, action,
+and effective date. [Watchlist membership rules](portfolio-backtesting.md#watchlist-membership)
+
 The Single-Asset Chart's top plot selector offers Equity and Drawdown for the
 Portfolio, and Net P&L and P&L Drawdown for the selected setup. The Net P&L legend
 shows the amount and the percentage of Portfolio initial capital. P&L Drawdown

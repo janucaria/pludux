@@ -3,6 +3,7 @@ module;
 #include <algorithm>
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -34,6 +35,68 @@ constexpr auto is_drawdown_plot(BacktestTopPlot plot) noexcept -> bool
 {
   return plot == BacktestTopPlot::Drawdown ||
          plot == BacktestTopPlot::PnlDrawdown;
+}
+
+struct WatchlistChartOverlay {
+  struct Gap {
+    double start;
+    double end;
+  };
+
+  struct Transition {
+    double x;
+    double datetime;
+    backtest::WatchlistEventAction action;
+  };
+
+  std::vector<Gap> gaps;
+  std::vector<Transition> transitions;
+};
+
+inline auto make_watchlist_chart_overlay(const backtest::Watchlist& watchlist,
+                                         backtest::AssetStoreHandle asset,
+                                         std::span<const double> timestamps)
+ -> WatchlistChartOverlay
+{
+  auto overlay = WatchlistChartOverlay{};
+  if(timestamps.empty()) {
+    return overlay;
+  }
+
+  auto member = std::ranges::contains(watchlist.asset_handles(), asset);
+  auto gap_start = -0.5;
+  for(const auto& event : watchlist.events()) {
+    if(event.datetime > timestamps.back()) {
+      break;
+    }
+    if(event.asset_handle != asset) {
+      continue;
+    }
+
+    member = event.action == backtest::WatchlistEventAction::Add;
+    if(event.datetime < timestamps.front()) {
+      continue;
+    }
+
+    const auto next = std::ranges::lower_bound(timestamps, event.datetime);
+    auto x = static_cast<double>(next - timestamps.begin());
+    if(next != timestamps.begin() && *next != event.datetime) {
+      // The chart spaces candles evenly. Interpolate only within this gap.
+      x -= (*next - event.datetime) / (*next - *(next - 1));
+    }
+    overlay.transitions.push_back({x, event.datetime, event.action});
+    if(member) {
+      overlay.gaps.push_back({gap_start, x});
+    } else {
+      gap_start = x;
+    }
+  }
+
+  if(!member) {
+    overlay.gaps.push_back(
+     {gap_start, static_cast<double>(timestamps.size()) - 0.5});
+  }
+  return overlay;
 }
 
 class BacktestChartState {
