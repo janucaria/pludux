@@ -71,6 +71,14 @@ appear in chronological order. New members join in the order shown in **Add**.
 Asset order is the final tie-break within a System when Portfolio comparator
 keys are equal. [Watchlist membership rules](portfolio-backtesting.md#watchlist-membership)
 
+Choose **Edit Assets** under **Initial Assets** or under a date's **Add** or
+**Remove** list. Search for Assets and check or uncheck them to change which
+ones appear in that list. **Select Shown** and **Clear Shown** affect the search
+results, and other selections stay checked as you search. **Apply** updates the
+draft. New entries appear at the end in workspace order, and the row arrows
+let you adjust their order. Choose **Save Changes** or **Create Watchlist** to
+save the draft.
+
 To start from a file, choose **Import JSON…** in **Watchlists**. Pludux opens the
 file as a draft in the same editor used to create and edit Watchlists.
 

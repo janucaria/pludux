@@ -58,6 +58,7 @@ public:
     self.editing_.reset();
     self.editing_handle_.reset();
     self.error_.clear();
+    self.asset_choices_.clear();
     self.show_automatic_matches_ = false;
 #ifdef __EMSCRIPTEN__
     self.upload_active_ = false;
@@ -66,10 +67,19 @@ public:
   }
 
 private:
+  struct AssetChoice {
+    std::string label;
+    backtest::AssetStoreHandle handle;
+    std::optional<std::size_t> row;
+    bool included;
+  };
+
   std::optional<backtest::WatchlistStoreHandle> editing_handle_;
   std::optional<WatchlistDraft> editing_;
   std::string error_;
   ImGuiTextFilter filter_;
+  ImGuiTextFilter asset_filter_;
+  std::vector<AssetChoice> asset_choices_;
   bool show_automatic_matches_{};
 #ifdef __EMSCRIPTEN__
   bool upload_active_{};
@@ -212,16 +222,14 @@ private:
 
   static auto select_asset(const char* id,
                            const char* preview,
-                           const ApplicationState& state,
-                           const auto& include) -> backtest::AssetStoreHandle
+                           const ApplicationState& state)
+   -> backtest::AssetStoreHandle
   {
     auto selected = backtest::AssetStoreHandle{};
     if(ImGui::BeginCombo(id, preview)) {
       const auto duplicates =
        state.duplicate_resource_names<backtest::AssetStoreHandle>();
       for(const auto handle : state.get_asset_handles()) {
-        if(!include(handle))
-          continue;
         const auto* asset = state.get_asset_if_present(handle);
         if(!asset)
           continue;
@@ -281,8 +289,7 @@ private:
       if(const auto handle =
           select_asset("##resolve",
                        selected ? selected->name().c_str() : "Select Asset...",
-                       state,
-                       [](auto) { return true; });
+                       state);
          handle.valid()) {
         match.selected = handle;
       }
@@ -294,6 +301,120 @@ private:
         ImGui::SetTooltip("Remove this name from Initial Assets and all dates");
       ImGui::PopID();
     }
+  }
+
+  auto render_asset_picker(const char* title,
+                           const WatchlistDraft& draft,
+                           const ApplicationState& state,
+                           const auto& rows,
+                           const auto& asset_reference,
+                           const auto& in_section)
+   -> std::optional<WatchlistAssetListEdit>
+  {
+    if(ImGui::Button("Edit Assets...")) {
+      asset_choices_.clear();
+      asset_filter_.Clear();
+      const auto duplicates =
+       state.duplicate_resource_names<backtest::AssetStoreHandle>();
+      const auto asset_label = [&](const auto& asset, auto handle) {
+        auto label = std::string{asset.name()};
+        if(duplicates.contains(backtest::Workspace::resource_name_key(label)))
+          label += std::format(" (Asset {})", handle.slot_index());
+        return label;
+      };
+      auto listed =
+       std::set<std::pair<backtest::StoreIndex, backtest::StoreGeneration>>{};
+      for(auto index = std::size_t{}; index < rows.size(); ++index) {
+        const auto& row = rows[index];
+        const auto& reference = asset_reference(row);
+        const auto handle = draft.asset_handle(reference);
+        listed.emplace(handle.slot_index(), handle.generation());
+        if(!in_section(row))
+          continue;
+        const auto* asset = state.get_asset_if_present(handle);
+        auto label = asset ? asset_label(*asset, handle) : "Missing Asset";
+        if(const auto* name = std::get_if<std::string>(&reference)) {
+          if(!asset || *name != asset->name())
+            label = *name + " -> " + (asset ? label : "Unresolved");
+        }
+        asset_choices_.push_back({std::move(label), handle, index, true});
+      }
+      for(const auto handle : state.get_asset_handles()) {
+        if(listed.contains({handle.slot_index(), handle.generation()}))
+          continue;
+        if(const auto* asset = state.get_asset_if_present(handle))
+          asset_choices_.push_back(
+           {asset_label(*asset, handle), handle, std::nullopt, false});
+      }
+      ImGui::OpenPopup(title);
+    }
+
+    auto edit = std::optional<WatchlistAssetListEdit>{};
+    if(!ImGui::IsPopupOpen(title))
+      return edit;
+    const auto& work_size = ImGui::GetMainViewport()->WorkSize;
+    ImGui::SetNextWindowSize(
+     ImVec2{std::min(36 * ImGui::GetFontSize(), 0.9f * work_size.x),
+            std::min(29 * ImGui::GetFontSize(), 0.9f * work_size.y)},
+     ImGuiCond_Appearing);
+    if(!ImGui::BeginPopupModal(
+        title, nullptr, ImGuiWindowFlags_NoSavedSettings))
+      return edit;
+
+    if(ImGui::IsWindowAppearing())
+      ImGui::SetKeyboardFocusHere();
+    ui::search_filter(asset_filter_, "##search");
+    auto shown = std::vector<std::size_t>{};
+    for(auto index = std::size_t{}; index < asset_choices_.size(); ++index) {
+      if(asset_filter_.PassFilter(asset_choices_[index].label.c_str()))
+        shown.push_back(index);
+    }
+    ImGui::BeginDisabled(shown.empty());
+    const auto select_shown = ImGui::Button("Select Shown");
+    ImGui::SameLine();
+    const auto clear_shown = ImGui::Button("Clear Shown");
+    ImGui::EndDisabled();
+    if(select_shown || clear_shown) {
+      for(const auto index : shown)
+        asset_choices_[index].included = select_shown;
+    }
+    if(ImGui::BeginChild("##choices",
+                         ImVec2{0, -2 * ImGui::GetFrameHeightWithSpacing()},
+                         ImGuiChildFlags_Borders)) {
+      if(shown.empty())
+        ImGui::TextDisabled(asset_choices_.empty() ? "No Assets available."
+                                                   : "No Assets match.");
+      auto clipper = ImGuiListClipper{};
+      clipper.Begin(static_cast<int>(shown.size()));
+      while(clipper.Step()) {
+        for(auto row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+          const auto index = shown[row];
+          auto& choice = asset_choices_[index];
+          ImGui::PushID(static_cast<int>(index));
+          ImGui::Checkbox(choice.label.c_str(), &choice.included);
+          ImGui::PopID();
+        }
+      }
+    }
+    ImGui::EndChild();
+    const auto selected =
+     std::ranges::count(asset_choices_, true, &AssetChoice::included);
+    ImGui::Text("%zu selected", static_cast<std::size_t>(selected));
+    if(ImGui::Button("Apply")) {
+      edit.emplace();
+      for(const auto& choice : asset_choices_) {
+        if(choice.row && !choice.included)
+          edit->removed_rows.insert(*choice.row);
+        else if(!choice.row && choice.included)
+          edit->added_assets.push_back(choice.handle);
+      }
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::SameLine();
+    if(ImGui::Button("Cancel"))
+      ImGui::CloseCurrentPopup();
+    ImGui::EndPopup();
+    return edit;
   }
 
   static auto render_asset_row(const WatchlistAssetReference& reference,
@@ -330,13 +451,22 @@ private:
     return action;
   }
 
-  static void render_initial_assets(WatchlistDraft& draft,
-                                    const ApplicationState& state)
+  void render_initial_assets(WatchlistDraft& draft,
+                             const ApplicationState& state)
   {
     if(!ImGui::CollapsingHeader("Initial Assets",
                                 ImGuiTreeNodeFlags_DefaultOpen))
       return;
     auto& assets = draft.initial_assets;
+    if(const auto edit = render_asset_picker(
+        "Edit Initial Assets",
+        draft,
+        state,
+        assets,
+        [](const auto& reference) -> const auto& { return reference; },
+        [](const auto&) { return true; })) {
+      edit->apply_to(draft);
+    }
     for(auto index = std::size_t{}; index < assets.size();) {
       ImGui::PushID(static_cast<int>(index));
       const auto action = render_asset_row(
@@ -352,27 +482,24 @@ private:
         ++index;
       }
     }
-
-    if(const auto handle = select_asset(
-        "##initial",
-        "Add Asset...",
-        state,
-        [&](auto handle) {
-          return std::ranges::none_of(assets, [&](const auto& reference) {
-            return draft.asset_handle(reference) == handle;
-          });
-        });
-       handle.valid()) {
-      assets.emplace_back(handle);
-    }
   }
 
-  static void render_change_list(WatchlistDateDraft& date,
-                                 backtest::WatchlistEventAction action,
-                                 const WatchlistDraft& draft,
-                                 const ApplicationState& state)
+  void render_change_list(WatchlistDateDraft& date,
+                          backtest::WatchlistEventAction action,
+                          const WatchlistDraft& draft,
+                          const ApplicationState& state)
   {
     auto& changes = date.changes;
+    if(const auto edit = render_asset_picker(
+        action == backtest::WatchlistEventAction::Add ? "Edit Assets to Add"
+                                                      : "Edit Assets to Remove",
+        draft,
+        state,
+        changes,
+        [](const auto& change) -> const auto& { return change.asset; },
+        [action](const auto& change) { return change.action == action; })) {
+      edit->apply_to(date, action);
+    }
     auto previous = changes.end();
     auto removed = changes.end();
     for(auto change = changes.begin(); change != changes.end(); ++change) {
@@ -399,21 +526,9 @@ private:
     }
     if(removed != changes.end())
       changes.erase(removed);
-    if(const auto handle = select_asset(
-        "##change",
-        "Select Asset...",
-        state,
-        [&](auto handle) {
-          return std::ranges::none_of(changes, [&](const auto& change) {
-            return draft.asset_handle(change.asset) == handle;
-          });
-        });
-       handle.valid()) {
-      changes.push_back({handle, action});
-    }
   }
 
-  static void render_dates(WatchlistDraft& draft, const ApplicationState& state)
+  void render_dates(WatchlistDraft& draft, const ApplicationState& state)
   {
     using backtest::WatchlistEventAction;
     ImGui::SeparatorText("Membership Events");
@@ -433,10 +548,12 @@ private:
       if(expanded) {
         ImGui::PushID("add");
         ImGui::TextUnformatted("Add");
+        ImGui::SameLine();
         render_change_list(date, WatchlistEventAction::Add, draft, state);
         ImGui::PopID();
         ImGui::PushID("remove");
         ImGui::TextUnformatted("Remove");
+        ImGui::SameLine();
         render_change_list(date, WatchlistEventAction::Remove, draft, state);
         ImGui::PopID();
         ImGui::TreePop();
@@ -466,8 +583,8 @@ private:
                          ImVec2(0, -3 * ImGui::GetFrameHeightWithSpacing()))) {
       if(draft.imported)
         self.render_resolution(draft, state);
-      render_initial_assets(draft, state);
-      render_dates(draft, state);
+      self.render_initial_assets(draft, state);
+      self.render_dates(draft, state);
     }
     ImGui::EndChild();
 

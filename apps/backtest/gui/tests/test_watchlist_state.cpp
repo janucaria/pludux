@@ -55,6 +55,60 @@ TEST(WatchlistState, EmptyWatchlistIsSaveableButSystemIsNotReady)
    System{"Test", watchlist, add_profile(state), {}, StrategySetup{strategy}}));
 }
 
+TEST(WatchlistState, BulkEditKeepsInitialAssetOrderAndImportedReferences)
+{
+  auto state = ApplicationState{};
+  for(const auto* name : {"A", "B", "C", "D", "E", "F"})
+    state.add_asset(Asset{name});
+  const auto& handles = state.get_asset_handles();
+  auto input = std::istringstream{
+   R"({"name":"Bulk","initialAssets":["D","Unknown","C","A"]})"};
+  auto draft = pludux::apps::import_watchlist_draft(input, state);
+
+  const auto edit =
+   pludux::apps::WatchlistAssetListEdit{{1, 2}, {handles[1], handles[4]}};
+  edit.apply_to(draft);
+
+  EXPECT_EQ(draft.initial_assets,
+            (std::vector<pludux::apps::WatchlistAssetReference>{
+             std::string{"D"}, std::string{"A"}, handles[1], handles[4]}));
+  EXPECT_EQ(pludux::apps::make_watchlist(draft, state).asset_handles(),
+            (std::vector{handles[3], handles[0], handles[1], handles[4]}));
+}
+
+TEST(WatchlistState, BulkEditPreservesOtherDatedActionsAndDates)
+{
+  auto state = ApplicationState{};
+  for(const auto* name : {"A", "B", "C", "D", "E", "F", "G"})
+    state.add_asset(Asset{name});
+  const auto& handles = state.get_asset_handles();
+  auto input = std::istringstream{R"({
+    "name": "Bulk",
+    "initialAssets": ["A", "B", "C", "D"],
+    "events": [
+      {"date": "2021-02-01", "add": ["E"], "remove": ["B", "A"]},
+      {"date": "2021-02-01", "add": ["F"], "remove": ["D"]},
+      {"date": "2021-06-21", "add": ["G"]}
+    ]
+  })"};
+  auto draft = pludux::apps::import_watchlist_draft(input, state);
+  const auto add = WatchlistEventAction::Add;
+  const auto remove = WatchlistEventAction::Remove;
+
+  const auto edit = pludux::apps::WatchlistAssetListEdit{{1, 4}, {handles[2]}};
+  edit.apply_to(draft.dates.front(), remove);
+
+  const auto watchlist = pludux::apps::make_watchlist(draft, state);
+  const auto february = pludux::backtest::parse_candle_datetime("2021-02-01");
+  const auto june = pludux::backtest::parse_candle_datetime("2021-06-21");
+  EXPECT_EQ(watchlist.events(),
+            (std::vector<WatchlistEvent>{{february, handles[4], add},
+                                         {february, handles[0], remove},
+                                         {february, handles[5], add},
+                                         {february, handles[2], remove},
+                                         {june, handles[6], add}}));
+}
+
 TEST(WatchlistImport, MergesRepeatedDatesAndPreservesEachListsOrder)
 {
   auto state = ApplicationState{};

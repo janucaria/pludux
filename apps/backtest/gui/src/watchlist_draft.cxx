@@ -1,6 +1,7 @@
 module;
 
 #include <algorithm>
+#include <cstddef>
 #include <ctime>
 #include <format>
 #include <initializer_list>
@@ -8,6 +9,7 @@ module;
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -62,6 +64,15 @@ struct WatchlistDraft {
   void discard_asset_name(std::string_view name);
 };
 
+struct WatchlistAssetListEdit {
+  std::set<std::size_t> removed_rows;
+  std::vector<backtest::AssetStoreHandle> added_assets;
+
+  void apply_to(WatchlistDraft& draft) const;
+  void apply_to(WatchlistDateDraft& date,
+                backtest::WatchlistEventAction action) const;
+};
+
 auto edit_watchlist_draft(const backtest::Watchlist& watchlist)
  -> WatchlistDraft;
 
@@ -101,6 +112,19 @@ namespace {
 
 using backtest::WatchlistEventAction;
 using jsoncons::ojson;
+
+void remove_asset_rows(auto& rows, const std::set<std::size_t>& removed)
+{
+  auto retained = rows.begin();
+  for(auto row = rows.begin(); row != rows.end(); ++row) {
+    if(removed.contains(static_cast<std::size_t>(row - rows.begin())))
+      continue;
+    if(retained != row)
+      *retained = std::move(*row);
+    ++retained;
+  }
+  rows.erase(retained, rows.end());
+}
 
 void check_fields(const ojson& value,
                   std::string_view path,
@@ -182,6 +206,21 @@ auto match_asset(std::string_view name, const backtest::Workspace& workspace)
 }
 
 } // namespace
+
+void WatchlistAssetListEdit::apply_to(WatchlistDraft& draft) const
+{
+  remove_asset_rows(draft.initial_assets, removed_rows);
+  draft.initial_assets.insert(
+   draft.initial_assets.end(), added_assets.begin(), added_assets.end());
+}
+
+void WatchlistAssetListEdit::apply_to(WatchlistDateDraft& date,
+                                      WatchlistEventAction action) const
+{
+  remove_asset_rows(date.changes, removed_rows);
+  for(const auto handle : added_assets)
+    date.changes.push_back({handle, action});
+}
 
 void WatchlistDraft::discard_asset_name(std::string_view name)
 {
