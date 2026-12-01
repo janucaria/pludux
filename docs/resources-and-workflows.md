@@ -84,12 +84,13 @@ Watchlists. [External Asset fields](nodes.md#external-asset-fields)
 ## Calls
 
 The workspace can contain several named Calls. Each Call holds records with
-an Asset, a Datetime, an optional user-defined Tag, and numeric fields. Each
+an Asset link, a Datetime, an optional user-defined Tag, and numeric fields. Each
 Asset, Datetime, and Tag combination can appear once within a Call. Different
 tags, such as `Buy` and `Research`, can appear on the same candle. Two Calls
 can hold records with the same key.
 
-During CSV import, map **Asset** and **Datetime**. If the file supplies tags,
+During CSV import, map **Asset** and **Datetime**, then review the links to
+workspace Assets. If the file supplies tags,
 map **Tag** as well. A blank Tag cell or an unmapped Tag column gives the
 record an empty Tag. Choose which additional columns to keep for each group,
 including **Untagged**. Their headers become field names. Values are stored as
@@ -103,9 +104,10 @@ setup can map `Buy` / `Stop Loss` to `SL1` and another can map it to `SL2`.
 The Strategy decides how to act on a matching record.
 
 Pludux validates the CSV structure and keys before updating the selected
-Call. Duplicate keys report both CSV row numbers. A changed reimport replaces
-all records in the selected Call as one workspace edit. Each Portfolio with
-at least one System that selects that Call restarts once in full because its
+Call. Duplicate keys after Asset resolution report both CSV row numbers. A
+changed reimport replaces all records in the selected Call as one workspace
+edit. Each Portfolio with at least one System that selects that Call
+restarts once in full because its
 Systems share capital. Failed and identical imports leave runs in place.
 Two `NaN` values in the same field count as equal for this comparison.
 [Worked CSV import example](data-csv.md#backtest-calls-with-two-stop-alternatives)

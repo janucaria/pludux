@@ -1371,6 +1371,9 @@ struct json_traits<Json, pludux::backtest::CallRecord> {
                              required_as<std::string>(json, "asset"),
                              required_as<std::string>(json, "tag"),
                              {}};
+      if(json.contains("assetHandle"))
+        call.asset_handle =
+         required_as<pludux::backtest::AssetStoreHandle>(json, "assetHandle");
       for(const auto& [name, value] : json.at("fields").object_range()) {
         call.fields.emplace(name,
                             value.is_null()
@@ -1384,7 +1387,7 @@ struct json_traits<Json, pludux::backtest::CallRecord> {
   }
 
   template<typename Alloc, typename TempAlloc>
-  static Json to_json(const jsoncons::allocator_set<Alloc, TempAlloc>&,
+  static Json to_json(const jsoncons::allocator_set<Alloc, TempAlloc>& aset,
                       const value_type& call)
   {
     auto fields = Json{jsoncons::json_object_arg};
@@ -1393,6 +1396,8 @@ struct json_traits<Json, pludux::backtest::CallRecord> {
     auto result = Json{jsoncons::json_object_arg};
     result["datetime"] = call.datetime;
     result["asset"] = call.asset;
+    if(call.asset_handle.valid())
+      set_json(result, aset, "assetHandle", call.asset_handle);
     result["tag"] = call.tag;
     result["fields"] = std::move(fields);
     return result;

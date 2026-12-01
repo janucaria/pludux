@@ -119,6 +119,11 @@ static_assert(std::constructible_from<StrategyNode, ExternFieldNode>);
 static_assert(!std::constructible_from<ComparatorNode, ExternFieldNode>);
 static_assert(!std::constructible_from<EntryFilterNode, ExternFieldNode>);
 
+const auto abc_handle = AssetStoreHandle{0, 1};
+const auto xyz_handle = AssetStoreHandle{1, 1};
+const auto asset_links = CallAssetLinks{
+ {"ABC", abc_handle}, {"ABC.csv", abc_handle}, {"XYZ", xyz_handle}};
+
 TEST(CallCompilerTest, ImportsPerTagFieldsAndCompilesSetupAliases)
 {
   const auto table =
@@ -130,7 +135,8 @@ TEST(CallCompilerTest, ImportsPerTagFieldsAndCompilesSetupAliases)
    import_calls(table,
                 columns,
                 {{"Technical", {"SL1", "SL2", "Rating", "Target"}},
-                 {"Research", {"Rating", "Target"}}});
+                 {"Research", {"Rating", "Target"}}},
+                &asset_links);
   ASSERT_EQ(records.size(), 3U);
   EXPECT_EQ(call_import_tags(table, "Tag"),
             (std::set<std::string>{"Research", "Sell", "Technical"}));
@@ -146,7 +152,7 @@ TEST(CallCompilerTest, ImportsPerTagFieldsAndCompilesSetupAliases)
 
   const auto compiled = compile_calls(
    records,
-   {"ABC"},
+   {abc_handle},
    {{{"Technical", {{"stop", "SL1"}}}}, {{"Technical", {{"stop", "SL2"}}}}});
   EXPECT_EQ(compiled.outside_watchlist.size(), 1U);
   EXPECT_EQ(compiled.values[0][0].at(102.25).at("Technical").fields.at("stop"),
@@ -174,6 +180,23 @@ TEST(CallCompilerTest, DeduplicatesExactKeysAndValidatesLookupInputs)
   EXPECT_THROW(
    import_calls(read_calls("When,Ticker,Tag\n1,,buy\n"), columns, {}),
    std::invalid_argument);
+}
+
+TEST(CallCompilerTest, ReportsCsvRowsThatResolveToTheSameKey)
+{
+  const auto table = read_calls("When,Ticker,Tag\n"
+                                "2,XYZ,buy\n"
+                                "1,ABC.csv,buy\n"
+                                "1,ABC,buy\n");
+  EXPECT_EQ(call_import_asset_names(table, "Ticker"),
+            (std::set<std::string>{"ABC", "ABC.csv", "XYZ"}));
+  try {
+    import_calls(table, columns, {}, &asset_links);
+    FAIL() << "Expected a duplicate resolved Asset, Datetime, and Tag";
+  } catch(const std::invalid_argument& error) {
+    EXPECT_NE(std::string{error.what()}.find("CSV rows 3 and 4"),
+              std::string::npos);
+  }
 }
 
 TEST(CallCompilerTest, OptionalTagAndBlankCellsUseTheUntaggedGroup)
@@ -242,9 +265,12 @@ TEST(CallRunnerTest, EmptyTagMatchesOnlyUntaggedAndPinsItsField)
   const auto records = import_calls(
    read_calls("When,Ticker,Tag,Risk\n1,ABC,Buy,30\n2,ABC,,7\n2,ABC,Buy,20\n"),
    columns,
-   {{"", {"Risk"}}, {"Buy", {"Risk"}}});
-  auto compiled = compile_calls(
-   records, {"ABC"}, {{{"", {{"risk", "Risk"}}}, {"Buy", {{"risk", "Risk"}}}}});
+   {{"", {"Risk"}}, {"Buy", {"Risk"}}},
+   &asset_links);
+  auto compiled =
+   compile_calls(records,
+                 {abc_handle},
+                 {{{"", {{"risk", "Risk"}}}, {"Buy", {{"risk", "Risk"}}}}});
   auto setup = call_setup_with_values(
    std::move(compiled.values[0][0]),
    call_rule(CallNode{"", "risk"}, {}, {}, CallMatchesNode{""}));
@@ -258,19 +284,20 @@ TEST(CallRunnerTest, EmptyTagMatchesOnlyUntaggedAndPinsItsField)
   EXPECT_DOUBLE_EQ(timeline.open_position(1)->risk_distance(), 7);
 }
 
-TEST(CallCompilerTest, MatchesExactFractionalTimestampsAndAssetNames)
+TEST(CallCompilerTest, MatchesExactFractionalTimestampsAndAssetIdentity)
 {
   const auto asset =
    make_asset("ABC.csv", "2026-01-06T11:30:01.25,100,100,100,100,1\n");
   const auto rows =
    import_calls(read_calls("When,Ticker,Tag,Field\n"
                            "2026-01-06T11:30:01.25,ABC.csv,buy,\n"
-                           "2026-01-06T11:30:01.25,ABC,buy,12\n"
+                           "2026-01-06T11:30:01.25,XYZ,buy,12\n"
                            "2026-01-06T11:30:01.75,ABC.csv,buy,15\n"),
                 columns,
-                {{"buy", {"Field"}}});
+                {{"buy", {"Field"}}},
+                &asset_links);
   const auto compiled =
-   compile_calls(rows, {asset.name()}, {{{"buy", {{"value", "Field"}}}}});
+   compile_calls(rows, {abc_handle}, {{{"buy", {{"value", "Field"}}}}});
   ASSERT_EQ(compiled.outside_watchlist.size(), 1U);
   const auto& values = compiled.values[0][0];
   EXPECT_TRUE(std::isnan(
@@ -406,11 +433,11 @@ TEST(CallRunnerTest, BindsOpeningRowToRiskAndExitsForEntirePosition)
   const auto table = read_calls("When,Ticker,Tag,Risk,Stop,Target\n"
                                 "2,ABC,buy,5.5,95,120\n"
                                 "3,ABC,buy,2,103,106\n");
-  const auto records =
-   import_calls(table, columns, {{"buy", {"Risk", "Stop", "Target"}}});
+  const auto records = import_calls(
+   table, columns, {{"buy", {"Risk", "Stop", "Target"}}}, &asset_links);
   const auto compiled = compile_calls(
    records,
-   {asset.name()},
+   {abc_handle},
    {{{"buy", {{"risk", "Risk"}, {"stop", "Stop"}, {"target", "Target"}}}}});
   const auto market = Market{"Market"};
   const auto broker = Broker{"Broker"};
@@ -567,6 +594,47 @@ TEST(CallPortfolioTest, OverlappingCallsCompeteForPortfolioCash)
   EXPECT_EQ(rejected.strategy_state(2, 0).strategy_closed_positions.size(), 1U);
   EXPECT_TRUE(rejected.closed_trades(2).empty());
   EXPECT_DOUBLE_EQ(results.timeline().row(1).available_capital, 0);
+}
+
+TEST(CallPortfolioTest, LinkedCallEntersOnlyAfterTheAssetJoinsTheWatchlist)
+{
+  const auto asset = make_asset("ABC.csv",
+                                "2026-01-05,100,100,100,100,1\n"
+                                "2026-01-06,80,80,80,80,1\n"
+                                "2026-01-07,100,100,100,100,1\n");
+  const auto table = read_calls("When,Ticker,Tag\n"
+                                "2026-01-05,ABC,buy\n"
+                                "2026-01-07,ABC,buy\n");
+  const auto records = import_calls(table, columns, {}, &asset_links);
+  const auto compiled = compile_calls(records, {abc_handle}, {{}});
+  const auto setup = call_setup_with_values(
+   compiled.values.at(0).at(0),
+   call_rule(ValueMethod{10.0}, {{ValueMethod{90.0}, true}}));
+  const auto system = SystemStoreHandle{1, 1};
+  const auto watchlist = Watchlist{"Membership",
+                                   {},
+                                   {{parse_candle_datetime("2026-01-07"),
+                                     abc_handle,
+                                     WatchlistEventAction::Add}}};
+  const auto market = Market{"Market"};
+  const auto broker = Broker{"Broker"};
+  const auto profile = fixed_quantity_profile();
+  auto runner = PortfolioRunner{
+   1'000,
+   10,
+   10,
+   {{system,
+     abc_handle,
+     BacktestRunner{asset, market, broker, profile, {setup}, 1'000}}},
+   {},
+   IntrabarPath::CandleDirection,
+   {{system, watchlist}}};
+  auto results = PortfolioResults{};
+
+  ASSERT_EQ(runner.run_batch(results, 3), 3U);
+  const auto& timeline = results.backtests().front().timeline();
+  EXPECT_FALSE(timeline.open_position(0));
+  EXPECT_TRUE(timeline.open_position(2));
 }
 
 TEST(CallRunnerTest, ZeroLookbackNeverReadsTheCurrentCloseAtTheOpen)

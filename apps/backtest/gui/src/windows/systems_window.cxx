@@ -215,6 +215,10 @@ private:
 
     try {
       const auto calls = state.compiled_calls(system);
+      if(calls && !calls->dangling_assets.empty())
+        ImGui::TextDisabled(
+         "Dangling Assets in Call (%zu records). Resolve in Calls.",
+         calls->dangling_assets.size());
       if(calls && !calls->outside_watchlist.empty() &&
          ImGui::TreeNode("Outside Watchlist",
                          "Outside Watchlist (%zu)",

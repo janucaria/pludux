@@ -8,6 +8,7 @@ module;
 #include <format>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -27,6 +28,7 @@ module;
 export module pludux.apps.backtest:windows.calls_window;
 
 import pludux.backtest;
+import pludux.apps.backtest.watchlist_draft;
 import :window_context;
 
 export namespace pludux::apps {
@@ -36,6 +38,7 @@ public:
   void discard_draft()
   {
     draft_.reset();
+    repair_.reset();
     rename_.reset();
     error_.clear();
 #ifdef __EMSCRIPTEN__
@@ -48,6 +51,8 @@ public:
     if(ImGui::Begin("Calls")) {
       if(draft_)
         render_import(context);
+      else if(repair_)
+        render_repair(context);
       else
         render_resources(context);
       if(!error_.empty())
@@ -57,6 +62,8 @@ public:
   }
 
 private:
+  using AssetMatches = std::map<std::string, ImportedAssetMatch>;
+
   struct ImportDraft {
     backtest::CallTable csv;
     backtest::CallColumns columns;
@@ -64,10 +71,19 @@ private:
     backtest::CallImportFieldSelection fields;
     backtest::CallStoreHandle target;
     std::string name;
+    AssetMatches assets;
+    bool refresh_assets{true};
+  };
+
+  struct RepairDraft {
+    backtest::CallStoreHandle target;
+    backtest::Call original;
+    AssetMatches assets;
   };
 
   backtest::CallStoreHandle selected_;
   std::optional<ImportDraft> draft_;
+  std::optional<RepairDraft> repair_;
   std::optional<std::string> rename_;
   std::string error_;
 #ifdef __EMSCRIPTEN__
@@ -116,6 +132,21 @@ private:
     ImGui::SeparatorText(call->name().c_str());
     if(ImGui::Button("Replace Records"))
       open_csv(selected_);
+    if(std::ranges::any_of(call->records(), [&](const auto& record) {
+         return !state.get_asset_if_present(record.asset_handle);
+       })) {
+      ImGui::SameLine();
+      if(ImGui::Button("Resolve Assets")) {
+        repair_ = RepairDraft{selected_, *call, {}};
+        for(const auto& record : call->records()) {
+          if(!state.get_asset_if_present(record.asset_handle) &&
+             !repair_->assets.contains(record.asset))
+            repair_->assets.emplace(record.asset,
+                                    match_imported_asset(record.asset, state));
+        }
+        error_.clear();
+      }
+    }
     ImGui::SameLine();
     if(ImGui::Button("Rename"))
       rename_ = call->name();
@@ -154,7 +185,7 @@ private:
     }
 
     ImGui::Text("%zu records", call->records().size());
-    render_list(call->records());
+    render_list(call->records(), state);
   }
 
   static bool select_column(const char* label,
@@ -204,12 +235,27 @@ private:
      select_column("Datetime", draft.csv.headers, draft.columns.datetime);
     const auto asset_changed =
      select_column("Asset", draft.csv.headers, draft.columns.asset);
+    if(datetime_changed || asset_changed)
+      error_.clear();
+    if(asset_changed || draft.refresh_assets) {
+      draft.refresh_assets = false;
+      draft.assets.clear();
+      if(!draft.columns.asset.empty()) {
+        try {
+          for(const auto& name :
+              backtest::call_import_asset_names(draft.csv, draft.columns.asset))
+            draft.assets.emplace(
+             name, match_imported_asset(name, context.app_state()));
+        } catch(const std::exception& error) {
+          error_ = error.what();
+        }
+      }
+    }
     if(select_column("Tag", draft.csv.headers, draft.columns.tag, true)) {
       draft.fields = {};
       load_tags(draft);
     } else if(datetime_changed || asset_changed) {
       update_fields(draft);
-      error_.clear();
     }
     for(const auto& tag : draft.tags) {
       ImGui::PushID(tag.c_str());
@@ -234,7 +280,9 @@ private:
       ImGui::PopID();
     }
 
-    const auto ready = !draft.columns.datetime.empty() &&
+    const auto resolved =
+     render_asset_matches(draft.assets, context.app_state());
+    const auto ready = resolved && !draft.columns.datetime.empty() &&
                        !draft.columns.asset.empty() &&
                        (!draft.target.valid() || target != nullptr);
     ImGui::BeginDisabled(!ready);
@@ -246,10 +294,11 @@ private:
           ? target->name()
           : context.app_state()
              .checked_resource_name<backtest::CallStoreHandle>(draft.name);
-        auto call =
-         backtest::Call{name,
-                        backtest::import_calls(
-                         draft.csv, draft.columns, draft.fields.selected)};
+        const auto links = asset_links(draft.assets);
+        auto call = backtest::Call{
+         name,
+         backtest::import_calls(
+          draft.csv, draft.columns, draft.fields.selected, &links)};
         if(draft.target.valid()) {
           context.push_edit("Replace Call Records",
                             [handle = draft.target, call = std::move(call)](
@@ -276,6 +325,76 @@ private:
       discard_draft();
   }
 
+  bool render_asset_matches(AssetMatches& matches,
+                            const ApplicationState& state)
+  {
+    if(!matches.empty())
+      ImGui::SeparatorText("Asset Resolution");
+    auto ready = true;
+    for(auto& [name, match] : matches) {
+      ImGui::PushID(name.c_str());
+      ImGui::TextUnformatted(name.c_str());
+      const auto* selected = state.get_asset_if_present(match.selected);
+      if(!selected) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s",
+                            match.candidates.size() > 1 ? "Multiple matches"
+                                                        : "No current match");
+      }
+      if(const auto handle = WindowContext::select_asset(
+          "##resolve",
+          selected ? selected->name().c_str() : "Select Asset...",
+          state);
+         handle.valid()) {
+        match.selected = handle;
+        error_.clear();
+      }
+      ready &= state.get_asset_if_present(match.selected) != nullptr;
+      ImGui::PopID();
+    }
+    return ready;
+  }
+
+  static auto asset_links(const AssetMatches& matches)
+   -> backtest::CallAssetLinks
+  {
+    auto links = backtest::CallAssetLinks{};
+    for(const auto& [name, match] : matches)
+      links.emplace(name, match.selected);
+    return links;
+  }
+
+  void render_repair(WindowContext& context)
+  {
+    auto& draft = *repair_;
+    const auto& state = context.app_state();
+    const auto* target = state.get_call_if_present(draft.target);
+    ImGui::SeparatorText("Resolve Assets");
+    const auto ready = render_asset_matches(draft.assets, state);
+    const auto unchanged = target && target->same_records(draft.original);
+    if(!unchanged)
+      ImGui::TextDisabled("The selected Call changed. Reopen Resolve Assets.");
+    ImGui::BeginDisabled(!ready || !unchanged);
+    if(ImGui::Button("Save Asset Links")) {
+      try {
+        auto call =
+         state.resolve_call_assets(*target, asset_links(draft.assets));
+        context.push_edit("Resolve Call Assets",
+                          [handle = draft.target, call = std::move(call)](
+                           ApplicationState& candidate) mutable {
+                            candidate.update_call(handle, std::move(call));
+                          });
+        discard_draft();
+      } catch(const std::exception& error) {
+        error_ = error.what();
+      }
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if(ImGui::Button("Cancel"))
+      discard_draft();
+  }
+
   void load_tags(ImportDraft& draft)
   {
     draft.tags.clear();
@@ -294,7 +413,8 @@ private:
      draft.fields, draft.csv, draft.columns, draft.tags, !draft.target.valid());
   }
 
-  static void render_list(const backtest::CallRecords& records)
+  static void render_list(const backtest::CallRecords& records,
+                          const ApplicationState& state)
   {
     if(!ImGui::BeginTable("Call Records",
                           4,
@@ -316,7 +436,10 @@ private:
         ImGui::TableSetColumnIndex(0);
         ImGui::Text("%.17g", call.datetime);
         ImGui::TableSetColumnIndex(1);
-        ImGui::TextUnformatted(call.asset.c_str());
+        if(const auto* asset = state.get_asset_if_present(call.asset_handle))
+          ImGui::TextUnformatted(asset->name().c_str());
+        else
+          ImGui::Text("%s (Dangling Asset)", call.asset.c_str());
         ImGui::TableSetColumnIndex(2);
         ImGui::TextUnformatted(call.tag.empty() ? "Untagged"
                                                 : call.tag.c_str());

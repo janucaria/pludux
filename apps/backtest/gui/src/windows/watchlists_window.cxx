@@ -220,34 +220,6 @@ private:
     ImGui::EndChild();
   }
 
-  static auto select_asset(const char* id,
-                           const char* preview,
-                           const ApplicationState& state)
-   -> backtest::AssetStoreHandle
-  {
-    auto selected = backtest::AssetStoreHandle{};
-    if(ImGui::BeginCombo(id, preview)) {
-      const auto duplicates =
-       state.duplicate_resource_names<backtest::AssetStoreHandle>();
-      for(const auto handle : state.get_asset_handles()) {
-        const auto* asset = state.get_asset_if_present(handle);
-        if(!asset)
-          continue;
-        auto label = std::string{asset->name()};
-        if(duplicates.contains(backtest::Workspace::resource_name_key(label)))
-          label += std::format(" (Asset {})", handle.slot_index());
-        ImGui::PushID(static_cast<int>(handle.slot_index()));
-        ImGui::PushID(static_cast<int>(handle.generation()));
-        if(ImGui::Selectable(label.c_str()))
-          selected = handle;
-        ImGui::PopID();
-        ImGui::PopID();
-      }
-      ImGui::EndCombo();
-    }
-    return selected;
-  }
-
   void render_resolution(WatchlistDraft& draft, const ApplicationState& state)
   {
     auto names = std::set<std::string>{};
@@ -286,10 +258,10 @@ private:
                                 discard_width - ImGui::GetStyle().ItemSpacing.x;
       if(picker_width > ImGui::GetFrameHeight())
         ImGui::SetNextItemWidth(picker_width);
-      if(const auto handle =
-          select_asset("##resolve",
-                       selected ? selected->name().c_str() : "Select Asset...",
-                       state);
+      if(const auto handle = WindowContext::select_asset(
+          "##resolve",
+          selected ? selected->name().c_str() : "Select Asset...",
+          state);
          handle.valid()) {
         match.selected = handle;
       }

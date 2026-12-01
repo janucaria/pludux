@@ -19,6 +19,7 @@ module;
 export module pludux.backtest:calls;
 
 import :table_field_parsing;
+import :store_handle;
 
 export namespace pludux::backtest {
 
@@ -43,11 +44,12 @@ struct CallRecord {
   std::string asset;
   std::string tag;
   CallFields fields;
+  AssetStoreHandle asset_handle;
 
   bool operator==(const CallRecord& other) const noexcept
   {
     return datetime == other.datetime && asset == other.asset &&
-           tag == other.tag &&
+           tag == other.tag && asset_handle == other.asset_handle &&
            std::ranges::equal(
             fields, other.fields, [](const auto& left, const auto& right) {
               return left.first == right.first &&
@@ -58,6 +60,7 @@ struct CallRecord {
 };
 
 using CallRecords = std::vector<CallRecord>;
+using CallAssetLinks = std::map<std::string, AssetStoreHandle>;
 
 void normalize_call_records(CallRecords& records);
 
@@ -149,6 +152,7 @@ struct CompiledCalls {
   // Setup order, followed by Watchlist Asset order.
   std::vector<std::vector<CallValues>> values;
   std::vector<std::size_t> outside_watchlist;
+  std::vector<std::size_t> dangling_assets;
 };
 
 } // namespace pludux::backtest
@@ -176,6 +180,20 @@ static auto call_column(const CallTable& table,
 } // namespace pludux::backtest
 
 export namespace pludux::backtest {
+
+auto call_import_asset_names(const CallTable& table,
+                             const std::string& asset_column)
+ -> std::set<std::string>
+{
+  const auto column = call_column(table, asset_column, "Asset");
+  auto names = std::set<std::string>{};
+  for(const auto& row : table.rows) {
+    const auto name = trim_call_text(row.at(column));
+    if(!name.empty())
+      names.emplace(name);
+  }
+  return names;
+}
 
 auto call_import_tags(const CallTable& table, const std::string& tag_column)
  -> std::set<std::string>
@@ -225,7 +243,27 @@ void update_call_import_fields(CallImportFieldSelection& fields,
 
 auto call_key(const CallRecord& call) noexcept
 {
-  return std::tie(call.asset, call.datetime, call.tag);
+  return std::tuple{call.asset_handle.slot_index(),
+                    call.asset_handle.generation(),
+                    call.asset_handle.valid() ? std::string_view{}
+                                              : std::string_view{call.asset},
+                    call.datetime,
+                    std::string_view{call.tag}};
+}
+
+void validate_call_keys(const CallRecords& calls, bool csv = false)
+{
+  auto seen = std::map<decltype(call_key(CallRecord{})), std::size_t>{};
+  for(std::size_t i = 0; i < calls.size(); ++i) {
+    const auto number = i + (csv ? 2 : 1);
+    const auto [earlier, unique] = seen.emplace(call_key(calls[i]), number);
+    if(!unique)
+      throw std::invalid_argument{
+       std::format("{} {} and {} have the same Asset, Datetime, and Tag",
+                   csv ? "CSV rows" : "Call records",
+                   earlier->second,
+                   number)};
+  }
 }
 
 void normalize_call_records(CallRecords& calls)
@@ -253,7 +291,8 @@ void normalize_call_records(CallRecords& calls)
 
 auto import_calls(const CallTable& table,
                   const CallColumns& columns,
-                  const CallImportFields& fields) -> CallRecords
+                  const CallImportFields& fields,
+                  const CallAssetLinks* links = nullptr) -> CallRecords
 {
   const auto datetime = call_column(table, columns.datetime, "Datetime");
   const auto asset = call_column(table, columns.asset, "Asset");
@@ -278,8 +317,6 @@ auto import_calls(const CallTable& table,
 
   auto calls = CallRecords{};
   calls.reserve(table.rows.size());
-  auto seen =
-   std::map<std::tuple<std::string, double, std::string>, std::size_t>{};
   for(std::size_t i = 0; i < table.rows.size(); ++i) {
     const auto& row = table.rows[i];
     const auto number = i + 2;
@@ -292,6 +329,15 @@ auto import_calls(const CallTable& table,
     if(call.asset.empty())
       throw std::invalid_argument{std::format(
        "CSV row {}, column '{}': blank Asset", number, columns.asset)};
+    if(links) {
+      const auto link = links->find(call.asset);
+      if(link == links->end() || !link->second.valid())
+        throw std::invalid_argument{
+         std::format("CSV row {}: resolve Asset '{}' before importing",
+                     number,
+                     call.asset)};
+      call.asset_handle = link->second;
+    }
     try {
       call.datetime = parse_candle_datetime(trim_call_text(row[datetime]));
     } catch(const std::exception&) {
@@ -301,12 +347,6 @@ auto import_calls(const CallTable& table,
                    columns.datetime,
                    row[datetime])};
     }
-    const auto [earlier, unique] = seen.emplace(call_key(call), number);
-    if(!unique)
-      throw std::invalid_argument{
-       std::format("CSV rows {} and {} have the same Asset, Datetime, and Tag",
-                   earlier->second,
-                   number)};
     if(const auto it = selected.find(call.tag); it != selected.end()) {
       for(const auto index : it->second) {
         auto value = std::numeric_limits<double>::quiet_NaN();
@@ -320,32 +360,35 @@ auto import_calls(const CallTable& table,
     }
     calls.push_back(std::move(call));
   }
+  validate_call_keys(calls, true);
   normalize_call_records(calls);
   return calls;
 }
 
 auto compile_calls(const CallRecords& calls,
-                   const std::vector<std::string>& watchlist_names,
+                   const std::vector<AssetStoreHandle>& watchlist_assets,
                    const std::vector<CallMappings>& setups) -> CompiledCalls
 {
-  auto names = std::map<std::string, std::vector<std::size_t>>{};
-  for(std::size_t i = 0; i < watchlist_names.size(); ++i)
-    names[watchlist_names[i]].push_back(i);
+  auto indices = std::map<StoreIndex, std::size_t>{};
+  for(std::size_t i = 0; i < watchlist_assets.size(); ++i)
+    indices.emplace(watchlist_assets[i].slot_index(), i);
 
   auto result = CompiledCalls{};
   result.values.resize(setups.size(),
-                       std::vector<CallValues>(watchlist_names.size()));
+                       std::vector<CallValues>(watchlist_assets.size()));
   for(std::size_t i = 0; i < calls.size(); ++i) {
     const auto& call = calls[i];
-    const auto matching = names.find(call.asset);
-    if(matching == names.end()) {
+    if(!call.asset_handle.valid()) {
+      result.dangling_assets.push_back(i + 1);
+      continue;
+    }
+    const auto matching = indices.find(call.asset_handle.slot_index());
+    if(matching == indices.end() ||
+       watchlist_assets[matching->second] != call.asset_handle) {
       result.outside_watchlist.push_back(i + 1);
       continue;
     }
-    if(matching->second.size() != 1)
-      throw std::invalid_argument{
-       std::format("Ambiguous Watchlist Asset '{}'", call.asset)};
-    const auto asset = matching->second.front();
+    const auto asset = matching->second;
     for(std::size_t setup = 0; setup < setups.size(); ++setup) {
       auto row = CallRow{.row = i + 1, .tag = call.tag};
       if(const auto aliases = setups[setup].find(call.tag);

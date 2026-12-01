@@ -444,6 +444,7 @@ public:
     if(self.store_.remove_asset(handle)) {
       self.document_state_.remove_asset_handle(handle);
       self.external_asset_timestamps_.erase(handle.slot_index());
+      self.call_bindings_.clear();
       self.reset_systems_referencing_asset(handle);
 
       for(const auto watchlist_handle :
@@ -1089,10 +1090,9 @@ public:
     if(!watchlist)
       throw std::invalid_argument{"Select a Watchlist for the Call"};
     for(const auto handle : watchlist->all_asset_handles()) {
-      const auto* asset = self.get_asset_if_present(handle);
-      if(!asset)
+      if(!self.get_asset_if_present(handle))
         throw std::invalid_argument{"The Watchlist contains a missing Asset"};
-      key.names.push_back(asset->name());
+      key.assets.push_back(handle);
     }
     // Readiness and multiple windows query the same binding on each frame.
     const auto found =
@@ -1106,14 +1106,41 @@ public:
       self.call_bindings_.erase(self.call_bindings_.begin());
     auto& entry = self.call_bindings_.emplace_back(CallBinding{std::move(key)});
     try {
+      auto compiled = backtest::compile_calls(
+       call->records(), entry.key.assets, entry.key.setups);
+      std::erase_if(compiled.outside_watchlist, [&](const auto row) {
+        if(self.get_asset_if_present(call->records()[row - 1].asset_handle))
+          return false;
+        compiled.dangling_assets.push_back(row);
+        return true;
+      });
+      std::ranges::sort(compiled.dangling_assets);
       entry.compiled =
-       std::make_shared<const backtest::CompiledCalls>(backtest::compile_calls(
-        call->records(), entry.key.names, entry.key.setups));
+       std::make_shared<const backtest::CompiledCalls>(std::move(compiled));
     } catch(const std::invalid_argument& error) {
       entry.error = error.what();
       throw;
     }
     return entry.compiled;
+  }
+
+  auto resolve_call_assets(this const Workspace& self,
+                           const backtest::Call& call,
+                           const backtest::CallAssetLinks& links)
+   -> backtest::Call
+  {
+    auto records = call.records();
+    for(auto& record : records) {
+      if(self.get_asset_if_present(record.asset_handle))
+        continue;
+      const auto link = links.find(record.asset);
+      if(link == links.end() || !self.get_asset_if_present(link->second))
+        throw std::invalid_argument{
+         std::format("Resolve Call Asset '{}' before saving", record.asset)};
+      record.asset_handle = link->second;
+    }
+    backtest::validate_call_keys(records);
+    return backtest::Call{call.name(), std::move(records)};
   }
 
   auto external_fields(this const Workspace& self,
@@ -1529,7 +1556,7 @@ private:
   struct CallBindingKey {
     backtest::CallStoreHandle call;
     std::vector<backtest::CallMappings> setups;
-    std::vector<std::string> names;
+    std::vector<backtest::AssetStoreHandle> assets;
     auto operator==(const CallBindingKey&) const -> bool = default;
   };
   struct CallBinding {

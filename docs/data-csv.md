@@ -61,12 +61,26 @@ row. To reimport, select the Call and choose **Replace Records**. Map
 **Datetime** and **Asset**. Optionally map a **Tag** column. Unmapped tags
 and blank Tag cells produce records with an empty Tag.
 
+Review **Asset Resolution** for each distinct name in the Asset column.
+Pludux tries an exact workspace Asset name first, then a unique name that
+contains the CSV name. For example, `ABC` can resolve to `ABC.csv`. Use the
+Asset picker for missing or ambiguous matches. Each name needs a link before
+you save. If two rows resolve to the same Asset, Datetime, and Tag, Pludux
+reports both CSV row numbers.
+
 **Import New Call** starts with every named CSV column outside the Datetime,
 Asset, and Tag mappings selected for each tag, including **Untagged**. Uncheck
 any fields you want to omit. The CSV headers become field names. Use the same
-timestamp convention and Asset names as the market data. Select the resulting
-Call in the **Systems** editor.
+timestamp convention as the market data. Select the resulting Call in the
+**Systems** editor. A System uses the Asset links with its Watchlist membership
+on each date.
 [Calls resource and mapping rules](resources-and-workflows.md#calls)
+
+Records from older named Calls and records linked to deleted Assets show
+**Dangling Asset**. They keep their original values and do not supply System
+signals until repaired. Choose **Resolve Assets** in Calls to link saved
+records without the CSV, or choose **Replace Records** to reimport and link
+the replacement records.
 
 ### Backtest calls with two stop alternatives
 

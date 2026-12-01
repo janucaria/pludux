@@ -518,8 +518,10 @@ TEST(ApplicationStateCalls, UsesPerTagMappingAndRefreshesTheWatchlist)
   auto state = ApplicationState{};
   state.add_profile(Profile{});
   state.add_asset(Asset{"ABC"});
-  const auto watchlist =
-   *state.add_watchlist(Watchlist{"Desk", {state.get_asset_handles().front()}});
+  const auto abc = state.get_asset_handles().front();
+  state.add_asset(Asset{"XYZ"});
+  const auto xyz = state.get_asset_handles().back();
+  const auto watchlist = *state.add_watchlist(Watchlist{"Desk", {abc}});
   auto series = pludux::OrderedNamedRegistry<StrategyNode>{};
   series.set("stop", CallNode{"buy", "stop"});
   auto position = Strategy::Position{};
@@ -529,8 +531,11 @@ TEST(ApplicationStateCalls, UsesPerTagMappingAndRefreshesTheWatchlist)
   const auto strategy = state.get_strategy_handles().front();
   auto setup = StrategySetup{strategy};
   setup.call_mappings()["buy"]["stop"] = "SL1";
-  const auto technical = *state.add_call(Call{"Technical", example_calls()});
-  auto research_records = example_calls();
+  auto records = example_calls();
+  records[0].asset_handle = abc;
+  records[1].asset_handle = xyz;
+  const auto technical = *state.add_call(Call{"Technical", records});
+  auto research_records = records;
   research_records.front().fields["SL1"] = 73;
   const auto research = *state.add_call(Call{"Research", research_records});
   auto system =
@@ -549,16 +554,14 @@ TEST(ApplicationStateCalls, UsesPerTagMappingAndRefreshesTheWatchlist)
    state.compiled_calls(system)->values[0][0].at(1).at("buy").fields.at("stop"),
    73);
   system.call_handle(technical);
-  auto changed = example_calls();
+  auto changed = records;
   changed.front().fields.erase("SL1");
   EXPECT_TRUE(state.update_call(technical, Call{"Technical", changed}));
   EXPECT_TRUE(state.is_system_ready(system));
   EXPECT_FALSE(
    state.compiled_calls(system)->values[0][0].at(1).at("buy").fields.contains(
     "stop"));
-  state.add_asset(Asset{"XYZ"});
-  ASSERT_TRUE(state.update_watchlist(
-   watchlist, Watchlist{"Desk", {state.get_asset_handles().back()}}));
+  ASSERT_TRUE(state.update_watchlist(watchlist, Watchlist{"Desk", {xyz}}));
   EXPECT_EQ(state.compiled_calls(system)->outside_watchlist,
             (std::vector<std::size_t>{1}));
   series.set("target", CallNode{"sell", "target"});
@@ -567,6 +570,56 @@ TEST(ApplicationStateCalls, UsesPerTagMappingAndRefreshesTheWatchlist)
   EXPECT_FALSE(state.is_system_ready(system));
   system.main_setup().call_mappings()["sell"]["target"] = "SL2";
   EXPECT_TRUE(state.is_system_ready(system));
+}
+
+TEST(ApplicationStateCalls, RepairsLegacyLinksAndDetectsDeletedAssets)
+{
+  using namespace pludux::backtest;
+  auto original = ApplicationState{};
+  original.add_asset(Asset{"ABC"});
+  original.add_asset(Asset{"XYZ"});
+  const auto abc = original.get_asset_handles().front();
+  const auto xyz = original.get_asset_handles().back();
+  const auto watchlist = *original.add_watchlist(Watchlist{"Desk", {xyz}});
+  const auto handle = *original.add_call(Call{"Technical", example_calls()});
+
+  auto json = std::stringstream{};
+  pludux::apps::save_application_state_json(json, original);
+  auto state = pludux::apps::load_application_state_json(json);
+  auto system = System{};
+  system.watchlist_handle(watchlist);
+  system.call_handle(handle);
+  const auto legacy = *state.get_call_if_present(handle);
+  EXPECT_EQ(legacy.records(), example_calls());
+  EXPECT_EQ(state.compiled_calls(system)->dangling_assets,
+            (std::vector<std::size_t>{1, 2}));
+  EXPECT_TRUE(state.compiled_calls(system)->values.at(0).at(0).empty());
+  EXPECT_THROW(state.resolve_call_assets(legacy, {{"ABC", abc}}),
+               std::invalid_argument);
+  const auto repaired =
+   state.resolve_call_assets(legacy, {{"ABC", abc}, {"XYZ", xyz}});
+  ASSERT_TRUE(state.update_call(handle, repaired));
+  EXPECT_TRUE(state.compiled_calls(system)->dangling_assets.empty());
+  EXPECT_TRUE(
+   state.compiled_calls(system)->values.at(0).at(0).at(2).contains("sell"));
+
+  ASSERT_TRUE(state.update_asset(xyz, Asset{"Renamed"}));
+  EXPECT_TRUE(
+   state.compiled_calls(system)->values.at(0).at(0).at(2).contains("sell"));
+  ASSERT_TRUE(state.remove_asset(abc));
+  state.add_asset(Asset{"ABC"});
+  const auto replacement = state.get_asset_handles().back();
+  EXPECT_NE(replacement, abc);
+  EXPECT_EQ(state.get_call_if_present(handle)->records()[0].asset_handle, abc);
+  EXPECT_EQ(state.compiled_calls(system)->dangling_assets,
+            (std::vector<std::size_t>{1}));
+  EXPECT_TRUE(state.compiled_calls(system)->outside_watchlist.empty());
+
+  auto collision = repaired.records();
+  collision[0] = CallRecord{2, "ABC", "sell", {}};
+  const auto conflicting = Call{"Conflict", std::move(collision)};
+  EXPECT_THROW(state.resolve_call_assets(conflicting, {{"ABC", xyz}}),
+               std::invalid_argument);
 }
 
 TEST(CommandHistory, StrategyInputSynchronizationIsUndoable)
@@ -675,6 +728,9 @@ TEST(ApplicationStateSerialization, RoundTripsCallsAndTaggedSetupMappings)
 {
   auto state = ApplicationState{};
   auto calls = example_calls();
+  state.add_asset(pludux::backtest::Asset{"ABC"});
+  const auto asset = state.get_asset_handles().back();
+  calls.front().asset_handle = asset;
   const auto precise = 0.12345678912345678;
   calls.front().fields["SL1"] = precise;
   calls.front().tag.clear();

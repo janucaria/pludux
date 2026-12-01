@@ -41,16 +41,20 @@ struct WatchlistDateDraft {
   std::optional<double> original_datetime;
 };
 
-struct WatchlistAssetMatch {
+struct ImportedAssetMatch {
   std::vector<backtest::AssetStoreHandle> candidates;
   backtest::AssetStoreHandle selected;
 };
+
+auto match_imported_asset(std::string_view name,
+                          const backtest::Workspace& workspace)
+ -> ImportedAssetMatch;
 
 struct WatchlistDraft {
   std::string name;
   std::vector<WatchlistAssetReference> initial_assets;
   std::vector<WatchlistDateDraft> dates;
-  std::map<std::string, WatchlistAssetMatch> matches;
+  std::map<std::string, ImportedAssetMatch> matches;
   bool imported{};
 
   auto asset_handle(const WatchlistAssetReference& reference) const
@@ -185,8 +189,11 @@ auto import_date(const ojson& event, std::string_view path) -> std::string
   return date;
 }
 
-auto match_asset(std::string_view name, const backtest::Workspace& workspace)
- -> WatchlistAssetMatch
+} // namespace
+
+auto match_imported_asset(std::string_view name,
+                          const backtest::Workspace& workspace)
+ -> ImportedAssetMatch
 {
   auto exact = std::vector<backtest::AssetStoreHandle>{};
   auto partial = std::vector<backtest::AssetStoreHandle>{};
@@ -204,8 +211,6 @@ auto match_asset(std::string_view name, const backtest::Workspace& workspace)
    candidates.size() == 1 ? candidates.front() : backtest::AssetStoreHandle{};
   return {std::move(candidates), selected};
 }
-
-} // namespace
 
 void WatchlistAssetListEdit::apply_to(WatchlistDraft& draft) const
 {
@@ -305,7 +310,7 @@ auto import_watchlist_draft(std::istream& input,
   const auto resolve = [&](const WatchlistAssetReference& reference) {
     const auto& name = std::get<std::string>(reference);
     if(!draft.matches.contains(name))
-      draft.matches.emplace(name, match_asset(name, workspace));
+      draft.matches.emplace(name, match_imported_asset(name, workspace));
   };
   for(const auto& name : draft.initial_assets)
     resolve(name);

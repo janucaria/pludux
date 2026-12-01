@@ -73,6 +73,11 @@ in the relevant Systems, and configure the rules and mappings for the intended
 tags. Saved `OTHER.CALL` expressions from older workspaces open as editable
 **Call Field** nodes.
 
+Named Call records store the original Asset label and, when linked, an Asset
+handle. Older named Call records with only a label open as **Dangling Asset**.
+A link also becomes dangling if its Asset is deleted. The original record can
+be linked again with **Resolve Assets** in Calls.
+
 Portfolio result timelines are not durable stored resources. Edits to input
 resources invalidate affected results and recreate runners. Replacing a Call's
 records restarts each Portfolio that includes a System selecting that Call.

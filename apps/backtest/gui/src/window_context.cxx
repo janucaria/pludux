@@ -1,5 +1,6 @@
 module;
 
+#include <format>
 #include <functional>
 #include <list>
 #include <memory>
@@ -85,6 +86,34 @@ public:
   void alert(this WindowContext& self, std::string alert_message)
   {
     self.alert_messages_.push_back(std::move(alert_message));
+  }
+
+  static auto select_asset(const char* id,
+                           const char* preview,
+                           const ApplicationState& state)
+   -> backtest::AssetStoreHandle
+  {
+    auto selected = backtest::AssetStoreHandle{};
+    if(ImGui::BeginCombo(id, preview)) {
+      const auto duplicates =
+       state.duplicate_resource_names<backtest::AssetStoreHandle>();
+      for(const auto handle : state.get_asset_handles()) {
+        const auto* asset = state.get_asset_if_present(handle);
+        if(!asset)
+          continue;
+        auto label = std::string{asset->name()};
+        if(duplicates.contains(backtest::Workspace::resource_name_key(label)))
+          label += std::format(" (Asset {})", handle.slot_index());
+        ImGui::PushID(static_cast<int>(handle.slot_index()));
+        ImGui::PushID(static_cast<int>(handle.generation()));
+        if(ImGui::Selectable(label.c_str()))
+          selected = handle;
+        ImGui::PopID();
+        ImGui::PopID();
+      }
+      ImGui::EndCombo();
+    }
+    return selected;
   }
 
   template<typename Handle, typename Resource>
