@@ -4,6 +4,7 @@ module;
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -279,14 +280,7 @@ void normalize_call_records(CallRecords& calls)
         value = std::numeric_limits<double>::quiet_NaN();
     }
   }
-  std::ranges::sort(calls, [](const auto& left, const auto& right) {
-    return call_key(left) < call_key(right);
-  });
-  if(std::ranges::adjacent_find(calls, [](const auto& left, const auto& right) {
-       return call_key(left) == call_key(right);
-     }) != calls.end())
-    throw std::invalid_argument{
-     "Duplicate Call Record Asset, Datetime, and Tag"};
+  validate_call_keys(calls);
 }
 
 auto import_calls(const CallTable& table,
@@ -361,7 +355,8 @@ auto import_calls(const CallTable& table,
     calls.push_back(std::move(call));
   }
   validate_call_keys(calls, true);
-  normalize_call_records(calls);
+  std::ranges::stable_sort(
+   calls, std::ranges::greater{}, &CallRecord::datetime);
   return calls;
 }
 

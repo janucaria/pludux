@@ -364,12 +364,24 @@ TEST(CommandHistory, UnrelatedEditClearsPartialResultsBeforeRunnerReplacement)
 TEST(CommandHistory, ReplacingCallOnlyInvalidatesPortfoliosThatSelectIt)
 {
   auto state = ApplicationState{};
-  const auto original = example_calls();
-  const auto selected = *state.add_call(Call{"Technical", original});
-  const auto other = *state.add_call(Call{"Research", original});
   state.add_asset(pludux::backtest::Asset{"Keep alive"});
   const auto asset = state.get_asset_handles().front();
   const auto* stored_asset = &state.get_asset(asset);
+  const auto import_records = [asset](const char* csv) {
+    auto input = std::istringstream{csv};
+    const auto links = pludux::backtest::CallAssetLinks{{"ABC", asset}};
+    return pludux::backtest::import_calls(
+     pludux::backtest::read_call_csv(input, "Technical"),
+     {"When", "Ticker", "Tag"},
+     {{"buy", {"SL1"}}, {"sell", {"SL1"}}},
+     &links);
+  };
+  const auto original = import_records("When,Ticker,Tag,SL1\n"
+                                       "2,ABC,buy,95\n"
+                                       "1,ABC,buy,90\n"
+                                       "2,ABC,sell,\n");
+  const auto selected = *state.add_call(Call{"Technical", original});
+  const auto other = *state.add_call(Call{"Research", original});
   auto system = pludux::backtest::System{};
   system.name("Technical signals");
   system.call_handle(selected);
@@ -398,10 +410,14 @@ TEST(CommandHistory, ReplacingCallOnlyInvalidatesPortfoliosThatSelectIt)
   ASSERT_TRUE(state.update_portfolio_results(unrelated, results));
 
   auto executor = CommandExecutor{};
-  executor.push(EditCommand{"Import identical Calls",
-                            [original, selected](auto& candidate) {
+  const auto equivalent = import_records("When,Ticker,Tag,SL1\n"
+                                         "2,ABC,buy,95\n"
+                                         "2,ABC,sell,invalid\n"
+                                         "1,ABC,buy,90\n");
+  executor.push(EditCommand{"Import equivalent Calls",
+                            [equivalent, selected](auto& candidate) {
                               EXPECT_FALSE(candidate.update_call(
-                               selected, Call{"Technical", original}));
+                               selected, Call{"Technical", equivalent}));
                             },
                             std::nullopt});
   EXPECT_EQ(executor.execute(state), ExecutionEffect::None);
@@ -409,8 +425,10 @@ TEST(CommandHistory, ReplacingCallOnlyInvalidatesPortfoliosThatSelectIt)
   EXPECT_EQ(state.get_portfolio_results(dependent), results);
   EXPECT_EQ(&state.get_asset(asset), stored_asset);
 
-  auto replacement = CallRecords{original.front()};
-  replacement.front().fields["SL1"] = 93;
+  const auto replacement = import_records("When,Ticker,Tag,SL1\n"
+                                          "2,ABC,sell,\n"
+                                          "1,ABC,buy,90\n"
+                                          "2,ABC,buy,95\n");
   executor.push(EditCommand{"Replace Calls",
                             [replacement, selected](auto& candidate) {
                               EXPECT_TRUE(candidate.update_call(
@@ -423,6 +441,13 @@ TEST(CommandHistory, ReplacingCallOnlyInvalidatesPortfoliosThatSelectIt)
   EXPECT_EQ(&state.get_asset(asset), stored_asset);
   EXPECT_TRUE(state.get_portfolio_results(dependent).timeline().empty());
   EXPECT_EQ(state.get_portfolio_results(unrelated), results);
+
+  auto json = std::stringstream{};
+  pludux::apps::save_application_state_json(json, state);
+  const auto restored = pludux::apps::load_application_state_json(json);
+  const auto* restored_call = restored.get_call_if_present(selected);
+  ASSERT_TRUE(restored_call);
+  EXPECT_EQ(restored_call->records(), replacement);
 
   executor.push(UndoCommand{});
   EXPECT_EQ(executor.execute(state), ExecutionEffect::CallsChanged);

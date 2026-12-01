@@ -140,15 +140,16 @@ TEST(CallCompilerTest, ImportsPerTagFieldsAndCompilesSetupAliases)
   ASSERT_EQ(records.size(), 3U);
   EXPECT_EQ(call_import_tags(table, "Tag"),
             (std::set<std::string>{"Research", "Sell", "Technical"}));
-  const auto& research = records[0];
   const auto& technical = records[1];
-  EXPECT_EQ(research.tag, "Research");
+  const auto& research = records[2];
+  ASSERT_EQ(technical.tag, "Technical");
+  ASSERT_EQ(research.tag, "Research");
   EXPECT_EQ(technical.fields.at("SL1"), 0);
   EXPECT_TRUE(std::isnan(technical.fields.at("Rating")));
   EXPECT_TRUE(std::isnan(technical.fields.at("Target")));
   EXPECT_EQ(research.fields.at("Target"), 120.12345678912345);
   EXPECT_FALSE(research.fields.contains("SL1"));
-  EXPECT_TRUE(records[2].fields.empty());
+  EXPECT_TRUE(records[0].fields.empty());
 
   const auto compiled = compile_calls(
    records,
@@ -162,6 +163,27 @@ TEST(CallCompilerTest, ImportsPerTagFieldsAndCompilesSetupAliases)
   EXPECT_TRUE(compiled.values[0][0].at(102.25).at("Research").fields.empty());
 }
 
+TEST(CallCompilerTest, SortsLatestFirstAndPreservesCsvOrderForTies)
+{
+  const auto table = read_calls("When,Ticker,Tag\n"
+                                "10,XYZ,z\n"
+                                "2,ABC,early\n"
+                                "10,ABC,z\n"
+                                "10.0,ABC,a\n");
+  const auto records = import_calls(table, columns, {}, &asset_links);
+  ASSERT_EQ(records.size(), 4U);
+  EXPECT_DOUBLE_EQ(records[0].datetime, 10.0);
+  EXPECT_DOUBLE_EQ(records[1].datetime, 10.0);
+  EXPECT_DOUBLE_EQ(records[2].datetime, 10.0);
+  EXPECT_DOUBLE_EQ(records[3].datetime, 2.0);
+  EXPECT_EQ(records[0].asset_handle, xyz_handle);
+  EXPECT_EQ(records[1].asset_handle, abc_handle);
+  EXPECT_EQ(records[1].tag, "z");
+  EXPECT_EQ(records[2].tag, "a");
+  const auto call = Call{"Signals", records};
+  EXPECT_EQ(call.records(), records);
+}
+
 TEST(CallCompilerTest, DeduplicatesExactKeysAndValidatesLookupInputs)
 {
   const auto repeated =
@@ -173,6 +195,11 @@ TEST(CallCompilerTest, DeduplicatesExactKeysAndValidatesLookupInputs)
     EXPECT_NE(std::string{error.what()}.find("rows 2 and 4"),
               std::string::npos);
   }
+  EXPECT_THROW(
+   (Call{
+    "Duplicate",
+    {{1, "ABC", "buy", {}}, {1, "ABC", "sell", {}}, {1, "ABC", "buy", {}}}}),
+   std::invalid_argument);
   EXPECT_THROW(
    import_calls(read_calls("When,Ticker,Tag\nbad,ABC,buy\n"), columns, {}),
    std::invalid_argument);
@@ -207,7 +234,7 @@ TEST(CallCompilerTest, OptionalTagAndBlankCellsUseTheUntaggedGroup)
    import_calls(table, CallColumns{"When", "Ticker", {}}, {{"", {"Stop"}}});
   ASSERT_EQ(without_column.size(), 2U);
   EXPECT_EQ(without_column[0].tag, "");
-  EXPECT_DOUBLE_EQ(without_column[0].fields.at("Stop"), 0);
+  EXPECT_DOUBLE_EQ(without_column[1].fields.at("Stop"), 0);
 
   const auto mixed =
    read_calls("When,Ticker,Tag,Stop\n1,ABC,,90\n1,ABC,Buy,91\n");
@@ -239,8 +266,8 @@ TEST(CallCompilerTest, NewImportSelectsEligibleFieldsForEveryTag)
   std::erase(fields.selected.at("Buy"), "Score");
   const auto records = import_calls(table, columns, fields.selected);
   ASSERT_EQ(records.size(), 2U);
-  EXPECT_FALSE(records[0].fields.contains("Score"));
-  EXPECT_TRUE(std::isnan(records[1].fields.at("Score")));
+  EXPECT_FALSE(records[1].fields.contains("Score"));
+  EXPECT_TRUE(std::isnan(records[0].fields.at("Score")));
 
   const auto remapped = CallColumns{"When", "Stop", "Tag"};
   update_call_import_fields(fields, table, remapped, tags, true);

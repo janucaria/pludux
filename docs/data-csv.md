@@ -61,6 +61,11 @@ row. To reimport, select the Call and choose **Replace Records**. Map
 **Datetime** and **Asset**. Optionally map a **Tag** column. Unmapped tags
 and blank Tag cells produce records with an empty Tag.
 
+Both import actions sort records by Datetime from latest to earliest. Rows
+with the same Datetime keep their order from the CSV, regardless of Asset or
+Tag. Replacing records restarts affected portfolios if the resulting record
+sequence differs from the saved Call.
+
 Review **Asset Resolution** for each distinct name in the Asset column.
 Pludux tries an exact workspace Asset name first, then a unique name that
 contains the CSV name. For example, `ABC` can resolve to `ABC.csv`. Use the
