@@ -3,6 +3,7 @@
 #include <cmath>
 #include <concepts>
 #include <cstddef>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -123,6 +124,29 @@ const auto abc_handle = AssetStoreHandle{0, 1};
 const auto xyz_handle = AssetStoreHandle{1, 1};
 const auto asset_links = CallAssetLinks{
  {"ABC", abc_handle}, {"ABC.csv", abc_handle}, {"XYZ", xyz_handle}};
+
+TEST(CallDatetimeDisplayTest, UsesTheSharedDateAndTimeFormat)
+{
+  auto local = std::tm{};
+  local.tm_year = 125;
+  local.tm_mon = 0;
+  local.tm_mday = 29;
+  local.tm_isdst = -1;
+  EXPECT_EQ(format_candle_datetime(static_cast<double>(std::mktime(&local))),
+            "29 Jan 2025");
+
+  local.tm_hour = 14;
+  local.tm_min = 30;
+  local.tm_isdst = -1;
+  EXPECT_EQ(
+   format_candle_datetime(static_cast<double>(std::mktime(&local)) + 0.5),
+   "29 Jan 2025 14:30");
+}
+
+TEST(CallDatetimeDisplayTest, PreservesValuesOutsideTheCalendarRange)
+{
+  EXPECT_EQ(format_candle_datetime(1e100), "1e+100");
+}
 
 TEST(CallCompilerTest, ImportsPerTagFieldsAndCompilesSetupAliases)
 {

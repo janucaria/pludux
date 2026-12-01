@@ -434,7 +434,7 @@ private:
         const auto& call = records[i];
         ImGui::TableNextRow();
         ImGui::TableSetColumnIndex(0);
-        ImGui::Text("%.17g", call.datetime);
+        ImGui::TextUnformatted(format_candle_datetime(call.datetime).c_str());
         ImGui::TableSetColumnIndex(1);
         if(const auto* asset = state.get_asset_if_present(call.asset_handle))
           ImGui::TextUnformatted(asset->name().c_str());
