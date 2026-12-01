@@ -61,6 +61,7 @@ private:
     PortfolioStrategyKey key;
     std::string label;
     bool valid{};
+    bool removed{};
   };
 
   static auto make_editable_portfolio(backtest::Portfolio portfolio)
@@ -77,7 +78,11 @@ private:
     -> std::vector<StrategyRow>
   {
     auto rows = std::vector<StrategyRow>{};
-    for(const auto key : app_state.expanded_system_strategies(portfolio)) {
+    const auto strategies = app_state.expanded_system_strategies(portfolio);
+    rows.reserve(strategies.ordered.size());
+    for(auto index = std::size_t{}; index < strategies.ordered.size(); ++index) {
+      const auto key = strategies.ordered[index];
+      const auto removed = index >= strategies.first_removed_index;
       const auto* system = app_state.get_system_if_present(key.run.system_handle);
       if(!system) {
         rows.push_back({key, "Missing System", false});
@@ -97,13 +102,15 @@ private:
       const auto* profile = app_state.get_profile_if_present(system->profile_handle());
       rows.push_back(
        {key,
-        std::format("{} — {} — {}: {} / {}",
+        std::format("{} — {} — {}: {} / {}{}",
                      system->name().empty() ? "Unnamed" : system->name(),
                     asset ? asset->name() : "Missing Asset",
                      strategy_label,
                      strategy ? strategy->name() : "Missing Strategy",
-                    profile ? profile->name() : "Missing Profile"),
-         asset && strategy && profile});
+                    profile ? profile->name() : "Missing Profile",
+                    removed ? " (Removed from Watchlist)" : ""),
+         asset && strategy && profile,
+        removed});
     }
     return rows;
   }
@@ -268,6 +275,10 @@ private:
           const auto child_selected =
            selected_setup && *selected_setup == row.key;
           if(row.valid) {
+            if(row.removed) {
+              ImGui::PushStyleColor(
+               ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            }
             const auto* run = results ? results->backtest(row.key.run) : nullptr;
             bool icon_clicked = false;
             if(run && !run->timeline().empty()) {
@@ -286,6 +297,9 @@ private:
                [handle, key = row.key](ApplicationState& state) {
                  state.select_portfolio_strategy(handle, key);
                });
+            }
+            if(row.removed) {
+              ImGui::PopStyleColor();
             }
           } else {
             ImGui::BeginDisabled();

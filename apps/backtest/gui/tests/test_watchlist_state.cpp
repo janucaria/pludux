@@ -327,12 +327,67 @@ TEST(WatchlistState, ExpandsSystemsThenAssetsThenStrategies)
   const auto second_system = *state.add_system(
    System{"Second", second_watchlist, second_profile, {}, StrategySetup{main}});
   const auto portfolio = Portfolio{"Portfolio", 1'000.0, {}, {}, 10, 10, {}, {first_system, second_system}};
-  EXPECT_EQ(state.expanded_system_strategies(portfolio),
+  EXPECT_EQ(state.expanded_system_strategies(portfolio).ordered,
             (std::vector<pludux::apps::PortfolioStrategyKey>{
              {{first_system, first_asset}, 0}, {{first_system, first_asset}, 1},
              {{first_system, first_asset}, 2}, {{first_system, second_asset}, 0},
              {{first_system, second_asset}, 1}, {{first_system, second_asset}, 2},
              {{second_system, second_asset}, 0}}));
+}
+
+TEST(WatchlistState, PortfolioMovesFormerMembersLastAndKeepsThemSelectable)
+{
+  auto state = ApplicationState{};
+  state.add_asset(Asset{"Removed"});
+  state.add_asset(Asset{"Re-added"});
+  state.add_asset(Asset{"Retained"});
+  state.add_asset(Asset{"Added"});
+  const auto& assets = state.get_asset_handles();
+  const auto removed = assets[0];
+  const auto readded = assets[1];
+  const auto retained = assets[2];
+  const auto added = assets[3];
+  const auto watchlist = *state.add_watchlist(
+   Watchlist{"List", {removed, readded, retained}});
+  const auto profile = add_profile(state);
+  const auto strategy = add_strategy(state);
+  const auto system = *state.add_system(
+   System{"System", watchlist, profile, {}, StrategySetup{strategy}});
+  const auto other_watchlist =
+   *state.add_watchlist(Watchlist{"Other", {removed}});
+  const auto other_system = *state.add_system(
+   System{"Other", other_watchlist, profile, {}, StrategySetup{strategy}});
+  const auto portfolio = *state.add_portfolio(Portfolio{
+   "Portfolio", 1'000.0, {}, {}, 10, 10, {}, {system, other_system}});
+  using pludux::apps::PortfolioStrategyKey;
+  const auto removed_setup = PortfolioStrategyKey{{system, removed}, 0};
+  const auto retained_setup = PortfolioStrategyKey{{system, retained}, 0};
+  ASSERT_TRUE(state.select_portfolio_strategy(portfolio, removed_setup));
+
+  ASSERT_TRUE(state.update_watchlist(
+   watchlist,
+   Watchlist{"List",
+             {removed, readded, retained},
+             {{1, removed, WatchlistEventAction::Remove},
+              {1, readded, WatchlistEventAction::Remove},
+              {2, added, WatchlistEventAction::Add},
+              {2, readded, WatchlistEventAction::Add}}}));
+
+  const auto strategies =
+   state.expanded_system_strategies(state.get_portfolio(portfolio));
+  EXPECT_EQ(strategies.ordered,
+            (std::vector<PortfolioStrategyKey>{retained_setup,
+                                               {{system, added}, 0},
+                                               {{system, readded}, 0},
+                                               {{other_system, removed}, 0},
+                                               removed_setup}));
+  EXPECT_EQ(strategies.first_removed_index, 4u);
+  EXPECT_EQ(state.selected_portfolio_strategy(), removed_setup);
+  ASSERT_TRUE(state.select_portfolio_strategy(portfolio, retained_setup));
+  ASSERT_TRUE(state.select_portfolio_strategy(portfolio, removed_setup));
+  state.select_portfolio_context(portfolio, false);
+  state.select_portfolio_context(portfolio, true);
+  EXPECT_EQ(state.selected_portfolio_strategy(), removed_setup);
 }
 
 TEST(ExternalReferences, PersistsDifferentBindingsForTheSameStrategy)
@@ -647,11 +702,11 @@ TEST(WatchlistState, MissingReferencesRemainAsDisabledStrategyRows)
   const auto selected = pludux::apps::PortfolioStrategyKey{{system, asset}, 0};
   ASSERT_TRUE(state.select_portfolio_strategy(portfolio, selected));
   ASSERT_TRUE(state.remove_asset(asset));
-  EXPECT_EQ(state.expanded_system_strategies(state.get_portfolio(portfolio)),
+  EXPECT_EQ(state.expanded_system_strategies(state.get_portfolio(portfolio)).ordered,
             (std::vector{selected}));
   EXPECT_FALSE(state.selected_portfolio_strategy());
   ASSERT_TRUE(state.remove_system(system));
-  EXPECT_EQ(state.expanded_system_strategies(state.get_portfolio(portfolio)),
+  EXPECT_EQ(state.expanded_system_strategies(state.get_portfolio(portfolio)).ordered,
             (std::vector<pludux::apps::PortfolioStrategyKey>{{{system, {}}, 0}}));
   EXPECT_FALSE(state.selected_portfolio_strategy());
 }
@@ -768,15 +823,18 @@ TEST(WatchlistState, PersistsDatedEventsAndMissingOpenFromCsv)
   auto loaded = pludux::apps::load_application_state_json(stream);
 
   EXPECT_EQ(loaded.get_watchlist(watchlist).events(), events);
+  EXPECT_EQ(loaded.get_watchlist(watchlist).all_asset_handles(), handles);
   ASSERT_EQ(loaded.get_asset(handles[1]).size(), 1U);
   const auto& fields = loaded.get_asset(handles[1]).history().field_data();
   EXPECT_TRUE(std::isnan(fields.at("Open")[0]));
   EXPECT_DOUBLE_EQ(fields.at("Close")[0], 109.0);
   const auto portfolio =
    Portfolio{"Portfolio", 1'000, {}, {}, 10, 10, {}, {system}};
-  EXPECT_EQ(loaded.expanded_system_strategies(portfolio),
+  const auto strategies = loaded.expanded_system_strategies(portfolio);
+  EXPECT_EQ(strategies.ordered,
             (std::vector<pludux::apps::PortfolioStrategyKey>{
-             {{system, handles[0]}, 0}, {{system, handles[1]}, 0}}));
+             {{system, handles[1]}, 0}, {{system, handles[0]}, 0}}));
+  EXPECT_EQ(strategies.first_removed_index, 1u);
   EXPECT_TRUE(loaded.is_system_ready(loaded.get_system(system)));
   ASSERT_TRUE(loaded.remove_asset(handles[1]));
   EXPECT_FALSE(loaded.is_system_ready(loaded.get_system(system)));

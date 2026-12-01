@@ -1,6 +1,7 @@
 module;
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <ranges>
@@ -17,6 +18,11 @@ import pludux.apps.backtest.portfolio_strategy_selections;
 import pludux.apps.backtest.view_state;
 
 export namespace pludux::apps {
+
+struct PortfolioStrategies {
+  std::vector<PortfolioStrategyKey> ordered;
+  std::size_t first_removed_index{};
+};
 
 class ApplicationState : public backtest::Workspace {
 public:
@@ -106,7 +112,8 @@ public:
     if(!portfolio) {
       return;
     }
-    for(const auto strategy : self.expanded_system_strategies(*portfolio)) {
+    const auto strategies = self.expanded_system_strategies(*portfolio);
+    for(const auto strategy : strategies.ordered) {
       if(self.select_portfolio_strategy(handle, strategy)) {
         return;
       }
@@ -123,7 +130,7 @@ public:
     if(!portfolio) {
       return false;
     }
-    const auto strategies = self.expanded_system_strategies(*portfolio);
+    const auto strategies = self.expanded_system_strategies(*portfolio).ordered;
     if(std::ranges::find(strategies, strategy) == strategies.end()) {
       return false;
     }
@@ -153,18 +160,20 @@ public:
 
   auto expanded_system_strategies(this const ApplicationState& self,
                                   const backtest::Portfolio& portfolio)
-   -> std::vector<PortfolioStrategyKey>
+   -> PortfolioStrategies
   {
-    auto strategies = std::vector<PortfolioStrategyKey>{};
+    auto strategies = PortfolioStrategies{};
+    auto removed = std::vector<PortfolioStrategyKey>{};
     for(const auto system_handle : portfolio.system_handles()) {
       const auto* configured_backtest =
        self.store().get_system_if_present(system_handle);
       if(!configured_backtest) {
-        strategies.push_back({{system_handle, {}}, 0});
+        strategies.ordered.push_back({{system_handle, {}}, 0});
         continue;
       }
 
-      const auto append_asset_strategies = [&](const auto asset_handle) {
+      const auto append_asset_strategies = [&](auto& entries,
+                                               const auto asset_handle) {
         const auto strategy_count = configured_backtest->strategy_count();
         if(!std::in_range<std::uint32_t>(strategy_count)) {
           throw std::length_error{"Too many strategies in a System"};
@@ -172,19 +181,37 @@ public:
         for(auto strategy_index = std::uint32_t{};
             strategy_index < strategy_count;
             ++strategy_index) {
-          strategies.push_back({{system_handle, asset_handle}, strategy_index});
+          entries.push_back({{system_handle, asset_handle}, strategy_index});
         }
       };
       const auto* watchlist = self.store().get_watchlist_if_present(
        configured_backtest->watchlist_handle());
       if(!watchlist) {
-        append_asset_strategies(backtest::AssetStoreHandle{});
+        append_asset_strategies(strategies.ordered, backtest::AssetStoreHandle{});
         continue;
       }
-      for(const auto asset_handle : watchlist->all_asset_handles()) {
-        append_asset_strategies(asset_handle);
+      auto members = watchlist->asset_handles();
+      for(const auto& event : watchlist->events()) {
+        if(event.action == backtest::WatchlistEventAction::Add) {
+          members.push_back(event.asset_handle);
+        } else {
+          std::erase(members, event.asset_handle);
+        }
+      }
+      for(const auto asset_handle : members) {
+        append_asset_strategies(strategies.ordered, asset_handle);
+      }
+      if(members.size() < watchlist->all_asset_handles().size()) {
+        for(const auto asset_handle : watchlist->all_asset_handles()) {
+          if(std::ranges::find(members, asset_handle) == members.end()) {
+            append_asset_strategies(removed, asset_handle);
+          }
+        }
       }
     }
+    strategies.first_removed_index = strategies.ordered.size();
+    strategies.ordered.insert(
+     strategies.ordered.end(), removed.begin(), removed.end());
     return strategies;
   }
 
@@ -364,7 +391,7 @@ private:
       return;
     }
 
-    const auto strategies = self.expanded_system_strategies(*portfolio);
+    const auto strategies = self.expanded_system_strategies(*portfolio).ordered;
     selections.normalize(
      portfolio_handle, strategies, [&](const auto strategy) {
        const auto* system =
