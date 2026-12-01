@@ -59,6 +59,7 @@ the execution contract.
 | `MARKET_DATA.CLOSE` | Current visible close | Strategy, comparator |
 | `MARKET_DATA.VOLUME` | Current visible volume | Strategy, comparator |
 | `MARKET_DATA.FIELD` | Named imported numeric field; required `field` string | Strategy, comparator |
+| `MARKET_DATA.PRICE_IN_RANGE` | First price the visible candle reaches in the inclusive range between `first` and `second` | Strategy |
 | `EXTERN.FIELD` | Field from an Asset bound by the System. Requires `reference` and `field` strings. | Strategy |
 | `PORTFOLIO.EQUITY` | Current Portfolio equity | Strategy, Entry Filter |
 | `PORTFOLIO.EQUITY_PERCENT` | Equity relative to initial capital, percent | Strategy, Entry Filter |
@@ -80,6 +81,14 @@ exact method-ID string as shorthand.
 When `MARKET_DATA.OPEN` or `MARKET_DATA.CLOSE` is the Price method itself,
 it selects the execution candle's corresponding event. Inside a larger
 Price expression, it supplies a numeric value to that expression.
+
+**Price In Range** accepts two numeric expressions, `first` and `second`, in
+either order. It returns the open when the open lies inside the range, including
+either boundary. Otherwise, it returns the boundary closest to the open if the
+candle reaches it. If one bound evaluates to `NaN`, the other bound supplies
+a single price level. It returns `NaN` if the candle never reaches the range
+or single price, both bounds evaluate to `NaN`, or a bound is infinite.
+[Signal prices and Asset Lookback](execution.md#signal-prices-and-asset-lookback)
 
 ## External Asset fields
 

@@ -24,6 +24,7 @@ import :drawdown_node;
 import :equity_node;
 import :extern_field_node;
 import :position_node;
+import :price_in_range_node;
 import :pyramiding_layer_node;
 import :requested_order_node;
 import :risk_distance_node;
@@ -847,6 +848,21 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
      return ExternFieldNode{
       strict_param_as<std::string>(params.at("reference")),
       strict_param_as<std::string>(params.at("field"))};
+   });
+
+  parser.register_node_parser(
+   "MARKET_DATA.PRICE_IN_RANGE",
+   [](const Parser& parser, const Node& node) -> jsoncons::ojson {
+     const auto* range = node_cast<PriceInRangeNode>(node);
+     if(!range)
+       return jsoncons::ojson::null();
+     return jsoncons::ojson::object{
+      {"first", parser.serialize_node(range->first)},
+      {"second", parser.serialize_node(range->second)}};
+   },
+   [](typename Parser::Parser parser, const jsoncons::ojson& params) -> Node {
+     return PriceInRangeNode{parser.parse_node(params.at("first")),
+                             parser.parse_node(params.at("second"))};
    });
 
   const auto register_parameterless = [&]<typename TNode>(const char* name) {

@@ -15,6 +15,7 @@ import :call_node;
 import :extern_field_node;
 import :risk_distance_node;
 import :position_node;
+import :price_in_range_node;
 import :strategy;
 import :stop_target_price_node;
 
@@ -108,6 +109,13 @@ void collect_declarations(const PercentageNode<BacktestMethodContext>& node,
                           StrategyDeclarations& declarations)
 {
   collect_declarations(node.base(), declarations);
+}
+
+void collect_declarations(const PriceInRangeNode& node,
+                          StrategyDeclarations& declarations)
+{
+  collect_declarations(node.first, declarations);
+  collect_declarations(node.second, declarations);
 }
 
 void collect_declarations(const SlAmountNode<BacktestMethodContext>& node,
@@ -404,6 +412,7 @@ void collect_declarations(const ErasedNode<BacktestMethodContext>& node,
   PLUDUX_COLLECT_IF_NODE(CallNode)
   PLUDUX_COLLECT_IF_NODE(CallMatchesNode)
   PLUDUX_COLLECT_IF_NODE(ExternFieldNode)
+  PLUDUX_COLLECT_IF_NODE(PriceInRangeNode)
   PLUDUX_COLLECT_IF_NODE(NumericInputNode)
   PLUDUX_COLLECT_IF_NODE(ValueNode)
   PLUDUX_COLLECT_IF_NODE(DataNode)

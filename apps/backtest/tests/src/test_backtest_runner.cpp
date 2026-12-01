@@ -87,6 +87,44 @@ TEST(IntrabarPathTest, DojiVisitsNearestExtremeAndBreaksTieLowFirst)
             (IntrabarPrices{100.0, 80.0, 120.0, 100.0}));
 }
 
+TEST(PriceInRangeTest, SelectsOpenOrFirstReachableBoundary)
+{
+  const auto asset = make_single_bar_asset_with_range(100, 120, 80, 110);
+  const auto candle = asset.get_snapshot(0);
+  const auto series = StrategyMethodRegistry{};
+  auto results = SeriesEvaluationResults{};
+  const auto context =
+   BacktestMethodContext{series, results, 0, BacktestAccountState{}, 0};
+  const auto evaluate = [&](double first, double second, AssetSnapshot view) {
+    return evaluate_series_method(
+     PriceInRangeMethod{ValueMethod{first}, ValueMethod{second}},
+     view,
+     context);
+  };
+
+  EXPECT_DOUBLE_EQ(evaluate(90, 110, candle), 100);
+  EXPECT_DOUBLE_EQ(evaluate(110, 100, candle), 100);
+  EXPECT_DOUBLE_EQ(evaluate(115, 105, candle), 105);
+  EXPECT_DOUBLE_EQ(evaluate(85, 95, candle), 95);
+  EXPECT_DOUBLE_EQ(evaluate(120, 125, candle), 120);
+  EXPECT_DOUBLE_EQ(evaluate(80, 80, candle), 80);
+  EXPECT_TRUE(std::isnan(evaluate(121, 125, candle)));
+  EXPECT_TRUE(std::isnan(evaluate(70, 79, candle)));
+  constexpr auto missing = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_DOUBLE_EQ(evaluate(missing, 100, candle), 100);
+  EXPECT_DOUBLE_EQ(evaluate(105, missing, candle), 105);
+  EXPECT_DOUBLE_EQ(evaluate(missing, 95, candle), 95);
+  EXPECT_TRUE(std::isnan(evaluate(missing, 121, candle)));
+  EXPECT_TRUE(std::isnan(evaluate(79, missing, candle)));
+  EXPECT_TRUE(std::isnan(evaluate(missing, missing, candle)));
+  EXPECT_TRUE(
+   std::isnan(evaluate(95, std::numeric_limits<double>::infinity(), candle)));
+  EXPECT_DOUBLE_EQ(evaluate(90, 110, candle.at_open()), 100);
+  EXPECT_DOUBLE_EQ(evaluate(missing, 100, candle.at_open()), 100);
+  EXPECT_TRUE(std::isnan(evaluate(missing, 105, candle.at_open())));
+  EXPECT_TRUE(std::isnan(evaluate(105, 115, candle.at_open())));
+}
+
 auto make_position_rule(
  ErasedSeriesMethod<BacktestMethodContext> entry_method,
  ErasedSeriesMethod<BacktestMethodContext> exit_method,
@@ -115,6 +153,69 @@ auto make_position_rule(
  PyramidingRetrigger pyramiding_retrigger =
   PyramidingRetrigger::EveryEvaluation,
  std::size_t pyramiding_cooldown = 0) -> BacktestRunner::PositionRule;
+
+TEST(PriceInRangeTest, FillsCustomEntryAtOpenOrBoundaryAndSkipsMisses)
+{
+  const auto asset = make_single_bar_asset_with_range(100, 120, 80, 110);
+  const auto market = Market{"Test", 0.0, 0.0};
+  const auto broker = Broker{"Test"};
+  const auto profile =
+   Profile{"Test", PositionSizingNode{FixedQuantityPositionSizing{1.0}}};
+  struct Scenario {
+    double first;
+    double second;
+    double fill;
+  };
+  constexpr auto missing = std::numeric_limits<double>::quiet_NaN();
+  const auto scenarios = std::array{Scenario{90, 110, 100},
+                                    Scenario{105, 115, 105},
+                                    Scenario{85, 95, 95},
+                                    Scenario{121, 125, 0},
+                                    Scenario{missing, 105, 105},
+                                    Scenario{95, missing, 95},
+                                    Scenario{missing, 125, 0},
+                                    Scenario{missing, missing, 0}};
+  for(auto path : {IntrabarPath::LowFirst, IntrabarPath::HighFirst}) {
+    for(const auto& [first, second, fill] : scenarios) {
+      auto results = SeriesEvaluationResults{};
+      auto timeline = BacktestTimeline{};
+      auto node_context = NodeToErasedMethodContext{};
+      const auto price = node_to_erased_method<BacktestMethodContext>(
+       PriceInRangeNode{ValueNode{first}, ValueNode{second}}, node_context);
+      auto runner =
+       BacktestRunner{asset,
+                      market,
+                      broker,
+                      profile,
+                      {},
+                      BacktestRunner::PositionRule{BooleanMethod<true>{},
+                                                   {},
+                                                   BooleanMethod<false>{},
+                                                   1,
+                                                   0,
+                                                   ValueMethod{10.0},
+                                                   {},
+                                                   SignalOrder{price, 0}},
+                      BacktestRunner::PositionRule{},
+                      1000.0,
+                      0,
+                      false,
+                      std::numeric_limits<double>::quiet_NaN(),
+                      path};
+      runner.run(results, timeline);
+
+      ASSERT_EQ(timeline.size(), 1);
+      const auto& events = timeline.trade_events(0);
+      if(fill == 0) {
+        EXPECT_TRUE(events.empty());
+      } else {
+        ASSERT_EQ(events.size(), 1);
+        EXPECT_EQ(events.front().type(), TradeEvent::Type::entry);
+        EXPECT_DOUBLE_EQ(events.front().price(), fill);
+      }
+    }
+  }
+}
 
 auto run_single_entry(
  PositionSizingNode position_sizing,

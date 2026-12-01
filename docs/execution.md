@@ -46,12 +46,26 @@ including the endpoints. When the rule is eligible, it can fill at the first
 touch along the Portfolio's Intrabar Path. If the candle misses the price, the
 attempt ends with that candle.
 
+Set **Price** to **Price In Range** to use the execution candle's open when it
+lies within two price bounds, or the first boundary the candle reaches when the
+open lies outside the range. For bounds of 95 and 105, an open of 100 gives a
+price of 100. An open of 110 gives a price of 105 if the candle reaches 105. A
+candle that stays above 105 gives `NaN` and supplies no fill price. If one
+bound evaluates to `NaN`, the other is used as a single price level. The usual
+custom Price rules determine when an eligible order can fill along the
+Portfolio's Intrabar Path.
+[Price In Range](nodes.md#market-account-and-reusable-values)
+
 The expression can use completed OHLC values for the Asset's current candle.
 If `Close × 0.95` returns 95 and the candle touched 95 earlier, a qualifying
 rule can fill at that earlier touch. For a custom Price, a Signal with Asset
 Lookback 0 can use the execution candle's completed Asset data. Sizing,
 filters, ranking, and protective orders still use data visible in the
 execution phase. New signal rules default to Open with Asset Lookback 1.
+
+Use bounds known at the open, such as constants, Call Record values, or
+expressions based on completed prior candles, to model **Price In Range**
+without looking ahead to the execution candle's high, low, or close.
 
 ## Initial entries
 

@@ -236,6 +236,7 @@ TEST(StrategyConfigParserTest, RoundTripsEveryCanonicalStrategyRegistration)
    "\"LOGIC.NEVER\"",
    R"({"method":"VALUE.CONSTANT","params":{"value":1.25}})",
    R"({"method":"MARKET_DATA.FIELD","params":{"field":"custom"}})",
+   R"({"method":"MARKET_DATA.PRICE_IN_RANGE","params":{"first":100,"second":"MARKET_DATA.OPEN"}})",
    R"({"method":"SERIES.REFERENCE","params":{"name":"basis"}})",
    R"({"method":"INPUT.NUMERIC","params":{"label":"Period","representation":"SignedInteger","value":-2}})",
    R"({"method":"OPERATOR.CHANGE"})",

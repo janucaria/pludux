@@ -165,6 +165,8 @@ auto get_default_series_node(const std::string& series_id)
     return HighNode{};
   } else if(series_id == "MARKET_DATA.LOW") {
     return LowNode{};
+  } else if(series_id == "MARKET_DATA.PRICE_IN_RANGE") {
+    return backtest::PriceInRangeNode{ValueNode{0.0}, ValueNode{0.0}};
   } else if(series_id == "MARKET_DATA.VOLUME") {
     return VolumeNode{};
   } else if(series_id == "OPERATOR.CHANGE") {
@@ -496,6 +498,8 @@ auto get_series_node_id(const ErasedNode<backtest::BacktestMethodContext>& node)
     return "MARKET_DATA.FIELD";
   } else if(node_cast<backtest::ExternFieldNode>(node)) {
     return "EXTERN.FIELD";
+  } else if(node_cast<backtest::PriceInRangeNode>(node)) {
+    return "MARKET_DATA.PRICE_IN_RANGE";
   } else if(node_cast<EquityNode>(node)) {
     return "PORTFOLIO.EQUITY";
   } else if(node_cast<EquityPercentNode>(node)) {
@@ -715,6 +719,8 @@ auto get_series_node_title(const std::string& series_id) -> std::string
     return "High Price";
   } else if(series_id == "MARKET_DATA.LOW") {
     return "Low Price";
+  } else if(series_id == "MARKET_DATA.PRICE_IN_RANGE") {
+    return "Price In Range";
   } else if(series_id == "MARKET_DATA.VOLUME") {
     return "Volume";
   } else if(series_id == "OPERATOR.CHANGE") {
@@ -957,6 +963,7 @@ auto get_series_node_category(const std::string& series_id) -> std::string
   static const auto category_by_id =
    std::unordered_map<std::string, std::string>{
     {"MARKET_DATA.OPEN", "Price & Volume"},
+    {"MARKET_DATA.PRICE_IN_RANGE", "Price & Volume"},
     {"MARKET_DATA.CLOSE", "Price & Volume"},
     {"MARKET_DATA.HIGH", "Price & Volume"},
     {"MARKET_DATA.LOW", "Price & Volume"},
@@ -1053,6 +1060,7 @@ auto get_series_node_combo_entries() -> const std::vector<ui::ComboEntry>&
      "MARKET_DATA.CLOSE",
      "MARKET_DATA.HIGH",
      "MARKET_DATA.LOW",
+     "MARKET_DATA.PRICE_IN_RANGE",
      "MARKET_DATA.VOLUME",
      "EXTERN.FIELD",
      "OPERATOR.CHANGE",
@@ -2784,6 +2792,7 @@ private:
                 SeriesNode,
                 DataNode,
                 backtest::ExternFieldNode,
+                backtest::PriceInRangeNode,
                 LookbackNode<backtest::BacktestMethodContext>,
                 NumericInputNode,
                 backtest::CallNode,
@@ -3370,6 +3379,21 @@ private:
     self.render_series_node(value, context);
     ImGui::PopID();
     node.operand(std::move(value));
+  }
+
+  void render_series_node_params(this auto& self,
+                                 backtest::PriceInRangeNode& node,
+                                 WindowContext& context)
+  {
+    ui::field_label("First Bound");
+    ImGui::PushID("first");
+    self.render_series_node(node.first, context);
+    ImGui::PopID();
+
+    ui::field_label("Second Bound");
+    ImGui::PushID("second");
+    self.render_series_node(node.second, context);
+    ImGui::PopID();
   }
 
   void render_series_node_params(

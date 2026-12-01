@@ -84,6 +84,7 @@ target_sources(${PROJECT_NAME}
     sources/backtest/position_method.cxx
     sources/backtest/position_node.cxx
     sources/backtest/call_node.cxx
+    sources/backtest/price_in_range_node.cxx
     sources/backtest/extern_field_node.cxx
     sources/backtest/stop_target_price_method.cxx
     sources/backtest/stop_target_price_node.cxx
