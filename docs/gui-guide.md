@@ -1,6 +1,13 @@
 # GUI Guide
 
-Pludux uses a docked desktop layout.
+Pludux uses a docked layout. On narrow screens, the workspace opens as a
+single pane. Use the tabs or the window list at the left end of the tab
+bar to switch views. The top toolbar uses icons when space is limited.
+
+On a touch device, tap a text field to open the on-screen keyboard. If
+**Show keyboard** appears, tap it to start typing. The workspace resizes
+above the keyboard. The web app requires a browser with WebGPU, such as
+Chrome on Android or Safari 26 or later on iOS and iPadOS.
 
 ## Main windows
 

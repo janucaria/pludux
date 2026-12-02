@@ -121,7 +121,7 @@ public:
      ImVec2{static_cast<float>(width), static_cast<float>(height)};
   }
 
-  void on_update(this Application& self)
+  void on_update(this Application& self, bool touch_input_enabled)
   {
     auto& app_state = self.app_state_;
     auto& store = app_state.store();
@@ -215,7 +215,7 @@ public:
       }
     }
 
-    ui::apply_dark_theme();
+    ui::apply_dark_theme(touch_input_enabled);
 
     auto window_context = WindowContext{
      app_state,
@@ -270,8 +270,10 @@ public:
     try {
       const auto effect = self.command_executor_.last_effect();
       if(effect == ExecutionEffect::ApplicationReplaced) {
-        const auto& settings = app_state.imgui_ini_settings();
-        ImGui::LoadIniSettingsFromMemory(settings.c_str(), settings.size());
+        if(!self.dockspace_window_.uses_single_pane()) {
+          const auto& settings = app_state.imgui_ini_settings();
+          ImGui::LoadIniSettingsFromMemory(settings.c_str(), settings.size());
+        }
         if(app_state.has_duplicate_resource_names()) {
           alert_messages.push_back(
            "This workspace contains duplicate resource names. Look for "

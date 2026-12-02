@@ -3,6 +3,10 @@
 
 #ifdef __EMSCRIPTEN__
 extern "C" {
+int pludux_js_install_touch_keyboard();
+
+void pludux_js_set_touch_keyboard_active(int active);
+
 void pludux_js_ensure_hidden_file_input(const char* element_id,
                                         const char* accept);
 

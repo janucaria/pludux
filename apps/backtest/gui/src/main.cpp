@@ -39,6 +39,18 @@ import pludux.apps.backtest;
 
 extern "C" {
 
+EMSCRIPTEN_KEEPALIVE void pludux_web_text_input(unsigned int character)
+{
+  auto& io = ImGui::GetIO();
+  if(character == '\b' || character == '\r') {
+    const auto key = character == '\b' ? ImGuiKey_Backspace : ImGuiKey_Enter;
+    io.AddKeyEvent(key, true);
+    io.AddKeyEvent(key, false);
+  } else {
+    io.AddInputCharacter(character);
+  }
+}
+
 struct StdFreeDeleter {
   void operator()(void* ptr) const noexcept
   {
@@ -228,6 +240,7 @@ private:
   bool implot_context_created_{};
   bool imgui_glfw_initialized_{};
   bool imgui_wgpu_initialized_{};
+  bool touch_input_enabled_{};
   bool initialized_{};
   bool fatal_state_entered_{};
 
@@ -251,6 +264,9 @@ private:
       std::fprintf(stderr, "GLFW error %d: %s\n", error, description);
     });
 
+#ifdef __EMSCRIPTEN__
+    touch_input_enabled_ = pludux_js_install_touch_keyboard() != 0;
+#endif
     if(!glfwInit()) {
       return fail_initialization("GLFW initialization failed");
     }
@@ -369,6 +385,19 @@ private:
      &icon_font_config,
      icon_font_ranges.data());
 
+#ifdef __EMSCRIPTEN__
+    // Embedded GLFW updates the cursor coordinates on touchstart without
+    // calling the cursor callback. Queue the position before the press.
+    glfwSetMouseButtonCallback(
+     window_, [](GLFWwindow* window, int button, int action, int) {
+       if(button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS) {
+         auto x = 0.0;
+         auto y = 0.0;
+         glfwGetCursorPos(window, &x, &y);
+         ImGui_ImplGlfw_CursorPosCallback(window, x, y);
+       }
+     });
+#endif
     if(!ImGui_ImplGlfw_InitForOther(window_, true)) {
       return false;
     }
@@ -377,6 +406,10 @@ private:
 
 #ifdef __EMSCRIPTEN__
     ImGui_ImplGlfw_InstallEmscriptenCallbacks(window_, "#canvas");
+    ImGui::GetPlatformIO().Platform_SetImeDataFn =
+     [](ImGuiContext*, ImGuiViewport*, ImGuiPlatformImeData* data) {
+       pludux_js_set_touch_keyboard_active(data->WantTextInput);
+     };
 #endif
 
     auto init_info = ImGui_ImplWGPU_InitInfo{};
@@ -444,7 +477,7 @@ private:
       glfwGetWindowSize(window_, &window_width, &window_height);
 
       application_.set_window_size(window_width, window_height);
-      application_.on_update();
+      application_.on_update(touch_input_enabled_);
     });
   }
 
