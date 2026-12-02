@@ -20,8 +20,11 @@
 
 import pludux.backtest;
 
+#include "single_backtest.hpp"
+
 using namespace pludux;
 using namespace pludux::backtest;
+using pludux::backtest::test::SingleBacktest;
 
 using SignalOrder = BacktestRunner::PositionRule::SignalOrder;
 
@@ -111,14 +114,17 @@ auto fixed_quantity_profile() -> Profile
 
 static_assert(std::constructible_from<StrategyNode, CallMatchesNode>);
 static_assert(!std::constructible_from<ComparatorNode, CallMatchesNode>);
-static_assert(!std::constructible_from<EntryFilterNode, CallMatchesNode>);
+static_assert(!std::constructible_from<ErasedNode<EntryFilterMethodContext>,
+                                       CallMatchesNode>);
 static_assert(std::constructible_from<StrategyNode, CallNode>);
 static_assert(!std::constructible_from<ComparatorNode, CallNode>);
-static_assert(!std::constructible_from<EntryFilterNode, CallNode>);
+static_assert(
+ !std::constructible_from<ErasedNode<EntryFilterMethodContext>, CallNode>);
 
 static_assert(std::constructible_from<StrategyNode, ExternFieldNode>);
 static_assert(!std::constructible_from<ComparatorNode, ExternFieldNode>);
-static_assert(!std::constructible_from<EntryFilterNode, ExternFieldNode>);
+static_assert(!std::constructible_from<ErasedNode<EntryFilterMethodContext>,
+                                       ExternFieldNode>);
 
 const auto abc_handle = AssetStoreHandle{0, 1};
 const auto xyz_handle = AssetStoreHandle{1, 1};
@@ -325,7 +331,7 @@ TEST(CallRunnerTest, EmptyTagMatchesOnlyUntaggedAndPinsItsField)
   auto setup = call_setup_with_values(
    std::move(compiled.values[0][0]),
    call_rule(CallNode{"", "risk"}, {}, {}, CallMatchesNode{""}));
-  auto runner = BacktestRunner{asset, market, broker, profile, {setup}, 1'000};
+  auto runner = SingleBacktest{asset, market, broker, profile, {setup}, 1'000};
   auto results = std::vector<SeriesEvaluationResults>(1);
   auto timeline = BacktestTimeline{};
   runner.run(results, timeline);
@@ -444,7 +450,7 @@ TEST(CallRunnerTest, StrategyOpenBoundUsesCurrentOpenAndDoesNotRetry)
   const auto market = Market{"Market"};
   const auto broker = Broker{"Broker"};
   const auto profile = fixed_quantity_profile();
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -514,7 +520,7 @@ TEST(CallRunnerTest, BindsOpeningRowToRiskAndExitsForEntirePosition)
     SignalOrder{OpenMethod{}, 1}});
   setup.series_methods.set("opening target",
                            as_method(CallNode{"buy", "target"}));
-  auto runner = BacktestRunner{asset, market, broker, profile, {setup}, 1'000};
+  auto runner = SingleBacktest{asset, market, broker, profile, {setup}, 1'000};
   auto series_results = std::vector<SeriesEvaluationResults>(1);
   auto timeline = BacktestTimeline{};
 
@@ -551,7 +557,7 @@ TEST(CallRunnerTest, MarketDataInOpenCallSizingUsesPreviousCompletedCandle)
   const auto market = Market{"Market"};
   const auto broker = Broker{"Broker"};
   const auto profile = fixed_quantity_profile();
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -586,7 +592,7 @@ TEST(CallRunnerTest, UsesNormalSignalOrderWhenOpposingEntriesQualify)
    {{2, CallRow{.row = 2, .fields = {{"risk", 7}}}}}, signal_long, call_rule());
   setup.series_methods.set("call risk", as_method(CallNode{"buy", "risk"}));
   auto runner =
-   BacktestRunner{asset, market, broker, profile, {std::move(setup)}, 1'000};
+   SingleBacktest{asset, market, broker, profile, {std::move(setup)}, 1'000};
   auto series_results = std::vector<SeriesEvaluationResults>(1);
   auto timeline = BacktestTimeline{};
   runner.run(series_results, timeline);
@@ -644,7 +650,6 @@ TEST(CallPortfolioTest, OverlappingCallsCompeteForPortfolioCash)
   EXPECT_FALSE(rejected.strategy_state(2, 0).strategy_open_position);
   EXPECT_EQ(rejected.strategy_state(2, 0).strategy_closed_positions.size(), 1U);
   EXPECT_TRUE(rejected.closed_trades(2).empty());
-  EXPECT_DOUBLE_EQ(results.timeline().row(1).available_capital, 0);
 }
 
 TEST(CallPortfolioTest, LinkedCallEntersOnlyAfterTheAssetJoinsTheWatchlist)
@@ -703,7 +708,7 @@ TEST(CallRunnerTest, ZeroLookbackNeverReadsTheCurrentCloseAtTheOpen)
     as_method(LogicalAndNode<BacktestMethodContext>{
      CallMatchesNode{"buy"},
      GreaterThanNode<BacktestMethodContext>{CloseNode{}, ValueNode{0}}})));
-  auto runner = BacktestRunner{asset, market, broker, profile, {setup}, 1000};
+  auto runner = SingleBacktest{asset, market, broker, profile, {setup}, 1000};
   auto results = std::vector<SeriesEvaluationResults>(1);
   auto timeline = BacktestTimeline{};
   runner.run(results, timeline);
@@ -735,8 +740,8 @@ TEST(CallRunnerTest, ExternalFieldReadsOnlyThePrecedingCandleAtCallOpen)
                          GreaterThanNode<BacktestMethodContext>{
                           ExternFieldNode{"market", "CLOSE"}, ValueNode{0}}}),
                         {OpenMethod{}, 1}));
-  auto runner = BacktestRunner{
-   asset, market, broker, profile, {std::move(setup)}, 1000, false, NAN, data};
+  auto runner = SingleBacktest{
+   asset, market, broker, profile, {std::move(setup)}, 1000, data};
   auto results = std::vector<SeriesEvaluationResults>(1);
   auto timeline = BacktestTimeline{};
 
@@ -776,7 +781,7 @@ TEST(CallRunnerTest, KeepsOriginalRowAcrossPyramidAndPartialTarget)
     {2, CallRow{.row = 3, .fields = {{"risk", 20}, {"target", 150}}}}},
    rule);
   setup.series_methods.set("bound risk", as_method(CallNode{"buy", "risk"}));
-  auto runner = BacktestRunner{asset, market, broker, profile, {setup}, 1000};
+  auto runner = SingleBacktest{asset, market, broker, profile, {setup}, 1000};
   auto results = std::vector<SeriesEvaluationResults>(1);
   auto timeline = BacktestTimeline{};
   for(std::size_t i = 0; i < asset.size(); ++i)
@@ -879,7 +884,7 @@ TEST(CallRunnerTest, FilteredMainActivatesAlternateWithItsOwnCallMapping)
   auto alternate = make_setup(7);
   alternate.alternate_activation = AlternateStrategyActivation::Failsafe;
   auto runner =
-   BacktestRunner{asset, market, broker, profile, {main, alternate}, 1000};
+   SingleBacktest{asset, market, broker, profile, {main, alternate}, 1000};
   auto results = std::vector<SeriesEvaluationResults>(2);
   auto timeline = BacktestTimeline{};
   runner.run(results, timeline);
@@ -936,7 +941,7 @@ TEST(CallRunnerTest, FirstCandleSignalCanCompareKnownOpenWithCallField)
   const auto setup =
    call_setup({{1, CallRow{.row = 2, .fields = {{"entry high", 100}}}}},
               call_rule(ValueMethod{10.0}, {}, {}, signal));
-  auto runner = BacktestRunner{asset, market, broker, profile, {setup}, 1'000};
+  auto runner = SingleBacktest{asset, market, broker, profile, {setup}, 1'000};
   auto results = std::vector<SeriesEvaluationResults>(1);
   auto timeline = BacktestTimeline{};
 
@@ -977,7 +982,7 @@ TEST(CallRunnerTest, OnlyQualifyingBooleanBranchesAttachTheCallRow)
     setup.series_methods.set("call target",
                              as_method(CallNode{"buy", "target"}));
     auto runner =
-     BacktestRunner{asset, market, broker, profile, {setup}, 1'000};
+     SingleBacktest{asset, market, broker, profile, {setup}, 1'000};
     auto results = std::vector<SeriesEvaluationResults>(1);
     auto timeline = BacktestTimeline{};
 
@@ -1080,7 +1085,7 @@ TEST(CallRunnerTest, StrategyInterpretsTagsAsEntryExitOrNeither)
     calls[3].emplace("sell", CallRow{4, "sell", {{"action", 2}}});
     const auto setup = call_setup_with_values(std::move(calls), rule);
     auto runner =
-     BacktestRunner{asset, market, broker, profile, {setup}, 1'000};
+     SingleBacktest{asset, market, broker, profile, {setup}, 1'000};
     auto results = std::vector<SeriesEvaluationResults>(1);
     auto timeline = BacktestTimeline{};
 

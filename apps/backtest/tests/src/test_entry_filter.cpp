@@ -5,8 +5,11 @@
 
 import pludux.backtest;
 
+#include "single_backtest.hpp"
+
 using namespace pludux;
 using namespace pludux::backtest;
+using pludux::backtest::test::SingleBacktest;
 
 using SignalOrder = BacktestRunner::PositionRule::SignalOrder;
 
@@ -52,7 +55,7 @@ auto run_with_filter(ErasedSeriesMethod<EntryFilterMethodContext> entry_filter,
   const auto profile = Profile{"Test", std::move(position_sizing)};
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -60,11 +63,8 @@ auto run_with_filter(ErasedSeriesMethod<EntryFilterMethodContext> entry_filter,
                                make_filter_test_rule(),
                                BacktestRunner::PositionRule{},
                                1'000.0,
-                               0,
-                               false,
-                               1'000.0,
                                IntrabarPath::CandleDirection,
-                                StrategyPerformanceConfig{},
+                               StrategyPerformanceConfig{},
                                std::move(entry_filter)};
 
   while(timeline.size() < asset.size()) {
@@ -74,13 +74,6 @@ auto run_with_filter(ErasedSeriesMethod<EntryFilterMethodContext> entry_filter,
 }
 
 } // namespace
-
-TEST(EntryFilterTest, RecordsOnlyIntentAndBooleanDecision)
-{
-  const auto decision = EntryFilterDecision{42, false};
-  EXPECT_EQ(decision.intent_id(), 42);
-  EXPECT_FALSE(decision.allowed());
-}
 
 TEST(EntryFilterTest, SetupOwnsEntryFilter)
 {
@@ -109,10 +102,9 @@ TEST(EntryFilterTest, CombinesSetupPerformanceOrderAndAccountResults)
 
   const auto timeline = run_with_filter(filter);
 
-  ASSERT_EQ(timeline.entry_filter_decisions(0).size(), 1U);
-  EXPECT_TRUE(timeline.entry_filter_decisions(0).front().allowed());
   ASSERT_EQ(timeline.position_sizing_decisions(0).size(), 1U);
   const auto& sizing = timeline.position_sizing_decisions(0).front();
+  EXPECT_EQ(sizing.outcome, PositionSizingDecisionOutcome::Executed);
   EXPECT_DOUBLE_EQ(*sizing.requested_quantity, 1.0);
   EXPECT_DOUBLE_EQ(*sizing.sizing_normalized_quantity, 1.0);
   EXPECT_DOUBLE_EQ(*sizing.entry_cost, 100.0);
@@ -126,8 +118,6 @@ TEST(EntryFilterTest, RequestedOrderRejectionRetainsSizingDiagnostics)
 
   const auto timeline = run_with_filter(filter);
 
-  ASSERT_EQ(timeline.entry_filter_decisions(0).size(), 1U);
-  EXPECT_FALSE(timeline.entry_filter_decisions(0).front().allowed());
   ASSERT_EQ(timeline.position_sizing_decisions(0).size(), 1U);
   const auto& sizing = timeline.position_sizing_decisions(0).front();
   EXPECT_EQ(sizing.outcome, PositionSizingDecisionOutcome::EntryFiltered);
@@ -146,8 +136,6 @@ TEST(EntryFilterTest,
     ASSERT_EQ(timeline.strategy_state(0, 0).strategy_intents.size(), 1);
     EXPECT_EQ(timeline.strategy_state(0, 0).strategy_intents.front().type(),
              StrategyIntentType::InitialEntry);
-  ASSERT_EQ(timeline.entry_filter_decisions(0).size(), 1);
-  EXPECT_FALSE(timeline.entry_filter_decisions(0).front().allowed());
   ASSERT_EQ(timeline.position_sizing_decisions(0).size(), 1);
   EXPECT_EQ(timeline.position_sizing_decisions(0).front().outcome,
             PositionSizingDecisionOutcome::EntryFiltered);
@@ -155,7 +143,6 @@ TEST(EntryFilterTest,
     ASSERT_EQ(timeline.strategy_state(1, 0).strategy_intents.size(), 1);
     EXPECT_EQ(timeline.strategy_state(1, 0).strategy_intents.front().type(),
              StrategyIntentType::PyramidingEntry);
-  EXPECT_TRUE(timeline.entry_filter_decisions(1).empty());
   ASSERT_EQ(timeline.position_sizing_decisions(1).size(), 1);
   EXPECT_EQ(timeline.position_sizing_decisions(1).front().outcome,
             PositionSizingDecisionOutcome::ShadowOnly);
@@ -163,7 +150,6 @@ TEST(EntryFilterTest,
     ASSERT_EQ(timeline.strategy_state(2, 0).strategy_intents.size(), 1);
     EXPECT_EQ(timeline.strategy_state(2, 0).strategy_intents.front().type(),
              StrategyIntentType::SignalExit);
-  EXPECT_TRUE(timeline.entry_filter_decisions(2).empty());
   EXPECT_TRUE(timeline.position_sizing_decisions(2).empty());
     ASSERT_EQ(timeline.strategy_state(2, 0).strategy_closed_positions.size(), 1);
   EXPECT_NEAR(
@@ -185,10 +171,6 @@ TEST(EntryFilterTest,
 {
   const auto timeline = run_with_filter(BooleanMethod<true>{});
 
-  ASSERT_EQ(timeline.entry_filter_decisions(0).size(), 1);
-  EXPECT_TRUE(timeline.entry_filter_decisions(0).front().allowed());
-  EXPECT_TRUE(timeline.entry_filter_decisions(1).empty());
-  EXPECT_TRUE(timeline.entry_filter_decisions(2).empty());
   ASSERT_EQ(timeline.position_sizing_decisions(0).size(), 1);
   EXPECT_EQ(timeline.position_sizing_decisions(0).front().outcome,
             PositionSizingDecisionOutcome::Executed);
@@ -209,10 +191,9 @@ TEST(EntryFilterTest, LaterInitialEntryCanUseCompletedShadowPerformance)
    ValueMethod{1.0}};
   const auto timeline = run_with_filter(filter);
 
-  ASSERT_EQ(timeline.entry_filter_decisions(0).size(), 1);
-  EXPECT_FALSE(timeline.entry_filter_decisions(0).front().allowed());
-  ASSERT_EQ(timeline.entry_filter_decisions(3).size(), 1);
-  EXPECT_TRUE(timeline.entry_filter_decisions(3).front().allowed());
+  ASSERT_EQ(timeline.position_sizing_decisions(0).size(), 1U);
+  EXPECT_EQ(timeline.position_sizing_decisions(0).front().outcome,
+            PositionSizingDecisionOutcome::EntryFiltered);
   ASSERT_TRUE(timeline.open_position(3).has_value());
   EXPECT_DOUBLE_EQ(timeline.open_position(3)->entry_price(), 130.0);
 }
@@ -303,7 +284,6 @@ TEST(EntryFilterTest,
   ASSERT_EQ(timeline.position_sizing_decisions(0).size(), 1U);
   EXPECT_EQ(timeline.position_sizing_decisions(0).front().outcome,
             PositionSizingDecisionOutcome::NoPositiveSize);
-  EXPECT_TRUE(timeline.entry_filter_decisions(0).empty());
   ASSERT_EQ(timeline.position_sizing_decisions(1).size(), 1U);
   EXPECT_EQ(timeline.position_sizing_decisions(1).front().outcome,
             PositionSizingDecisionOutcome::ShadowOnly);

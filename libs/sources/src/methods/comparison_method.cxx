@@ -123,7 +123,4 @@ private:
   ComparisonDirection direction_;
 };
 
-template<typename TMethod>
-using AboveByMethod = OffsetComparisonMethod<TMethod>;
-
 } // namespace pludux

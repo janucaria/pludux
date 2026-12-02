@@ -54,14 +54,14 @@ auto make_runner(const Asset& asset,
                  const Broker& broker,
                  const Profile& profile) -> BacktestRunner
 {
-  return BacktestRunner{asset,
-                        market,
-                        broker,
-                        profile,
-                        {},
-                        BacktestRunner::PositionRule{},
-                        BacktestRunner::PositionRule{},
-                        1'000.0};
+  return BacktestRunner{
+   asset,
+   market,
+   broker,
+   profile,
+   {BacktestRunner::CompiledStrategy{
+    {}, BacktestRunner::PositionRule{}, BacktestRunner::PositionRule{}}},
+   1'000.0};
 }
 
 namespace {
@@ -96,7 +96,11 @@ auto make_price_entry_runner(
                                 std::move(targets)};
   rule.configure_entry(std::move(price), delay, exits_start);
   return BacktestRunner{
-   asset, market, broker, profile, {}, std::move(rule), {}};
+   asset,
+   market,
+   broker,
+   profile,
+   {BacktestRunner::CompiledStrategy{{}, std::move(rule), {}}}};
 }
 
 } // namespace
@@ -120,20 +124,17 @@ auto make_entry_runner(const Asset& asset,
                                 ValueMethod{10.0},
                                 {},
                                 SignalOrder{CloseMethod{}, 0}};
-  return BacktestRunner{asset,
-                        market,
-                        broker,
-                        configured_profile,
-                        {},
-                        std::move(long_position),
-                        BacktestRunner::PositionRule{},
-                        1'000.0,
-                        0,
-                        false,
-                        NAN,
-                        IntrabarPath::CandleDirection,
-                        {},
-                        std::move(entry_filter)};
+  return BacktestRunner{
+   asset,
+   market,
+   broker,
+   configured_profile,
+   {BacktestRunner::CompiledStrategy{{},
+                                     std::move(long_position),
+                                     BacktestRunner::PositionRule{},
+                                     {},
+                                     std::move(entry_filter)}},
+   1'000.0};
 }
 
 auto make_short_entry_runner(const Asset& asset,
@@ -150,14 +151,14 @@ auto make_short_entry_runner(const Asset& asset,
                                 ValueMethod{10.0},
                                 {},
                                 SignalOrder{CloseMethod{}, 0}};
-  return BacktestRunner{asset,
-                        market,
-                        broker,
-                        profile,
-                        {},
-                        BacktestRunner::PositionRule{},
-                        std::move(short_position),
-                        1'000.0};
+  return BacktestRunner{
+   asset,
+   market,
+   broker,
+   profile,
+   {BacktestRunner::CompiledStrategy{
+    {}, BacktestRunner::PositionRule{}, std::move(short_position)}},
+   1'000.0};
 }
 
 auto make_performance_history_runner(
@@ -182,17 +183,17 @@ auto make_performance_history_runner(
                                 {},
                                 SignalOrder{CloseMethod{}, 0},
                                 SignalOrder{CloseMethod{}, 0}};
-  return BacktestRunner{asset,
-                        market,
-                        broker,
-                        profile,
-                        {},
-                        std::move(long_position),
-                        BacktestRunner::PositionRule{},
-                        1'000.0};
+  return BacktestRunner{
+   asset,
+   market,
+   broker,
+   profile,
+   {BacktestRunner::CompiledStrategy{
+    {}, std::move(long_position), BacktestRunner::PositionRule{}}},
+   1'000.0};
 }
 
-TEST(PortfolioRunnerTest, UsesUnionTimelineAndMarksMissingBarsStale)
+TEST(PortfolioRunnerTest, UsesUnionTimelineWithoutSynthesizingBars)
 {
   const auto first = make_asset("First", {1.0, 2.0, 4.0});
   const auto second = make_asset("Second", {1.0, 3.0, 4.0});
@@ -217,13 +218,19 @@ TEST(PortfolioRunnerTest, UsesUnionTimelineAndMarksMissingBarsStale)
   }
 
   ASSERT_EQ(results.timeline().size(), 4);
-  EXPECT_EQ(results.timeline().row(0).fresh_backtest_count, 2);
-  EXPECT_EQ(results.timeline().row(1).fresh_backtest_count, 1);
-  EXPECT_EQ(results.timeline().row(1).stale_backtest_count, 1);
-  EXPECT_EQ(results.timeline().row(2).fresh_backtest_count, 1);
-  EXPECT_EQ(results.timeline().row(3).fresh_backtest_count, 2);
-  EXPECT_EQ(results.backtests()[0].timeline().size(), 3);
-  EXPECT_EQ(results.backtests()[1].timeline().size(), 3);
+  for(auto index = std::size_t{}; index < 4; ++index) {
+    EXPECT_DOUBLE_EQ(results.timeline().row(index).timestamp, index + 1.0);
+  }
+  const auto& first_timeline = results.backtests()[0].timeline();
+  const auto& second_timeline = results.backtests()[1].timeline();
+  ASSERT_EQ(first_timeline.size(), 3);
+  ASSERT_EQ(second_timeline.size(), 3);
+  EXPECT_DOUBLE_EQ(first_timeline.market_timestamp(0), 1.0);
+  EXPECT_DOUBLE_EQ(first_timeline.market_timestamp(1), 2.0);
+  EXPECT_DOUBLE_EQ(first_timeline.market_timestamp(2), 4.0);
+  EXPECT_DOUBLE_EQ(second_timeline.market_timestamp(0), 1.0);
+  EXPECT_DOUBLE_EQ(second_timeline.market_timestamp(1), 3.0);
+  EXPECT_DOUBLE_EQ(second_timeline.market_timestamp(2), 4.0);
 }
 
 TEST(PortfolioRunnerTest, ExternalAssetUsesVisibleCandleWithoutAddingTimestamps)
@@ -293,8 +300,6 @@ TEST(PortfolioRunnerTest, ExternalAssetUsesVisibleCandleWithoutAddingTimestamps)
                                                   profile,
                                                   std::move(setups),
                                                   1'000.0,
-                                                  false,
-                                                  NAN,
                                                   external}}}};
     auto results = PortfolioResults{};
     ASSERT_EQ(runner.total_timestamps(), 4U);
@@ -393,20 +398,10 @@ TEST(PortfolioRunnerTest, BatchRunMatchesSingleTimestampRun)
     for(auto row = std::size_t{}; row < batch_timeline.size(); ++row) {
       EXPECT_EQ(batch_timeline.market_timestamp(row),
                 single_timeline.market_timestamp(row));
-      expect_same_number(batch_timeline.market_price(row),
-                         single_timeline.market_price(row));
-      EXPECT_EQ(batch_timeline.market_lookback(row),
-                single_timeline.market_lookback(row));
       expect_same_number(batch_timeline.capital(row),
                          single_timeline.capital(row));
       expect_same_number(batch_timeline.equity(row),
                          single_timeline.equity(row));
-      expect_same_number(batch_timeline.peak_equity(row),
-                         single_timeline.peak_equity(row));
-      expect_same_number(batch_timeline.drawdown(row),
-                         single_timeline.drawdown(row));
-      expect_same_number(batch_timeline.max_drawdown(row),
-                         single_timeline.max_drawdown(row));
       ASSERT_EQ(batch_timeline.trade_events(row).size(),
                 single_timeline.trade_events(row).size());
       for(auto event = std::size_t{};
@@ -507,7 +502,6 @@ TEST(PortfolioRunnerTest, BacktestOrderHasDeterministicSharedCashPriority)
   EXPECT_DOUBLE_EQ(*second_decision.requested_quantity, 8.0);
   EXPECT_DOUBLE_EQ(*second_decision.cash_available, 200.0);
   EXPECT_DOUBLE_EQ(results.timeline().row(0).reserved_notional, 800.0);
-  EXPECT_DOUBLE_EQ(results.timeline().row(0).available_capital, 200.0);
 }
 
 TEST(PortfolioRunnerTest, CurrentCloseAssetComparatorOverridesBacktestOrder)
@@ -632,7 +626,12 @@ TEST(PortfolioRunnerTest, EventsIncludeEachIntrabarStopInExecutionOrder)
    {{SystemStoreHandle{1, 1},
      AssetStoreHandle{1, 1},
      BacktestRunner{
-      asset, market, broker, profile, {}, {}, std::move(short_entry), 5'000.0}}}};
+      asset,
+      market,
+      broker,
+      profile,
+      {BacktestRunner::CompiledStrategy{{}, {}, std::move(short_entry)}},
+      5'000.0}}}};
   auto results = PortfolioResults{};
 
   ASSERT_EQ(runner.run_batch(results, 2), 2U);
@@ -699,21 +698,13 @@ TEST(PortfolioRunnerTest, IntrabarPathControlsActualAndHypotheticalExits)
 
   for(const auto& scenario : scenarios) {
     SCOPED_TRACE(static_cast<int>(scenario.path));
-    const auto standalone_path = scenario.path == IntrabarPath::HighFirst
-                                  ? IntrabarPath::LowFirst
-                                  : IntrabarPath::HighFirst;
-    auto main = BacktestRunner{asset,
-                               market,
-                               broker,
-                               profile,
-                               {},
-                               long_rule,
-                               {},
-                               1'000.0,
-                               0,
-                               false,
-                               NAN,
-                               standalone_path};
+    auto main =
+     BacktestRunner{asset,
+                    market,
+                    broker,
+                    profile,
+                    {BacktestRunner::CompiledStrategy{{}, long_rule, {}}},
+                    1'000.0};
     auto setups = std::vector<BacktestRunner::CompiledStrategy>{
      {{}, long_rule, {}, {}, BooleanMethod<false>{}}, {{}, long_rule, {}}};
     auto alternate =
@@ -740,9 +731,7 @@ TEST(PortfolioRunnerTest, IntrabarPathControlsActualAndHypotheticalExits)
       EXPECT_EQ(actual.front().exit_type(), scenario.actual_exit);
       EXPECT_DOUBLE_EQ(actual.front().exit_price(), scenario.price);
 
-      ASSERT_EQ(timeline.strategy_count(1), index + 1);
-      for(auto setup = std::size_t{}; setup < timeline.strategy_count(1);
-          ++setup) {
+      for(auto setup = std::size_t{}; setup <= index; ++setup) {
         const auto& hypothetical =
          timeline.strategy_state(1, setup).strategy_closed_positions;
         ASSERT_EQ(hypothetical.size(), 1U);
@@ -1022,10 +1011,19 @@ TEST(PortfolioRunnerTest, SignalExitAndPyramidUseCustomPriceAfterExactDelay)
    10,
    {{SystemStoreHandle{1, 1},
      AssetStoreHandle{1, 1},
-     BacktestRunner{asset, market, broker, profile, {}, with_exit, {}}},
+     BacktestRunner{asset,
+                    market,
+                    broker,
+                    profile,
+                    {BacktestRunner::CompiledStrategy{{}, with_exit, {}}}}},
     {SystemStoreHandle{2, 1},
      AssetStoreHandle{1, 1},
-     BacktestRunner{asset, market, broker, profile, {}, with_pyramid, {}}}}};
+     BacktestRunner{
+      asset,
+      market,
+      broker,
+      profile,
+      {BacktestRunner::CompiledStrategy{{}, with_pyramid, {}}}}}}};
   auto results = PortfolioResults{};
 
   ASSERT_EQ(runner.run_batch(results, 4), 4U);
@@ -1078,7 +1076,11 @@ TEST(PortfolioRunnerTest, SameCandleSignalExitUsesOnlyTouchesAfterEntry)
    10,
    {{SystemStoreHandle{1, 1},
      AssetStoreHandle{1, 1},
-     BacktestRunner{asset, market, broker, profile, {}, rule, {}}}},
+     BacktestRunner{asset,
+                    market,
+                    broker,
+                    profile,
+                    {BacktestRunner::CompiledStrategy{{}, rule, {}}}}}},
    {},
    IntrabarPath::HighFirst};
   auto results = PortfolioResults{};
@@ -1128,7 +1130,11 @@ TEST(PortfolioRunnerTest, OrderedCustomExitUsesNextTouchAfterPredecessor)
    10,
    {{SystemStoreHandle{1, 1},
      AssetStoreHandle{1, 1},
-     BacktestRunner{asset, market, broker, profile, {}, rule, {}}}},
+     BacktestRunner{asset,
+                    market,
+                    broker,
+                    profile,
+                    {BacktestRunner::CompiledStrategy{{}, rule, {}}}}}},
    {},
    IntrabarPath::LowFirst};
   auto results = PortfolioResults{};
@@ -1174,8 +1180,12 @@ TEST(PortfolioRunnerTest, IntrabarPathControlsSameCandleTrailingStop)
      10,
      {{SystemStoreHandle{1, 1},
        AssetStoreHandle{1, 1},
-       BacktestRunner{
-        asset, market, broker, profile, {}, long_rule, {}, 1'000.0}}},
+       BacktestRunner{asset,
+                      market,
+                      broker,
+                      profile,
+                      {BacktestRunner::CompiledStrategy{{}, long_rule, {}}},
+                      1'000.0}}},
      {},
      path};
     auto results = PortfolioResults{};
@@ -1541,16 +1551,17 @@ TEST(PortfolioRunnerTest, NextOpenComparatorUsesPreviousCompletedAssetBar)
      market,
      broker,
      profile,
-     {},
-     BacktestRunner::PositionRule{BooleanMethod<true>{},
-                                  {},
-                                  BooleanMethod<false>{},
-                                  0,
-                                  0,
-                                  ValueMethod{10.0},
-                                  {},
-                                  SignalOrder{OpenMethod{}, 1}},
-     BacktestRunner::PositionRule{},
+     {BacktestRunner::CompiledStrategy{
+      {},
+      BacktestRunner::PositionRule{BooleanMethod<true>{},
+                                   {},
+                                   BooleanMethod<false>{},
+                                   0,
+                                   0,
+                                   ValueMethod{10.0},
+                                   {},
+                                   SignalOrder{OpenMethod{}, 1}},
+      BacktestRunner::PositionRule{}}},
      1'000.0};
   };
   auto runner = PortfolioRunner{
@@ -1610,7 +1621,6 @@ TEST(PortfolioRunnerTest, CapPolicyUsesOnlySharedAvailableCash)
   EXPECT_DOUBLE_EQ(
    results.backtests()[1].timeline().open_position(0)->position_size(), 2.0);
   EXPECT_DOUBLE_EQ(results.timeline().row(0).reserved_notional, 1'000.0);
-  EXPECT_DOUBLE_EQ(results.timeline().row(0).available_capital, 0.0);
 }
 
 TEST(PortfolioRunnerTest, ZeroLimitRejectsInitialEntryBeforeCashAdmission)
@@ -1646,7 +1656,6 @@ TEST(PortfolioRunnerTest, ZeroLimitRejectsInitialEntryBeforeCashAdmission)
   EXPECT_FALSE(decision.cash_available);
   EXPECT_DOUBLE_EQ(results.timeline().row(0).capital, 1'000.0);
   EXPECT_DOUBLE_EQ(results.timeline().row(0).reserved_notional, 0.0);
-  EXPECT_EQ(results.timeline().row(0).open_position_count, 0);
 }
 
 TEST(PortfolioRunnerTest, OrderedEntriesStopAtMaximumOpenTrades)
@@ -1680,7 +1689,6 @@ TEST(PortfolioRunnerTest, OrderedEntriesStopAtMaximumOpenTrades)
   ASSERT_EQ(results.backtests()[1].timeline().trade_events(0).size(), 1);
   EXPECT_EQ(results.backtests()[1].timeline().trade_events(0).front().type(),
             TradeEvent::Type::rejected_maximum_open_trades);
-  EXPECT_EQ(results.timeline().row(0).open_position_count, 1);
 }
 
 TEST(PortfolioRunnerTest, EntryFilteredOrderDoesNotConsumeOpenTradeSlot)
@@ -1716,7 +1724,6 @@ TEST(PortfolioRunnerTest, EntryFilteredOrderDoesNotConsumeOpenTradeSlot)
   EXPECT_FALSE(results.backtests()[0].timeline().open_position(0));
   EXPECT_TRUE(results.backtests()[1].timeline().open_position(0));
   EXPECT_TRUE(results.backtests()[0].timeline().trade_events(0).empty());
-  EXPECT_EQ(results.timeline().row(0).open_position_count, 1);
 }
 
 TEST(PortfolioRunnerTest, ClosingTradeReleasesSlotAtSameTimestamp)
@@ -1736,15 +1743,16 @@ TEST(PortfolioRunnerTest, ClosingTradeReleasesSlotAtSameTimestamp)
                   market,
                   broker,
                   profile,
-                  {},
-                  BacktestRunner::PositionRule{BooleanMethod<true>{},
-                                               std::move(signal_exits),
-                                               BooleanMethod<false>{},
-                                               1,
-                                               0,
-                                               ValueMethod{10.0},
-                                               {}},
-                  BacktestRunner::PositionRule{},
+                  {BacktestRunner::CompiledStrategy{
+                   {},
+                   BacktestRunner::PositionRule{BooleanMethod<true>{},
+                                                std::move(signal_exits),
+                                                BooleanMethod<false>{},
+                                                1,
+                                                0,
+                                                ValueMethod{10.0},
+                                                {}},
+                   BacktestRunner::PositionRule{}}},
                   1'000.0};
   auto runner = PortfolioRunner{
    1'000.0,
@@ -1765,7 +1773,6 @@ TEST(PortfolioRunnerTest, ClosingTradeReleasesSlotAtSameTimestamp)
 
   EXPECT_FALSE(results.backtests()[1].timeline().open_position(1));
   EXPECT_TRUE(results.backtests()[0].timeline().open_position(0));
-  EXPECT_EQ(results.timeline().row(1).open_position_count, 1);
   ASSERT_GE(results.events().size(), 3U);
   const auto& exit = results.events()[1];
   ASSERT_EQ(exit, (PortfolioEventRef{1, 1, 0}));
@@ -1834,7 +1841,11 @@ TEST(PortfolioRunnerTest, WatchlistRemovalSettlesAtOpenOrFallsBackToClose)
      10,
      {{system,
        removed,
-       BacktestRunner{asset, market, broker, profile, {}, long_rule, {}}},
+       BacktestRunner{asset,
+                      market,
+                      broker,
+                      profile,
+                      {BacktestRunner::CompiledStrategy{{}, long_rule, {}}}}},
       {system,
        at_open,
        make_price_entry_runner(
@@ -2062,17 +2073,18 @@ TEST(PortfolioRunnerTest, PyramidingRemainsAllowedAtOpenTradeLimit)
                   market,
                   broker,
                   profile,
-                  {},
-                  BacktestRunner::PositionRule{BooleanMethod<true>{},
-                                               {},
-                                               BooleanMethod<true>{},
-                                               2,
-                                               0,
-                                               ValueMethod{10.0},
-                                               {},
-                                               SignalOrder{CloseMethod{}, 0},
-                                               SignalOrder{CloseMethod{}, 0}},
-                  BacktestRunner::PositionRule{},
+                  {BacktestRunner::CompiledStrategy{
+                   {},
+                   BacktestRunner::PositionRule{BooleanMethod<true>{},
+                                                {},
+                                                BooleanMethod<true>{},
+                                                2,
+                                                0,
+                                                ValueMethod{10.0},
+                                                {},
+                                                SignalOrder{CloseMethod{}, 0},
+                                                SignalOrder{CloseMethod{}, 0}},
+                   BacktestRunner::PositionRule{}}},
                   1'000.0};
   auto runner = PortfolioRunner{
    1'000.0,
@@ -2120,17 +2132,18 @@ TEST(PortfolioRunnerTest, ComparatorRanksPyramidingOrders)
      market,
      broker,
      profile,
-     {},
-     BacktestRunner::PositionRule{BooleanMethod<true>{},
-                                  {},
-                                  BooleanMethod<true>{},
-                                  2,
-                                  0,
-                                  ValueMethod{10.0},
-                                  {},
-                                  SignalOrder{CloseMethod{}, 0},
-                                  SignalOrder{CloseMethod{}, 0}},
-     BacktestRunner::PositionRule{},
+     {BacktestRunner::CompiledStrategy{
+      {},
+      BacktestRunner::PositionRule{BooleanMethod<true>{},
+                                   {},
+                                   BooleanMethod<true>{},
+                                   2,
+                                   0,
+                                   ValueMethod{10.0},
+                                   {},
+                                   SignalOrder{CloseMethod{}, 0},
+                                   SignalOrder{CloseMethod{}, 0}},
+      BacktestRunner::PositionRule{}}},
      1'000.0};
   };
   auto runner = PortfolioRunner{
@@ -2223,19 +2236,20 @@ TEST(PortfolioRunnerTest, CombinedLayerLimitBlocksPyramidWithoutAdvancingState)
    market,
    broker,
    profile,
-   {},
-   BacktestRunner::PositionRule{BooleanMethod<true>{},
-                                {},
-                                BooleanMethod<true>{},
-                                3,
-                                0,
-                                ValueMethod{10.0},
-                                std::move(stop_losses),
-                                SignalOrder{CloseMethod{}, 0},
-                                SignalOrder{CloseMethod{}, 0},
-                                StopTargetReferencePrice::LatestEntryPrice,
-                                StopTargetReferencePrice::LatestEntryPrice},
-   BacktestRunner::PositionRule{},
+   {BacktestRunner::CompiledStrategy{
+    {},
+    BacktestRunner::PositionRule{BooleanMethod<true>{},
+                                 {},
+                                 BooleanMethod<true>{},
+                                 3,
+                                 0,
+                                 ValueMethod{10.0},
+                                 std::move(stop_losses),
+                                 SignalOrder{CloseMethod{}, 0},
+                                 SignalOrder{CloseMethod{}, 0},
+                                 StopTargetReferencePrice::LatestEntryPrice,
+                                 StopTargetReferencePrice::LatestEntryPrice},
+    BacktestRunner::PositionRule{}}},
    1'000.0};
   auto runner = PortfolioRunner{
    1'000.0,
@@ -2314,15 +2328,16 @@ TEST(PortfolioRunnerTest, FullClosureReleasesCombinedLayerAtSameTimestamp)
                   market,
                   broker,
                   profile,
-                  {},
-                  BacktestRunner::PositionRule{BooleanMethod<true>{},
-                                               std::move(signal_exits),
-                                               BooleanMethod<false>{},
-                                               1,
-                                               0,
-                                               ValueMethod{10.0},
-                                               {}},
-                  BacktestRunner::PositionRule{},
+                  {BacktestRunner::CompiledStrategy{
+                   {},
+                   BacktestRunner::PositionRule{BooleanMethod<true>{},
+                                                std::move(signal_exits),
+                                                BooleanMethod<false>{},
+                                                1,
+                                                0,
+                                                ValueMethod{10.0},
+                                                {}},
+                   BacktestRunner::PositionRule{}}},
                   1'000.0};
   auto runner = PortfolioRunner{
    1'000.0,

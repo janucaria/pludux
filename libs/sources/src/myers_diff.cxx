@@ -3,7 +3,6 @@ module;
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
-#include <functional>
 #include <ranges>
 #include <type_traits>
 #include <utility>
@@ -24,10 +23,6 @@ using sequence_type_t = std::remove_cvref_t<Sequence>;
 
 template<typename Sequence>
 using sequence_value_t = std::ranges::range_value_t<sequence_type_t<Sequence>>;
-
-template<typename Sequence>
-using sequence_reference_t =
- std::ranges::range_reference_t<sequence_type_t<Sequence>>;
 
 template<typename Sequence, typename Value>
 concept PushBackSequence =
@@ -52,12 +47,6 @@ template<typename Sequence>
 decltype(auto) indexed_at(const Sequence& seq, std::ptrdiff_t index)
 {
   return seq[static_cast<std::size_t>(index)];
-}
-
-template<typename Sequence>
-std::size_t sequence_size(const Sequence& seq)
-{
-  return static_cast<std::size_t>(std::ranges::size(seq));
 }
 
 template<typename Sequence>
@@ -130,11 +119,6 @@ public:
     return operations_.empty();
   }
 
-  [[nodiscard]] std::size_t operation_count() const noexcept
-  {
-    return operations_.size();
-  }
-
   [[nodiscard]] std::size_t inserted_count() const noexcept
   {
     std::size_t total = 0;
@@ -177,40 +161,6 @@ public:
     using Result = sequence_type_t<Sequence>;
 
     Result result{};
-    detail::maybe_reserve(result, copied_count() + inserted_count());
-
-    auto it = std::ranges::begin(old_sequence);
-
-    for(const auto& op : operations_) {
-      std::visit(
-       [&](const auto& command) {
-         using Op = std::decay_t<decltype(command)>;
-
-         if constexpr(std::same_as<Op, Copy>) {
-           for(std::size_t i = 0; i < command.count; ++i, ++it) {
-             detail::append_one(result, *it);
-           }
-         } else if constexpr(std::same_as<Op, Delete>) {
-           std::ranges::advance(it, static_cast<std::ptrdiff_t>(command.count));
-         } else if constexpr(std::same_as<Op, Insert>) {
-           detail::append_range(result, command.values);
-         }
-       },
-       op);
-    }
-
-    return result;
-  }
-
-  template<typename ResultSequence, typename OldSequence>
-    requires PushBackSequence<ResultSequence,
-                              sequence_value_t<ResultSequence>> &&
-             std::constructible_from<sequence_value_t<ResultSequence>,
-                                     sequence_reference_t<OldSequence>> &&
-             std::constructible_from<sequence_value_t<ResultSequence>, const T&>
-  [[nodiscard]] ResultSequence apply_as(const OldSequence& old_sequence) const
-  {
-    ResultSequence result{};
     detail::maybe_reserve(result, copied_count() + inserted_count());
 
     auto it = std::ranges::begin(old_sequence);
@@ -308,19 +258,9 @@ private:
 } // namespace detail
 
 export template<RandomAccessSizedSequence OldSequence,
-                RandomAccessSizedSequence NewSequence,
-                typename Equal,
-                typename OldProj,
-                typename NewProj>
-  requires std::predicate<
-   Equal&,
-   std::invoke_result_t<OldProj&, sequence_reference_t<OldSequence>>,
-   std::invoke_result_t<NewProj&, sequence_reference_t<NewSequence>>>
+                RandomAccessSizedSequence NewSequence>
 [[nodiscard]] auto diff(const OldSequence& old_sequence,
-                        const NewSequence& new_sequence,
-                        Equal equal,
-                        OldProj old_proj,
-                        NewProj new_proj)
+                        const NewSequence& new_sequence)
  -> Patch<sequence_value_t<NewSequence>>
 {
   using NewValue = sequence_value_t<NewSequence>;
@@ -352,11 +292,9 @@ export template<RandomAccessSizedSequence OldSequence,
     return arr[static_cast<std::size_t>(offset + k)];
   };
 
-  auto matches = [&](std::ptrdiff_t x, std::ptrdiff_t y) {
-    return std::invoke(
-     equal,
-     std::invoke(old_proj, detail::indexed_at(old_sequence, x)),
-     std::invoke(new_proj, detail::indexed_at(new_sequence, y)));
+  const auto matches = [&](std::ptrdiff_t x, std::ptrdiff_t y) {
+    return detail::indexed_at(old_sequence, x) ==
+           detail::indexed_at(new_sequence, y);
   };
 
   at(v, 1) = 0;
@@ -474,63 +412,6 @@ export template<RandomAccessSizedSequence OldSequence,
   }
 
   return std::move(builder).build();
-}
-
-export template<RandomAccessSizedSequence OldSequence,
-                RandomAccessSizedSequence NewSequence>
-[[nodiscard]] auto diff(const OldSequence& old_sequence,
-                        const NewSequence& new_sequence)
- -> Patch<sequence_value_t<NewSequence>>
-{
-  return diff(old_sequence,
-              new_sequence,
-              std::equal_to<>{},
-              std::identity{},
-              std::identity{});
-}
-
-export template<RandomAccessSizedSequence OldSequence,
-                RandomAccessSizedSequence NewSequence,
-                typename Equal>
-  requires std::predicate<Equal&,
-                          sequence_reference_t<OldSequence>,
-                          sequence_reference_t<NewSequence>>
-[[nodiscard]] auto diff(const OldSequence& old_sequence,
-                        const NewSequence& new_sequence,
-                        Equal equal) -> Patch<sequence_value_t<NewSequence>>
-{
-  return diff(old_sequence,
-              new_sequence,
-              std::move(equal),
-              std::identity{},
-              std::identity{});
-}
-
-export template<RandomAccessSizedSequence OldSequence,
-                RandomAccessSizedSequence NewSequence,
-                typename Equal,
-                typename Proj>
-[[nodiscard]] auto diff(const OldSequence& old_sequence,
-                        const NewSequence& new_sequence,
-                        Equal equal,
-                        Proj proj) -> Patch<sequence_value_t<NewSequence>>
-{
-  return diff(
-   old_sequence, new_sequence, std::move(equal), proj, std::move(proj));
-}
-
-export template<RandomAccessSizedSequence OldSequence,
-                RandomAccessSizedSequence NewSequence,
-                typename Proj>
-  requires (!std::predicate<Proj&,
-                            sequence_reference_t<OldSequence>,
-                            sequence_reference_t<NewSequence>>)
-[[nodiscard]] auto diff(const OldSequence& old_sequence,
-                        const NewSequence& new_sequence,
-                        Proj proj) -> Patch<sequence_value_t<NewSequence>>
-{
-  return diff(
-   old_sequence, new_sequence, std::equal_to<>{}, proj, std::move(proj));
 }
 
 } // namespace pludux

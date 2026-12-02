@@ -13,7 +13,6 @@ public:
   struct Row {
     double timestamp{};
     double capital{};
-    double available_capital{};
     double equity{};
     double peak_equity{};
     double drawdown{};
@@ -21,12 +20,6 @@ public:
     double realized_pnl{};
     double unrealized_pnl{};
     double reserved_notional{};
-    double gross_exposure{};
-    double net_exposure{};
-    std::size_t open_position_count{};
-    std::size_t fresh_backtest_count{};
-    std::size_t stale_backtest_count{};
-    std::size_t unavailable_backtest_count{};
 
     auto operator==(const Row&) const noexcept -> bool = default;
   };

@@ -4,10 +4,8 @@ module;
 #include <cassert>
 #include <cstddef>
 #include <functional>
-#include <iterator>
 #include <limits>
 #include <optional>
-#include <ranges>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -54,21 +52,6 @@ public:
    -> const std::vector<StoreIndex>&
   {
     return self.free_slot_indices_;
-  }
-
-  auto is_alive(this const StoreDataResolver& self, HandleType handle) noexcept
-   -> bool
-  {
-    if(!handle.valid()) {
-      return false;
-    }
-    const auto slot_index = handle.slot_index();
-    if(slot_index >= self.slots_.size()) {
-      return false;
-    }
-
-    const auto& slot = self.slots_[slot_index];
-    return slot.alive() && slot.generation() == handle.generation();
   }
 
   auto add(this StoreDataResolver& self,

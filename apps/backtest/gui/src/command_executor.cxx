@@ -112,16 +112,6 @@ public:
     return self.redo_stack_.empty() ? nullptr : &self.redo_stack_.back().label;
   }
 
-  auto undo_size(this const CommandExecutor& self) noexcept -> std::size_t
-  {
-    return self.undo_stack_.size();
-  }
-
-  auto redo_size(this const CommandExecutor& self) noexcept -> std::size_t
-  {
-    return self.redo_stack_.size();
-  }
-
 private:
   using HistoryState = std::variant<StateDiff, ApplicationState>;
 

@@ -1531,8 +1531,6 @@ private:
                                     *profile,
                                     std::move(runner_setups),
                                     portfolio.initial_capital(),
-                                    false,
-                                    NAN,
                                     std::move(external_data)};
   }
 

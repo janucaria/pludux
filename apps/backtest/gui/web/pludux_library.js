@@ -368,10 +368,6 @@ mergeInto(LibraryManager.library, {
     })();
   },
 
-  pludux_js_is_file_system_access_supported: function () {
-    return window.showSaveFilePicker ? 1 : 0;
-  },
-
   pludux_js_set_body_cursor: function (isPointer) {
     document.body.style.cursor = isPointer ? 'pointer' : 'default';
   },

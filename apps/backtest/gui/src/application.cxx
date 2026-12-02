@@ -112,10 +112,6 @@ public:
     }
   }
 
-  void on_after_main_loop(this Application& self)
-  {
-  }
-
   void set_window_size(this Application& self, int width, int height)
   {
     self.window_size_ =

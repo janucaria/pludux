@@ -29,8 +29,6 @@ void pludux_js_save_file(const char* file_name,
                          const char* content,
                          const char* mime_type);
 
-int pludux_js_is_file_system_access_supported();
-
 void pludux_js_set_body_cursor(int is_pointer);
 
 void pludux_js_hide_loading_overlay();

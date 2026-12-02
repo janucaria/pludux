@@ -250,7 +250,6 @@ TEST(StrategyTest, StoresReusableTradingRulesAndRejectsInvalidHandles)
   auto strategies = std::vector<Strategy>{};
 
   EXPECT_FALSE(invalid.valid());
-  EXPECT_FALSE(resolver.is_alive(invalid));
   EXPECT_FALSE(resolver.add(strategies, invalid, Strategy{}));
   EXPECT_EQ(store.get_strategy_if_present(invalid), nullptr);
   EXPECT_FALSE(store.remove_strategy(invalid));
@@ -280,6 +279,7 @@ TEST(StoreDataResolverTest, RetiresSlotsBeforeGenerationWrap)
 
   const auto next = resolver.add(strategies, Strategy{});
   EXPECT_EQ(next, (StrategyStoreHandle{1, 0}));
-  EXPECT_FALSE(resolver.is_alive(exhausted));
-  EXPECT_FALSE(resolver.is_alive(StrategyStoreHandle{0, 0}));
+  EXPECT_EQ(resolver.get_if_present(strategies, exhausted), nullptr);
+  EXPECT_EQ(resolver.get_if_present(strategies, StrategyStoreHandle{0, 0}),
+            nullptr);
 }

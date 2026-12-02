@@ -435,7 +435,6 @@ public:
                          std::size_t evaluation_lookback,
                          PositionSizingDecision sizing_decision,
                          std::size_t sizing_decision_index,
-                         std::size_t entry_filter_decision_index,
                          EntryCalls calls = {}) noexcept
     : strategy_index_{strategy_index}
     , requested_order_{std::move(requested_order)}
@@ -443,7 +442,6 @@ public:
     , evaluation_lookback_{evaluation_lookback}
     , sizing_decision_{std::move(sizing_decision)}
     , sizing_decision_index_{sizing_decision_index}
-    , entry_filter_decision_index_{entry_filter_decision_index}
     , calls_{std::move(calls)}
     {
     }
@@ -499,13 +497,6 @@ public:
       return self.sizing_decision_;
     }
 
-    auto
-    entry_filter_decision_index(this const RequestedOrderAction& self) noexcept
-     -> std::size_t
-    {
-      return self.entry_filter_decision_index_;
-    }
-
     auto calls() const noexcept -> const EntryCalls&
     {
       return calls_;
@@ -518,7 +509,6 @@ public:
     std::size_t evaluation_lookback_;
     PositionSizingDecision sizing_decision_;
     std::size_t sizing_decision_index_;
-    std::size_t entry_filter_decision_index_;
     EntryCalls calls_;
   };
 
@@ -526,73 +516,15 @@ public:
                  const Market& market,
                  const Broker& broker,
                  const Profile& profile,
-                 OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>
-                  series_methods,
-                 PositionRule long_position,
-                 PositionRule short_position,
-                 double total_equity = 0.0,
-                 std::size_t pyramiding_layers = 0,
-                 bool is_failed = false,
-                 double peak_equity = NAN,
-                 IntrabarPath intrabar_path = IntrabarPath::CandleDirection,
-                 StrategyPerformanceConfig strategy_performance_config = {},
-                 ErasedSeriesMethod<EntryFilterMethodContext> entry_filter =
-                  BooleanMethod<true>{},
-                 std::shared_ptr<const ExternalAssetData> external_data = {})
-  : asset_{asset}
-  , market_{market}
-  , broker_{broker}
-  , drawdown_adjustment_{profile.drawdown_adjustment()}
-  , insufficient_cash_policy_{profile.insufficient_cash_policy()}
-  , current_account_state_{total_equity,
-                           0.0,
-                           std::isnan(peak_equity) ? total_equity : peak_equity,
-                           total_equity}
-  , max_drawdown_{0.0}
-  , sum_of_durations_{}
-  , cumulative_investments_{0.0}
-  , profit_count_{0}
-  , cumulative_profits_{0.0}
-  , loss_count_{0}
-  , cumulative_losses_{0.0}
-  , break_even_count_{0}
-  , strategy_trade_session_{}
-  , execution_session_{}
-  , strategy_session_{}
-  , strategy_performance_{std::move(strategy_performance_config)}
-  , entry_filter_{std::move(entry_filter)}
-  , position_sizing_{profile.position_sizing().make_method()}
-  , external_data_{std::move(external_data)}
-  , series_methods_{std::move(series_methods)}
-  , long_position_{std::move(long_position)}
-  , short_position_{std::move(short_position)}
-  , pyramiding_layers_{pyramiding_layers}
-  , is_failed_{is_failed}
-  , intrabar_path_{intrabar_path}
-  {
-    uses_intrabar_orders_ =
-     uses_touch_orders(long_position_) || uses_touch_orders(short_position_);
-  }
-
-  BacktestRunner(const Asset& asset,
-                 const Market& market,
-                 const Broker& broker,
-                 const Profile& profile,
                  std::vector<CompiledStrategy> strategies,
                  double total_equity = 0.0,
-                 bool is_failed = false,
-                 double peak_equity = NAN,
                  std::shared_ptr<const ExternalAssetData> external_data = {})
   : asset_{asset}
   , market_{market}
   , broker_{broker}
   , drawdown_adjustment_{profile.drawdown_adjustment()}
   , insufficient_cash_policy_{profile.insufficient_cash_policy()}
-  , current_account_state_{total_equity,
-                           0.0,
-                           std::isnan(peak_equity) ? total_equity : peak_equity,
-                           total_equity}
-  , max_drawdown_{0.0}
+  , current_account_state_{total_equity, 0.0, total_equity, total_equity}
   , sum_of_durations_{}
   , cumulative_investments_{0.0}
   , profit_count_{0}
@@ -602,7 +534,6 @@ public:
   , break_even_count_{0}
   , position_sizing_{profile.position_sizing().make_method()}
   , external_data_{std::move(external_data)}
-  , is_failed_{is_failed}
   {
     if(strategies.empty()) {
       throw std::invalid_argument{"BacktestRunner requires a main strategy"};
@@ -626,23 +557,12 @@ public:
 
   bool needs_open_market() const noexcept
   {
-    return needs_open_market_ || has_open_orders(long_position_) ||
-           has_open_orders(short_position_);
+    return needs_open_market_;
   }
 
   auto strategy_count(this const BacktestRunner& self) noexcept -> std::size_t
   {
-    return self.strategy_states_.empty() ? 1 : self.strategy_states_.size();
-  }
-
-  auto is_failed(this const BacktestRunner& self) noexcept -> bool
-  {
-    return self.is_failed_;
-  }
-
-  void is_failed(this BacktestRunner& self, bool is_failed) noexcept
-  {
-    self.is_failed_ = is_failed;
+    return self.strategy_states_.size();
   }
 
   auto asset(this const BacktestRunner& self) noexcept -> const Asset&
@@ -683,15 +603,6 @@ public:
     return std::abs(self.execution_session_.unrealized_investment());
   }
 
-  auto net_exposure(this const BacktestRunner& self) noexcept -> double
-  {
-    const auto& position = self.execution_session_.open_position();
-    if(!position) {
-      return 0.0;
-    }
-    return position->position_size() * self.execution_session_.market_price();
-  }
-
   auto has_open_position(this const BacktestRunner& self) noexcept -> bool
   {
     return self.execution_session_.is_open();
@@ -715,97 +626,11 @@ public:
     self.portfolio_combined_layer_capacity_available_ = value;
   }
 
-  void run(this BacktestRunner& self,
-           SeriesEvaluationResults& series_evaluation_results,
-           BacktestTimeline& timeline)
-  {
-    const auto mark_at_open =
-     self.needs_open_market() || self.uses_intrabar_orders();
-    if(!self.begin_bar(timeline, mark_at_open)) {
-      return;
-    }
-    self.run_open_exits();
-    if(mark_at_open)
-      self.update_accounting();
-    self.prepare_entry_candidates(series_evaluation_results,
-                                  self.intrabar_path_);
-    if(self.uses_intrabar_orders()) {
-      self.prepare_position_candidates(
-       series_evaluation_results, self.intrabar_path_, 0.0);
-    }
-    self.run_touch_exits(0.0,
-                         self.active_snapshot_->open(),
-                         self.intrabar_path_,
-                         std::span{&series_evaluation_results, 1},
-                         true);
-    self.settle_portfolio_account();
-    self.run_open_entries(series_evaluation_results);
-    self.run_signal_path(
-     std::span{&series_evaluation_results, 1},
-     [&](double progress) {
-       self.prepare_position_candidates(
-        series_evaluation_results, self.intrabar_path_, progress);
-     },
-     [&](double progress, bool initial_allowed) {
-       self.run_touch_entries(
-        series_evaluation_results, progress, initial_allowed);
-     });
-    if(mark_at_open) {
-      self.mark_bar_close();
-      self.update_accounting();
-    }
-    self.run_close_exits(series_evaluation_results);
-    self.run_close_entries(series_evaluation_results);
-    self.finish_bar(series_evaluation_results, timeline);
-  }
-
-  void run(this BacktestRunner& self,
-           std::vector<SeriesEvaluationResults>& setup_series_results,
-           BacktestTimeline& timeline)
-  {
-    const auto mark_at_open =
-     self.needs_open_market() || self.uses_intrabar_orders();
-    if(!self.begin_bar(timeline, mark_at_open)) {
-      return;
-    }
-    self.run_open_exits();
-    if(mark_at_open)
-      self.update_accounting();
-    self.prepare_signal_candidates(setup_series_results, self.intrabar_path_);
-    self.run_touch_exits(0.0,
-                         self.active_snapshot_->open(),
-                         self.intrabar_path_,
-                         setup_series_results,
-                         true);
-    self.settle_portfolio_account();
-    self.run_open_entries(setup_series_results);
-    self.run_signal_path(
-     setup_series_results,
-     [&](double progress) {
-       self.prepare_position_candidates(
-        setup_series_results, self.intrabar_path_, progress);
-     },
-     [&](double progress, bool initial_allowed) {
-       if(const auto action = self.discover_touch_requested_order(
-           setup_series_results, progress, initial_allowed)) {
-         self.execute_requested_order(*action, setup_series_results);
-       }
-     });
-    if(mark_at_open) {
-      self.mark_bar_close();
-      self.update_accounting();
-    }
-    self.run_close_exits(setup_series_results);
-    self.run_close_entries(setup_series_results);
-    self.finish_bar(setup_series_results, timeline);
-  }
-
   auto begin_bar(this BacktestRunner& self,
                  const BacktestTimeline& timeline,
                  bool mark_at_open = false) -> bool
   {
-    if(self.is_failed() || self.active_snapshot_ ||
-       timeline.size() >= self.asset_.size()) {
+    if(self.active_snapshot_ || timeline.size() >= self.asset_.size()) {
       return false;
     }
     self.active_timeline_index_ = timeline.size();
@@ -826,16 +651,14 @@ public:
     if(usable_trade_price(execution_mark)) {
       self.last_execution_mark_ = execution_mark;
     }
-    self.execution_session_.begin_market_bar(
-     market_timestamp, execution_mark, asset_snapshot.lookback());
+    self.execution_session_.begin_market_bar(market_timestamp, execution_mark);
     for(auto index = std::size_t{}; index < self.strategy_count(); ++index) {
       self.activate_strategy(index);
-      self.strategy_trade_session_.begin_market_bar(
-       market_timestamp, mark_price, asset_snapshot.lookback());
+      self.strategy_trade_session_.begin_market_bar(market_timestamp,
+                                                    mark_price);
       self.strategy_session_.begin_market_bar(market_timestamp, mark_price);
       self.closed_position_is_long_.reset();
     }
-    self.entry_filter_decisions_.clear();
     self.position_sizing_decisions_.clear();
     self.settled_realized_exit_count_ = 0;
     self.settled_closed_trade_count_ = 0;
@@ -973,16 +796,6 @@ public:
     }
   }
 
-  void
-  run_open_entries(this BacktestRunner& self,
-                   std::vector<SeriesEvaluationResults>& setup_series_results)
-  {
-    if(auto requested_order =
-        self.discover_open_requested_order(setup_series_results)) {
-      self.execute_requested_order(*requested_order, setup_series_results);
-    }
-  }
-
   auto discover_open_requested_order(
    this BacktestRunner& self,
    std::vector<SeriesEvaluationResults>& setup_series_results)
@@ -998,11 +811,6 @@ public:
     }
     self.entry_discovery_mode_ = false;
     return std::exchange(self.discovered_requested_order_, std::nullopt);
-  }
-
-  void run_intrabar(this BacktestRunner& self)
-  {
-    self.run_intrabar(self.intrabar_path_);
   }
 
   void run_intrabar(this BacktestRunner& self, IntrabarPath path)
@@ -1263,16 +1071,6 @@ public:
     }
   }
 
-  void
-  run_close_entries(this BacktestRunner& self,
-                    std::vector<SeriesEvaluationResults>& setup_series_results)
-  {
-    if(auto requested_order =
-        self.discover_close_requested_order(setup_series_results)) {
-      self.execute_requested_order(*requested_order, setup_series_results);
-    }
-  }
-
   auto discover_close_requested_order(
    this BacktestRunner& self,
    std::vector<SeriesEvaluationResults>& setup_series_results)
@@ -1324,14 +1122,6 @@ public:
                   self.position_sizing_decisions_.end() - 1,
                   self.position_sizing_decisions_.end());
     }
-    if(action.entry_filter_decision_index() + 1 <
-       self.entry_filter_decisions_.size()) {
-      std::rotate(
-       self.entry_filter_decisions_.begin() +
-        static_cast<std::ptrdiff_t>(action.entry_filter_decision_index()),
-       self.entry_filter_decisions_.end() - 1,
-       self.entry_filter_decisions_.end());
-    }
   }
 
   auto evaluate_requested_order(
@@ -1371,19 +1161,13 @@ public:
 
     timeline.append(BacktestTimeline::Row{
      .market_timestamp = self.active_snapshot_->datetime(),
-     .market_price = self.execution_session_.market_price(),
-     .market_lookback = self.execution_session_.market_lookback(),
      .trade_events = self.execution_session_.trade_events(),
      .closed_trades = self.execution_session_.closed_trades(),
      .open_position = self.execution_session_.open_position_snapshot(),
-     .entry_filter_decisions = self.entry_filter_decisions_,
      .position_sizing_decisions = self.position_sizing_decisions_,
      .strategy_states = self.current_strategy_timeline_states_,
      .capital = self.current_account_state_.capital(),
      .equity = self.current_account_state_.equity(),
-     .peak_equity = self.current_account_state_.peak_equity(),
-     .drawdown = self.current_account_state_.drawdown(),
-     .max_drawdown = self.max_drawdown_,
      .cumulative_duration = self.sum_of_durations_,
      .cumulative_investment = self.cumulative_investments_,
      .profit_count = self.profit_count_,
@@ -1734,44 +1518,6 @@ private:
       try_entry(1, false, self.short_position_);
   }
 
-  void run_signal_path(this BacktestRunner& self,
-                       std::span<SeriesEvaluationResults> results,
-                       auto prepare,
-                       auto admit)
-  {
-    if(!self.uses_intrabar_orders()) {
-      self.run_intrabar();
-      return;
-    }
-    const auto after_entry = [&](double progress, double price) {
-      self.run_intrabar_segment(price, price);
-      self.settle_portfolio_account();
-      prepare(progress);
-      self.run_touch_exits(progress, price, self.intrabar_path_, results);
-      self.settle_portfolio_account();
-      admit(progress, false);
-    };
-    auto start = self.active_snapshot_->open();
-    after_entry(0.0, start);
-    auto previous = 0.0;
-    while(previous < 3.0) {
-      const auto progress =
-       self.next_signal_checkpoint(previous, std::floor(previous) + 1.0);
-      const auto end = self.price_at_progress(self.intrabar_path_, progress);
-      self.run_intrabar_segment(start, end);
-      self.mark_bar_price(end);
-      self.settle_portfolio_account();
-      if(progress < 3.0) {
-        self.run_touch_exits(progress, end, self.intrabar_path_, results);
-        self.settle_portfolio_account();
-        admit(progress, true);
-        after_entry(progress, end);
-      }
-      previous = progress;
-      start = end;
-    }
-  }
-
   void store_named_series(this const BacktestRunner& self,
                           AssetSnapshot snapshot,
                           BacktestMethodContext context,
@@ -1855,11 +1601,6 @@ private:
 
   void activate_strategy(this BacktestRunner& self, std::size_t index)
   {
-    if(self.strategy_states_.empty()) {
-      self.strategy_session_.strategy_index(0);
-      self.execution_session_.strategy_index(0);
-      return;
-    }
     if(index >= self.strategy_states_.size()) {
       throw std::out_of_range{"Backtest strategy index is out of range"};
     }
@@ -1897,7 +1638,6 @@ private:
   std::optional<bool> closed_position_is_long_;
   std::size_t settled_realized_exit_count_{};
   std::size_t settled_closed_trade_count_{};
-  double max_drawdown_;
 
   std::time_t sum_of_durations_;
   double cumulative_investments_;
@@ -1915,7 +1655,6 @@ private:
    StrategySession strategy_session_;
    StrategyPerformance strategy_performance_;
   ErasedSeriesMethod<EntryFilterMethodContext> entry_filter_;
-  std::vector<EntryFilterDecision> entry_filter_decisions_;
   PositionSizingMethod position_sizing_{PositionSizingNode{}.make_method()};
   std::vector<PositionSizingDecision> position_sizing_decisions_;
    std::optional<std::size_t> execution_strategy_trade_id_;
@@ -1940,11 +1679,8 @@ private:
   PositionRule long_position_;
   PositionRule short_position_;
 
-  std::size_t pyramiding_layers_;
+  std::size_t pyramiding_layers_{};
   std::size_t executed_layer_count_{};
-
-  bool is_failed_;
-  IntrabarPath intrabar_path_{IntrabarPath::CandleDirection};
 
   std::vector<std::array<std::optional<SignalTouch>, 2>> entry_touches_;
   std::vector<PositionTouches> position_touches_;
@@ -2089,16 +1825,6 @@ private:
       : self.active_timeline_index_ + rule.pyramiding_cooldown() + 1;
   }
 
-  auto current_equity(this const BacktestRunner& self) noexcept -> double
-  {
-    return self.current_account_state_.equity();
-  }
-
-  auto current_drawdown(this const BacktestRunner& self) noexcept -> double
-  {
-    return self.current_account_state_.drawdown();
-  }
-
   auto available_cash(this const BacktestRunner& self) noexcept -> double
   {
     return std::max(self.current_account_state_.capital() -
@@ -2222,7 +1948,6 @@ private:
      self.other_backtests_unrealized_pnl_ +
      self.execution_session_.unrealized_pnl());
     self.current_account_state_.update_peak_to_current_equity();
-    self.max_drawdown_ = std::max(self.max_drawdown_, self.current_drawdown());
   }
 
   auto create_initial_entry_sizing_request(
@@ -3190,8 +2915,7 @@ private:
   auto active_setup_execution_eligible(this const BacktestRunner& self) noexcept
    -> bool
   {
-    if(self.strategy_states_.empty() || !self.active_strategy_index_ ||
-       *self.active_strategy_index_ == 0) {
+    if(!self.active_strategy_index_ || *self.active_strategy_index_ == 0) {
       return true;
     }
     const auto index = *self.active_strategy_index_;
@@ -3248,10 +2972,7 @@ private:
       self.execution_session_.is_open());
     const auto alternate_inactive =
      !preapproved && !self.active_setup_execution_eligible();
-    if(!preapproved &&
-       (watchlist_blocked ||
-        (!self.strategy_states_.empty() &&
-         (execution_blocked || alternate_inactive)))) {
+    if(execution_blocked || alternate_inactive) {
       sizing_decision.outcome =
        execution_blocked ? PositionSizingDecisionOutcome::ShadowOnly
                          : PositionSizingDecisionOutcome::AlternateInactive;
@@ -3262,7 +2983,7 @@ private:
       self.position_sizing_decisions_.push_back(std::move(sizing_decision));
       return true;
     }
-    if(!preapproved && !self.strategy_states_.empty()) {
+    if(!preapproved) {
       self.entry_admission_open_ = false;
     }
 
@@ -3299,15 +3020,11 @@ private:
       EntryFilterMethodContext{
        self.current_account_state_, performance_snapshot, *requested_order}));
     if(!allowed) {
-      if(!self.strategy_states_.empty()) {
-        self.entry_admission_open_ = true;
-      }
+      self.entry_admission_open_ = true;
       const auto& intent = self.commit_strategy_entry(
        is_long, price, rule, false, evaluation_snapshot, context);
       sizing_decision.intent_id = intent.intent_id();
       sizing_decision.strategy_trade_id = intent.strategy_trade_id();
-      self.entry_filter_decisions_.emplace_back(
-        intent.intent_id(), false, self.active_strategy_index_.value_or(0));
       self.entry_filtered_strategy_trade_id_ = intent.strategy_trade_id();
       self.execution_strategy_trade_id_.reset();
       self.position_sizing_decisions_.push_back(std::move(sizing_decision));
@@ -3322,7 +3039,6 @@ private:
        evaluation_snapshot.lookback() - self.active_snapshot_->lookback(),
        std::move(sizing_decision),
        self.position_sizing_decisions_.size(),
-       self.entry_filter_decisions_.size(),
        calls);
       return true;
     }
@@ -3339,8 +3055,6 @@ private:
      is_long, price, rule, false, evaluation_snapshot, context);
     sizing_decision.intent_id = intent.intent_id();
     sizing_decision.strategy_trade_id = intent.strategy_trade_id();
-    self.entry_filter_decisions_.emplace_back(
-      intent.intent_id(), true, self.active_strategy_index_.value_or(0));
     if(!entry) {
       self.execution_strategy_trade_id_.reset();
       self.position_sizing_decisions_.push_back(std::move(sizing_decision));
@@ -3417,8 +3131,7 @@ private:
          performance_snapshot,
          evaluation_snapshot.lookback() - self.active_snapshot_->lookback(),
          std::move(sizing_decision),
-         self.position_sizing_decisions_.size(),
-         self.entry_filter_decisions_.size());
+         self.position_sizing_decisions_.size());
       }
       return true;
     }

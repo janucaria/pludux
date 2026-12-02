@@ -87,11 +87,6 @@ public:
     return self.rule_index_;
   }
 
-  auto is_initial_entry(this const StrategyIntent& self) noexcept -> bool
-  {
-    return self.type_ == StrategyIntentType::InitialEntry;
-  }
-
   auto strategy_index(this const StrategyIntent& self) noexcept -> std::size_t
   {
     return self.strategy_index_;
@@ -112,43 +107,6 @@ private:
   double price_{};
   double reduce_{1.0};
   std::optional<std::size_t> rule_index_{};
-  std::size_t strategy_index_{};
-};
-
-class EntryFilterDecision {
-public:
-  EntryFilterDecision() = default;
-
-  EntryFilterDecision(std::size_t intent_id,
-                      bool allowed,
-                       std::size_t strategy_index = 0) noexcept
-  : intent_id_{intent_id}
-  , allowed_{allowed}
-   , strategy_index_{strategy_index}
-  {
-  }
-
-  auto operator==(const EntryFilterDecision&) const noexcept -> bool = default;
-
-  auto intent_id(this const EntryFilterDecision& self) noexcept -> std::size_t
-  {
-    return self.intent_id_;
-  }
-
-  auto allowed(this const EntryFilterDecision& self) noexcept -> bool
-  {
-    return self.allowed_;
-  }
-
-  auto strategy_index(this const EntryFilterDecision& self) noexcept
-   -> std::size_t
-  {
-    return self.strategy_index_;
-  }
-
-private:
-  std::size_t intent_id_{};
-  bool allowed_{true};
   std::size_t strategy_index_{};
 };
 

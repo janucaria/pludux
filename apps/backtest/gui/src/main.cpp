@@ -185,11 +185,9 @@ public:
     return EXIT_SUCCESS;
 #else
     show_loading_screen();
-    auto application_started = false;
     auto result = EXIT_SUCCESS;
     try {
       application_.on_before_main_loop();
-      application_started = true;
 
       while(!glfwWindowShouldClose(window_)) {
         on_main_loop();
@@ -200,18 +198,6 @@ public:
     } catch(...) {
       std::cerr << "Fatal application error: unknown exception\n";
       result = EXIT_FAILURE;
-    }
-
-    if(application_started) {
-      try {
-        application_.on_after_main_loop();
-      } catch(const std::exception& ex) {
-        std::cerr << "Application shutdown failed: " << ex.what() << '\n';
-        result = EXIT_FAILURE;
-      } catch(...) {
-        std::cerr << "Application shutdown failed: unknown exception\n";
-        result = EXIT_FAILURE;
-      }
     }
 
     shutdown_ui();

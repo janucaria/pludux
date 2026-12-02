@@ -86,13 +86,6 @@ public:
     return self.directional_price_pnl_;
   }
 
-  auto price_pnl(this const StrategyClosedPosition& self) noexcept -> double
-  {
-    return self.normalized_entry_quantity_ > 0.0
-            ? self.directional_price_pnl_ / self.normalized_entry_quantity_
-            : 0.0;
-  }
-
   auto return_ratio(this const StrategyClosedPosition& self) noexcept -> double
   {
     return self.normalized_entry_notional_ > 0.0

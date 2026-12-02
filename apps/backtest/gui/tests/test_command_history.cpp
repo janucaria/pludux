@@ -215,10 +215,10 @@ TEST(CommandHistory, ExplicitMergeKeyCoalescesAdjacentEdits)
                               std::string{"strategy-name"}});
     executor.execute(state);
   }
-  EXPECT_EQ(executor.undo_size(), 1U);
   executor.push(UndoCommand{});
   executor.execute(state);
   EXPECT_EQ(state.get_strategy(strategy).name(), "Original");
+  EXPECT_FALSE(executor.can_undo());
   executor.push(RedoCommand{});
   executor.execute(state);
   EXPECT_EQ(state.get_strategy(strategy).name(), "Final");
@@ -241,7 +241,13 @@ TEST(CommandHistory, ViewCommandEndsCoalescingSequence)
       executor.execute(state);
     }
   }
-  EXPECT_EQ(executor.undo_size(), 2U);
+  executor.push(UndoCommand{});
+  executor.execute(state);
+  EXPECT_EQ(state.get_strategy(strategy).name(), "First");
+  executor.push(UndoCommand{});
+  executor.execute(state);
+  EXPECT_EQ(state.get_strategy(strategy).name(), "Original");
+  EXPECT_FALSE(executor.can_undo());
 }
 
 TEST(CommandHistory, HistoryKeepsNewestOneHundredEntries)
@@ -257,7 +263,6 @@ TEST(CommandHistory, HistoryKeepsNewestOneHundredEntries)
                  std::nullopt});
     executor.execute(state);
   }
-  EXPECT_EQ(executor.undo_size(), CommandExecutor::history_limit);
   for(auto index = 0; index < 100; ++index) {
     executor.push(UndoCommand{});
     executor.execute(state);
@@ -265,6 +270,7 @@ TEST(CommandHistory, HistoryKeepsNewestOneHundredEntries)
   ASSERT_EQ(state.get_strategy_handles().size(), 1U);
   EXPECT_EQ(state.get_strategy(state.get_strategy_handles().front()).name(),
             "Strategy 0");
+  EXPECT_FALSE(executor.can_undo());
 }
 
 TEST(CommandHistory, ApplicationReplacementIsUndoableAndRedoable)
@@ -421,7 +427,7 @@ TEST(CommandHistory, ReplacingCallOnlyInvalidatesPortfoliosThatSelectIt)
                             },
                             std::nullopt});
   EXPECT_EQ(executor.execute(state), ExecutionEffect::None);
-  EXPECT_EQ(executor.undo_size(), 0U);
+  EXPECT_FALSE(executor.can_undo());
   EXPECT_EQ(state.get_portfolio_results(dependent), results);
   EXPECT_EQ(&state.get_asset(asset), stored_asset);
 

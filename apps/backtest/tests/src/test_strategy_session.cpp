@@ -36,7 +36,6 @@ TEST(StrategySessionTest, ShortReturnUsesShortDirection)
   session.exit(StrategyIntentType::SignalExit, 90.0);
 
   ASSERT_EQ(session.closed_positions().size(), 1);
-  EXPECT_DOUBLE_EQ(session.closed_positions().front().price_pnl(), 10.0);
   EXPECT_DOUBLE_EQ(session.closed_positions().front().return_ratio(), 0.10);
 }
 

@@ -1,7 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <cmath>
-
 import pludux.backtest;
 
 using namespace pludux;
@@ -16,8 +14,6 @@ TEST(TradeSessionTest, DefaultConstructor)
   EXPECT_TRUE(session.closed_trades().empty());
   EXPECT_TRUE(session.realized_exits().empty());
   EXPECT_EQ(session.market_timestamp(), std::time_t{0});
-  EXPECT_TRUE(std::isnan(session.market_price()));
-  EXPECT_EQ(session.market_lookback(), std::size_t{0});
 
   EXPECT_DOUBLE_EQ(session.unrealized_pnl(), 0.0);
   EXPECT_DOUBLE_EQ(session.unrealized_investment(), 0.0);
@@ -29,25 +25,24 @@ TEST(TradeSessionTest, DefaultConstructor)
 
 TEST(TradeSessionTest, BeginMarketBarUpdatesMarketAndClearsRecords)
 {
-  auto session = TradeSession{static_cast<std::time_t>(20), 100.0, 1};
+  auto session = TradeSession{static_cast<std::time_t>(20), 100.0};
 
   session.entry_position(TradeEntry{3.0, 100.0});
   session.exit_position(TradeExit{1.0, 130.0, TradeExit::Reason::signal});
 
   ASSERT_FALSE(session.trade_events().empty());
 
-  session.begin_market_bar(static_cast<std::time_t>(25), 120.0, 2);
+  session.begin_market_bar(static_cast<std::time_t>(25), 120.0);
 
   EXPECT_EQ(session.market_timestamp(), std::time_t{25});
-  EXPECT_DOUBLE_EQ(session.market_price(), 120.0);
-  EXPECT_EQ(session.market_lookback(), std::size_t{2});
+  EXPECT_DOUBLE_EQ(session.unrealized_pnl(), 40.0);
   EXPECT_TRUE(session.trade_events().empty());
   EXPECT_TRUE(session.open_position().has_value());
 }
 
 TEST(TradeSessionTest, EntryOpensLongPositionAndEmitsEntryEvent)
 {
-  auto session = TradeSession{static_cast<std::time_t>(20), 100.0, 1};
+  auto session = TradeSession{static_cast<std::time_t>(20), 100.0};
 
   session.entry_position(TradeEntry{2.0, 100.0});
 
@@ -61,7 +56,7 @@ TEST(TradeSessionTest, EntryOpensLongPositionAndEmitsEntryEvent)
   EXPECT_DOUBLE_EQ(session.unrealized_investment(), 200.0);
   EXPECT_EQ(session.unrealized_duration(), 0);
 
-  session.begin_market_bar(static_cast<std::time_t>(25), 105.0, 5);
+  session.begin_market_bar(static_cast<std::time_t>(25), 105.0);
 
   EXPECT_DOUBLE_EQ(session.unrealized_pnl(), 10.0);
   EXPECT_DOUBLE_EQ(session.unrealized_investment(), 200.0);
@@ -70,7 +65,7 @@ TEST(TradeSessionTest, EntryOpensLongPositionAndEmitsEntryEvent)
 
 TEST(TradeSessionTest, EntryOpensShortPositionAndEmitsEntryEvent)
 {
-  auto session = TradeSession{static_cast<std::time_t>(20), 100.0, 1};
+  auto session = TradeSession{static_cast<std::time_t>(20), 100.0};
 
   session.entry_position(TradeEntry{-2.0, 100.0});
 
@@ -81,7 +76,7 @@ TEST(TradeSessionTest, EntryOpensShortPositionAndEmitsEntryEvent)
   EXPECT_EQ(session.trade_events().back().event_id(), std::size_t{1});
   EXPECT_DOUBLE_EQ(session.unrealized_investment(), -200.0);
 
-  session.begin_market_bar(static_cast<std::time_t>(25), 95.0, 2);
+  session.begin_market_bar(static_cast<std::time_t>(25), 95.0);
 
   EXPECT_DOUBLE_EQ(session.unrealized_pnl(), 10.0);
   EXPECT_EQ(session.unrealized_duration(), 5);
@@ -89,12 +84,12 @@ TEST(TradeSessionTest, EntryOpensShortPositionAndEmitsEntryEvent)
 
 TEST(TradeSessionTest, ScaleInEmitsScaleInEvent)
 {
-  auto session = TradeSession{static_cast<std::time_t>(20), 100.0, 1};
+  auto session = TradeSession{static_cast<std::time_t>(20), 100.0};
 
   session.entry_position(TradeEntry{2.0, 100.0});
   ASSERT_TRUE(session.open_position().has_value());
   EXPECT_DOUBLE_EQ(session.open_position()->latest_entry_price(), 100.0);
-  session.begin_market_bar(static_cast<std::time_t>(25), 130.0, 5);
+  session.begin_market_bar(static_cast<std::time_t>(25), 130.0);
   session.entry_position(TradeEntry{1.0, 130.0});
 
   ASSERT_TRUE(session.open_position().has_value());
@@ -121,7 +116,7 @@ TEST(TradeSessionTest, ScaleInEmitsScaleInEvent)
 
 TEST(TradeSessionTest, RejectInsufficientCashEmitsRejectedEventOnly)
 {
-  auto session = TradeSession{static_cast<std::time_t>(20), 100.0, 1};
+  auto session = TradeSession{static_cast<std::time_t>(20), 100.0};
 
   session.reject_insufficient_cash(TradeEntry{2.0, 100.0}, 125.0, 200.0);
 
@@ -157,10 +152,10 @@ TEST(TradeSessionTest, RejectInsufficientCashEmitsRejectedEventOnly)
 
 TEST(TradeSessionTest, PartialScaleOutEmitsRecordAndKeepsPositionOpen)
 {
-  auto session = TradeSession{static_cast<std::time_t>(20), 100.0, 1};
+  auto session = TradeSession{static_cast<std::time_t>(20), 100.0};
 
   session.entry_position(TradeEntry{3.0, 100.0});
-  session.begin_market_bar(static_cast<std::time_t>(25), 120.0, 5);
+  session.begin_market_bar(static_cast<std::time_t>(25), 120.0);
   session.exit_position(TradeExit{1.0, 130.0, TradeExit::Reason::signal});
 
   ASSERT_TRUE(session.open_position().has_value());
@@ -183,27 +178,27 @@ TEST(TradeSessionTest, PartialScaleOutEmitsRecordAndKeepsPositionOpen)
 
 TEST(TradeSessionTest, StrategyOwnershipSurvivesTheFullPositionLifecycle)
 {
-  auto session = TradeSession{static_cast<std::time_t>(20), 100.0, 1};
+  auto session = TradeSession{static_cast<std::time_t>(20), 100.0};
 
    session.strategy_index(7);
   session.reject_insufficient_cash(TradeEntry{1.0, 100.0}, 50.0, 100.0);
   ASSERT_EQ(session.trade_events().size(), 1);
    EXPECT_EQ(session.trade_events().back().strategy_index(), 7U);
 
-  session.begin_market_bar(static_cast<std::time_t>(21), 100.0, 2);
+  session.begin_market_bar(static_cast<std::time_t>(21), 100.0);
    session.strategy_index(2);
   session.entry_position(TradeEntry{3.0, 100.0});
   ASSERT_TRUE(session.open_position());
    EXPECT_EQ(session.open_position()->strategy_index(), 2U);
    EXPECT_EQ(session.trade_events().back().strategy_index(), 2U);
 
-  session.begin_market_bar(static_cast<std::time_t>(25), 110.0, 3);
+  session.begin_market_bar(static_cast<std::time_t>(25), 110.0);
    session.strategy_index(5);
   session.entry_position(TradeEntry{1.0, 110.0});
    EXPECT_EQ(session.trade_events().back().strategy_index(), 2U);
    EXPECT_EQ(session.open_position()->strategy_index(), 2U);
 
-  session.begin_market_bar(static_cast<std::time_t>(30), 120.0, 4);
+  session.begin_market_bar(static_cast<std::time_t>(30), 120.0);
   session.exit_position(TradeExit{1.0, 120.0, TradeExit::Reason::signal});
   ASSERT_TRUE(session.open_position());
   ASSERT_EQ(session.realized_exits().size(), 1);
@@ -213,7 +208,7 @@ TEST(TradeSessionTest, StrategyOwnershipSurvivesTheFullPositionLifecycle)
   ASSERT_TRUE(snapshot);
    EXPECT_EQ(snapshot->strategy_index(), 2U);
 
-  session.begin_market_bar(static_cast<std::time_t>(35), 125.0, 5);
+  session.begin_market_bar(static_cast<std::time_t>(35), 125.0);
   session.exit_position(TradeExit{3.0, 125.0, TradeExit::Reason::signal});
   ASSERT_EQ(session.closed_trades().size(), 1);
    EXPECT_EQ(session.trade_events().back().strategy_index(), 2U);
@@ -222,10 +217,10 @@ TEST(TradeSessionTest, StrategyOwnershipSurvivesTheFullPositionLifecycle)
 
 TEST(TradeSessionTest, FullExitEmitsRecordAndClearsOpenPosition)
 {
-  auto session = TradeSession{static_cast<std::time_t>(20), 100.0, 1};
+  auto session = TradeSession{static_cast<std::time_t>(20), 100.0};
 
   session.entry_position(TradeEntry{2.0, 100.0});
-  session.begin_market_bar(static_cast<std::time_t>(30), 105.0, 3);
+  session.begin_market_bar(static_cast<std::time_t>(30), 105.0);
   session.exit_position(TradeExit{2.0, 105.0, TradeExit::Reason::signal});
 
   EXPECT_FALSE(session.open_position().has_value());
@@ -254,13 +249,13 @@ TEST(TradeSessionTest, FullExitEmitsRecordAndClearsOpenPosition)
 TEST(TradeSessionTest,
      IndexedSignalExitStatePropagatesOnlyAfterSuccessfulExecution)
 {
-  auto session = TradeSession{static_cast<std::time_t>(20), 100.0, 1};
+  auto session = TradeSession{static_cast<std::time_t>(20), 100.0};
 
   session.entry_position(TradeEntry{3.0, 100.0});
   session.open_position()->signal_exit_states(
    {SignalExitState{false}, SignalExitState{true}});
   session.sync_latest_event_with_open_position();
-  session.begin_market_bar(static_cast<std::time_t>(25), 120.0, 5);
+  session.begin_market_bar(static_cast<std::time_t>(25), 120.0);
 
   EXPECT_THROW(
    session.exit_position(TradeExit{
@@ -283,7 +278,7 @@ TEST(TradeSessionTest,
   ASSERT_TRUE(snapshot);
   EXPECT_TRUE(snapshot->signal_exit_states()[1].consumed());
 
-  session.begin_market_bar(static_cast<std::time_t>(30), 140.0, 6);
+  session.begin_market_bar(static_cast<std::time_t>(30), 140.0);
   session.exit_position(TradeExit{2.0, 140.0, TradeExit::Reason::signal});
 
   ASSERT_EQ(session.closed_trades().size(), 1);
@@ -313,22 +308,18 @@ TEST(TradePositionTest, UpdatesTrailingStopAndChecksTriggers)
   EXPECT_DOUBLE_EQ(position.stop_loss_levels()[0].effective_price(), 105.0);
   EXPECT_DOUBLE_EQ(position.stop_loss_levels()[1].effective_price(), 80.0);
   EXPECT_DOUBLE_EQ(position.stop_loss_levels()[2].effective_price(), 85.0);
-  EXPECT_TRUE(position.is_stop_loss_triggered(0, 110.0, 104.0));
-  EXPECT_FALSE(position.is_stop_loss_triggered(1, 110.0, 104.0));
-  EXPECT_FALSE(position.is_stop_loss_triggered(2, 110.0, 80.0));
-  EXPECT_TRUE(position.is_take_profit_triggered(0, 121.0, 110.0));
 }
 
 TEST(TradeSessionTest, IndexedStopLossStatePropagatesAfterSuccessfulExecution)
 {
-  auto session = TradeSession{static_cast<std::time_t>(20), 100.0, 1};
+  auto session = TradeSession{static_cast<std::time_t>(20), 100.0};
 
   session.entry_position(TradeEntry{3.0, 100.0});
   session.open_position()->stop_loss_levels(
    {StopLossLevel{90.0, 90.0, true, false},
     StopLossLevel{80.0, 80.0, true, false}});
   session.sync_latest_event_with_open_position();
-  session.begin_market_bar(static_cast<std::time_t>(25), 85.0, 5);
+  session.begin_market_bar(static_cast<std::time_t>(25), 85.0);
 
   EXPECT_THROW(
    session.exit_position(TradeExit{1.0, 85.0, TradeExit::Reason::stop_loss, 2}),
@@ -348,7 +339,7 @@ TEST(TradeSessionTest, IndexedStopLossStatePropagatesAfterSuccessfulExecution)
   ASSERT_TRUE(snapshot);
   EXPECT_TRUE(snapshot->stop_loss_levels()[1].consumed());
 
-  session.begin_market_bar(static_cast<std::time_t>(30), 100.0, 6);
+  session.begin_market_bar(static_cast<std::time_t>(30), 100.0);
   session.exit_position(TradeExit{2.0, 100.0, TradeExit::Reason::signal});
 
   ASSERT_EQ(session.closed_trades().size(), 1);

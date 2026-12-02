@@ -4,8 +4,6 @@ module;
 
 export module pludux.backtest:entry_filter_method_context;
 
-import pludux;
-
 import :backtest_method_context;
 import :requested_order;
 import :strategy_performance;
@@ -56,8 +54,5 @@ private:
   const StrategyPerformanceSnapshot& performance_;
   const RequestedOrder& requested_order_;
 };
-
-using EntryFilterNode = ErasedNode<EntryFilterMethodContext>;
-using EntryFilterMethod = ErasedSeriesMethod<EntryFilterMethodContext>;
 
 } // namespace pludux::backtest
