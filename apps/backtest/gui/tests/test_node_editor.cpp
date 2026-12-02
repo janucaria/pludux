@@ -1,0 +1,243 @@
+module;
+
+#define IMGUI_DEFINE_MATH_OPERATORS
+#include <gtest/gtest.h>
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <functional>
+#include <string>
+#include <unordered_map>
+
+export module pludux.apps.backtest;
+
+import :ui.node_editor;
+import :ui.widgets;
+import pludux.backtest;
+
+namespace {
+
+using namespace pludux;
+using namespace pludux::backtest;
+namespace ui = pludux::apps::ui;
+
+struct Widget {
+  ImRect bounds;
+  ImGuiWindow* window;
+};
+
+std::unordered_map<ImGuiID, Widget> widgets;
+std::unordered_map<std::string, ImGuiID> labels;
+
+class NodeEditorTest : public testing::Test {
+protected:
+  void SetUp() override
+  {
+    ImGui::CreateContext();
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2{380.0f, 500.0f};
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    ImGui::GetCurrentContext()->TestEngineHookItems = true;
+  }
+
+  void TearDown() override
+  {
+    ui::set_touch_input_enabled(false);
+    ImGui::DestroyContext();
+  }
+
+  auto frame() -> bool
+  {
+    widgets.clear();
+    labels.clear();
+    ImGui::NewFrame();
+    ImGui::SetNextWindowPos(ImVec2{0.0f, 0.0f});
+    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
+    ImGui::Begin("Node editor", nullptr, ImGuiWindowFlags_NoTitleBar);
+    if(touch_) {
+      ImGui::SetCursorPosY(360.0f);
+      ImGui::PushID("##node_type");
+      root_picker_ = ImGui::GetID("###node_picker_button");
+      ImGui::PopID();
+    } else {
+      root_picker_ = ImGui::GetID("##node_type");
+    }
+    const auto changed = render_();
+    ImGui::End();
+    ImGui::Render();
+    return changed;
+  }
+
+  auto tap(ImGuiID id) -> bool
+  {
+    const auto widget = widgets.find(id);
+    if(widget == widgets.end()) {
+      ADD_FAILURE() << "Item was not rendered";
+      return false;
+    }
+    const auto point = widget->second.bounds.GetCenter();
+    auto& io = ImGui::GetIO();
+    io.AddMousePosEvent(point.x, point.y);
+    frame();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+    const auto pressed = frame();
+    io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+    return frame() || pressed;
+  }
+
+  void search(const char* query)
+  {
+    EXPECT_FALSE(tap(root_picker_));
+    EXPECT_FALSE(frame());
+    type_query(query);
+  }
+
+  void type_query(const char* query)
+  {
+    const auto field = find("##filter");
+    EXPECT_FALSE(tap(field));
+    EXPECT_EQ(ImGui::GetActiveID(), field);
+    ImGui::GetIO().AddInputCharactersUTF8(query);
+    EXPECT_FALSE(frame());
+    EXPECT_FALSE(frame());
+  }
+
+  auto find(const char* label) -> ImGuiID
+  {
+    const auto widget = labels.find(label);
+    if(widget == labels.end()) {
+      auto visible = std::string{};
+      for(const auto& [name, id] : labels) {
+        if(widgets.contains(id)) {
+          visible += name + " ";
+        }
+      }
+      ADD_FAILURE() << "No item with label " << label
+                    << ". Visible items: " << visible;
+      return 0;
+    }
+    return widget->second;
+  }
+
+  std::function<bool()> render_;
+  ImGuiID root_picker_{};
+  bool touch_{};
+};
+
+TEST_F(NodeEditorTest, StrategyComparisonCarriesBothOperandsToCrossover)
+{
+  auto target = StrategyNode{CloseNode{}};
+  auto threshold = StrategyNode{SmaNode<BacktestMethodContext>{OpenNode{}, 23}};
+  auto expression =
+   StrategyNode{LessThanNode<BacktestMethodContext>{target, threshold}};
+  render_ = [&] {
+    return ui::render_node(expression, {}, {}, ui::NodeField::Condition, {});
+  };
+
+  EXPECT_FALSE(frame());
+  search("Crossover");
+  EXPECT_TRUE(tap(find("Crossover")));
+  const auto* crossing =
+   node_cast<CrossoverNode<BacktestMethodContext>>(expression);
+  ASSERT_NE(crossing, nullptr);
+  EXPECT_EQ(crossing->source(), target);
+  EXPECT_EQ(crossing->reference(), threshold);
+  EXPECT_FALSE(frame());
+}
+
+TEST_F(NodeEditorTest, PortfolioArithmeticCarriesBothOperands)
+{
+  auto left = ComparatorNode{RequestedOrderPriceNode{}};
+  auto right = ComparatorNode{ValueNode{7.0}};
+  auto expression =
+   ComparatorNode{AddNode<RequestedOrderMethodContext>{left, right}};
+  render_ = [&] { return ui::render_node(expression); };
+
+  EXPECT_FALSE(frame());
+  search("Division");
+  EXPECT_TRUE(tap(find("Division")));
+  const auto* division =
+   node_cast<DivideNode<RequestedOrderMethodContext>>(expression);
+  ASSERT_NE(division, nullptr);
+  EXPECT_EQ(division->left(), left);
+  EXPECT_EQ(division->right(), right);
+  EXPECT_FALSE(frame());
+}
+
+TEST_F(NodeEditorTest, TouchPickerSupportsScrollingAndKeyboardResize)
+{
+  using EntryNode = ErasedNode<EntryFilterMethodContext>;
+  const auto left = EntryNode{EquityNode{}};
+  const auto right = EntryNode{ValueNode{42.0}};
+  auto expression =
+   EntryNode{LessThanNode<EntryFilterMethodContext>{left, right}};
+  const auto original = expression;
+  render_ = [&] { return ui::render_node(expression); };
+  touch_ = true;
+  ui::set_touch_input_enabled(touch_);
+  ImGui::GetStyle().FramePadding = ImVec2{10.0f, 10.0f};
+
+  EXPECT_FALSE(frame());
+  EXPECT_FALSE(tap(root_picker_));
+  EXPECT_FALSE(frame());
+  const auto id = find("Never");
+  ASSERT_TRUE(widgets.contains(id));
+  const auto widget = widgets.at(id);
+  const auto point = widget.bounds.GetCenter();
+  auto& io = ImGui::GetIO();
+  io.AddMousePosEvent(point.x, point.y);
+  frame();
+  io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+  EXPECT_FALSE(frame());
+  io.AddMousePosEvent(point.x, point.y - 12.0f);
+  EXPECT_FALSE(frame());
+  io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+  EXPECT_FALSE(frame());
+  EXPECT_GT(widget.window->Scroll.y, 0.0f);
+  EXPECT_EQ(expression, original);
+
+  type_query("Not equal");
+  io.DisplaySize.y = 220.0f;
+  EXPECT_FALSE(frame());
+  EXPECT_FALSE(frame());
+  EXPECT_EQ(ImGui::GetActiveID(), find("##filter"));
+  EXPECT_TRUE(tap(find("Not equal")));
+  const auto* comparison =
+   node_cast<NotEqualNode<EntryFilterMethodContext>>(expression);
+  ASSERT_NE(comparison, nullptr);
+  EXPECT_EQ(comparison->target(), left);
+  EXPECT_EQ(comparison->threshold(), right);
+}
+
+} // namespace
+
+extern "C++" {
+
+void ImGuiTestEngineHook_ItemAdd(ImGuiContext* context,
+                                 ImGuiID id,
+                                 const ImRect& bounds,
+                                 const ImGuiLastItemData*)
+{
+  if(id != 0) {
+    widgets.insert_or_assign(id, Widget{bounds, context->CurrentWindow});
+  }
+}
+
+void ImGuiTestEngineHook_ItemInfo(ImGuiContext*,
+                                  ImGuiID id,
+                                  const char* label,
+                                  ImGuiItemStatusFlags)
+{
+  labels.insert_or_assign(label, id);
+}
+
+void ImGuiTestEngineHook_Log(ImGuiContext*, const char*, ...)
+{
+}
+
+auto ImGuiTestEngine_FindItemDebugLabel(ImGuiContext*, ImGuiID) -> const char*
+{
+  return nullptr;
+}
+}

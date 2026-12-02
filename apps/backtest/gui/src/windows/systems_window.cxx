@@ -20,7 +20,7 @@ export module pludux.apps.backtest:windows.systems_window;
 
 import pludux.backtest;
 import :window_context;
-import :condition_node_editor;
+import :ui.node_editor;
 import pludux;
 import :ui.widgets;
 
@@ -476,7 +476,7 @@ private:
                      "Decide whether a fresh initial Requested Order may enter "
                      "Portfolio ranking.");
     auto entry_filter = setup.entry_filter();
-    if(backtest::gui::entry_filter_node_editor(entry_filter))
+    if(ui::render_node(entry_filter))
       setup.entry_filter(std::move(entry_filter));
   }
 

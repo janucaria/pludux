@@ -22,7 +22,7 @@ export module pludux.apps.backtest:windows.portfolios_window;
 
 import pludux.backtest;
 import pludux.apps.backtest.portfolio_strategy_selections;
-import :series_node_editor;
+import :ui.node_editor;
 import :ui.widgets;
 import :window_context;
 
@@ -53,8 +53,6 @@ private:
   std::shared_ptr<backtest::Portfolio> editing_;
   ImGuiTextFilter filter_;
   ImGuiTextFilter strategy_picker_filter_;
-  ui::SeriesNodeEditor series_node_editor_{
-   ui::SeriesNodeCatalog::PortfolioComparator};
   bool editor_open_{};
 
   struct StrategyRow {
@@ -476,8 +474,9 @@ private:
 
       ui::field_label("Expression");
       auto expression = comparators[comparator_index].expression();
-      self.series_node_editor_.render(expression, context);
-      comparators[comparator_index].expression(std::move(expression));
+      if(ui::render_node(expression)) {
+        comparators[comparator_index].expression(std::move(expression));
+      }
 
       ImGui::EndChild();
       ImGui::Spacing();

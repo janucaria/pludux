@@ -27,6 +27,7 @@ export import :actions;
 export import :backtest_execution_status;
 export import pludux.apps.backtest.command_executor;
 import :ui.theme;
+import :ui.widgets;
 import :windows;
 
 export namespace std {
@@ -216,6 +217,7 @@ public:
     }
 
     ui::apply_dark_theme(touch_input_enabled);
+    ui::set_touch_input_enabled(touch_input_enabled);
 
     auto window_context = WindowContext{
      app_state,

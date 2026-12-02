@@ -52,7 +52,14 @@ the selected Call's records in one workspace edit.
 
 Use this window to create Strategies, edit them, duplicate them, and import or
 export JSON. The UI also exposes built-in Strategies and a node editor for
-numeric expressions, conditions, named series, and portfolio comparators.
+numeric expressions, conditions, and named series. Systems use the same editor
+for Entry Filters, and Portfolios use it for Entry Comparators.
+
+Choose the node type first. Its parameters appear below it, and nested nodes
+follow the same layout. Search the picker to find options available for that
+field. When you switch node types, compatible inputs carry over and other
+parameters start with the new node’s defaults. On a phone, tap the picker to
+open it, swipe the results to scroll, or tap the search field to type.
 
 For each enabled side, configure the entry **Signal**. Entries, signal exit
 rules, and pyramiding each have **Price** and **Asset Lookback**. Choose
