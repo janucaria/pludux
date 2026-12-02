@@ -7,12 +7,12 @@ Pludux stores reusable resources. A Backtest records a System × Asset run.
 | Asset | Name, OHLCV mapping, timestamped numeric history | Watchlist and System references |
 | Call | Name and records containing Asset, Datetime, Tag, and numeric fields | Systems that select the Call |
 | Watchlist | Ordered Initial Assets and dated Add and Remove events | System |
-| Strategy | Inputs and defaults, series, long/short rules, execution path, plots | Main and alternate setups |
+| Strategy | Inputs and defaults, series, long/short rules, plots | Main and alternate setups |
 | Profile | Sizing, drawdown adjustment, insufficient-cash policy | System |
 | System | Watchlist, Profile, Main setup, ordered alternate setups, performance settings, Calls mappings, external Asset bindings | Portfolio |
 | Market | Minimum quantity and quantity step | Portfolio |
 | Broker | Fixed/percentage fee rules | Portfolio |
-| Portfolio | Capital, constraints, comparators, ordered Systems | Runner/results |
+| Portfolio | Capital, constraints, comparators, ordered Systems, Intrabar Path | Runner/results |
 
 Editing a Strategy changes its rules across all uses. Changing its inputs or
 Entry Filter in a System affects only that setup. Deleting a referenced
@@ -27,8 +27,7 @@ whitespace and matches names case-sensitively. A blank name on creation becomes
 
 If the name is already in use, Pludux asks you to choose a different name and
 keeps your draft open. Duplicating a resource picks the next available copy
-name, such as `Breakout Copy 2`. Older workspaces with duplicate names still
-open. Pludux marks the affected rows so you can rename them.
+name, such as `Breakout Copy 2`.
 
 ## Recommended workflow
 

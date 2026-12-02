@@ -8,7 +8,6 @@ module;
 #include <istream>
 #include <limits>
 #include <map>
-#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -38,7 +37,6 @@ struct WatchlistDateDraft {
   // The editor displays each action separately while retaining saved event
   // order.
   std::vector<WatchlistChangeDraft> changes;
-  std::optional<double> original_datetime;
 };
 
 struct ImportedAssetMatch {
@@ -255,10 +253,9 @@ auto edit_watchlist_draft(const backtest::Watchlist& watchlist)
   draft.initial_assets.assign(watchlist.asset_handles().begin(),
                               watchlist.asset_handles().end());
   for(const auto& event : watchlist.events()) {
-    if(draft.dates.empty() ||
-       draft.dates.back().original_datetime != event.datetime)
-      draft.dates.push_back(
-       {watchlist_event_date_text(event.datetime), {}, event.datetime});
+    auto date = watchlist_event_date_text(event.datetime);
+    if(draft.dates.empty() || draft.dates.back().date != date)
+      draft.dates.push_back({std::move(date), {}});
     draft.dates.back().changes.push_back({event.asset_handle, event.action});
   }
   return draft;
@@ -343,13 +340,8 @@ auto make_watchlist(const WatchlistDraft& draft,
        "Each membership date must add or remove an Asset"};
     auto datetime = 0.0;
     try {
-      if(draft.imported)
-        datetime = parse_import_date(group.date);
-      else if(group.original_datetime &&
-              watchlist_event_date_text(*group.original_datetime) == group.date)
-        datetime = *group.original_datetime;
-      else
-        datetime = backtest::parse_candle_datetime(group.date);
+      datetime = draft.imported ? parse_import_date(group.date)
+                                : backtest::parse_candle_datetime(group.date);
     } catch(const std::invalid_argument&) {
       throw std::invalid_argument{std::format(
        "Enter a valid effective date (YYYY-MM-DD): '{}'", group.date)};

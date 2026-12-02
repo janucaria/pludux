@@ -3,13 +3,12 @@
 Pludux imports market data into **Assets** and dated, tagged records into
 **Calls** from separate CSV files.
 
-Reimporting a CSV replaces the history of the matching Asset. Pludux trims the
-name and matches it case-sensitively. If an older workspace has multiple
-matching Assets, the first one in the workspace's Assets list receives the
-new history. Its watchlist references and OHLCV mappings are preserved.
-Desktop and browser imports use the full filename, including its extension.
-To refresh an older Asset named `BTC` in place, rename it to `BTC.csv` before
-importing that file.
+Reimporting a CSV replaces the history of the matching Asset and preserves its
+Watchlist references and OHLCV mappings. Pludux trims the name and matches it
+case-sensitively. Both desktop and browser imports use the full filename,
+including its extension. For example, importing `BTC.csv` updates the Asset
+named `BTC.csv`. If several Assets match, the import reports a name conflict
+and leaves their histories intact.
 
 ## Verified behavior
 
@@ -81,9 +80,9 @@ timestamp convention as the market data. Select the resulting Call in the
 on each date.
 [Calls resource and mapping rules](resources-and-workflows.md#calls)
 
-Records from older named Calls and records linked to deleted Assets show
-**Dangling Asset**. They keep their original values and do not supply System
-signals until repaired. Choose **Resolve Assets** in Calls to link saved
+Records with a missing or deleted Asset link show **Dangling Asset**. They
+keep their original values and supply System signals once linked to an Asset.
+Choose **Resolve Assets** in Calls to link saved
 records without the CSV, or choose **Replace Records** to reimport and link
 the replacement records.
 

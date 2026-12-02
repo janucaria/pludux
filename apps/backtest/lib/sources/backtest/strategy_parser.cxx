@@ -207,37 +207,18 @@ auto parse_reduce(const jsoncons::ojson& config, double default_value) -> double
   return reduce;
 }
 
-auto parse_signal_order(Strategy::SignalOrder& order,
+void parse_signal_order(Strategy::SignalOrder& order,
                         const jsoncons::ojson& json,
-                        auto& config_parser) -> bool
+                        auto& config_parser)
 {
-  auto legacy_close = false;
-  if(json.contains("timing")) {
-    const auto timing = strict_as<std::string>(json.at("timing"));
-    if(timing == "CURRENT_CLOSE") {
-      order.price(CloseNode{});
-      order.asset_lookback(0);
-      legacy_close = true;
-    } else if(timing != "NEXT_OPEN") {
-      throw std::runtime_error{"Invalid legacy signal timing"};
-    }
-  }
-  // Older files may include an ignored price field alongside timing.
-  const auto legacy_price =
-   json.contains("timing") && !json.contains("assetLookback") &&
-   !json.contains("delay") && !json.contains("priceExitsStart");
-  if(!legacy_price && json.contains("price")) {
+  if(json.contains("price")) {
     const auto& price = json.at("price");
     if(price.is_bool()) {
       throw std::invalid_argument{"Price must be a numeric expression"};
     }
     order.price(config_parser.parse_node(price));
   }
-  order.asset_lookback(
-   json.contains("assetLookback")
-    ? value_or(json, "assetLookback", order.asset_lookback())
-    : value_or(json, "delay", order.asset_lookback()));
-  return legacy_close;
+  order.asset_lookback(value_or(json, "assetLookback", order.asset_lookback()));
 }
 
 auto parse_strategy_position(const jsoncons::ojson& position_json,
@@ -270,9 +251,7 @@ auto parse_strategy_position(const jsoncons::ojson& position_json,
     if(entry_json.contains("signal")) {
       entry.signal(config_parser.parse_node(entry_json.at("signal")));
     }
-    if(parse_signal_order(entry, entry_json, config_parser)) {
-      entry.price_exits_start(PriceExitsStart::NextBar);
-    }
+    parse_signal_order(entry, entry_json, config_parser);
     if(entry_json.contains("priceExitsStart")) {
       const auto start =
        strict_as<std::string>(entry_json.at("priceExitsStart"));

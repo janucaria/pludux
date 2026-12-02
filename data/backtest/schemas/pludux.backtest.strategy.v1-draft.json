@@ -96,14 +96,6 @@
     "version"
   ],
   "$defs": {
-    "legacySignalTiming": {
-      "type": "string",
-      "enum": [
-        "CURRENT_CLOSE",
-        "NEXT_OPEN"
-      ],
-      "title": "Signal Timing"
-    },
     "signalPrice": {
       "$ref": "#/$defs/seriesAsParameter",
       "default": { "method": "MARKET_DATA.OPEN" },
@@ -163,20 +155,11 @@
                   "title": "Signal",
                   "description": "Boolean signal definition for this entry rule. It can be an inline signal object or a literal true/false value."
                 },
-                "timing": {
-                  "$ref": "#/$defs/legacySignalTiming",
-                  "deprecated": true,
-                  "description": "Legacy import field. Use price, assetLookback, and priceExitsStart in new entries."
-                },
                 "price": {
                   "$ref": "#/$defs/signalPrice"
                 },
                 "assetLookback": {
                   "$ref": "#/$defs/assetLookback"
-                },
-                "delay": {
-                  "$ref": "#/$defs/assetLookback",
-                  "deprecated": true
                 },
                 "priceExitsStart": {
                   "enum": ["CURRENT_BAR", "NEXT_BAR"],
@@ -201,19 +184,11 @@
                   "title": "Signal",
                   "description": "Boolean signal definition for this pyramiding rule. It can be an inline signal object or a literal true/false value."
                 },
-                "timing": {
-                  "$ref": "#/$defs/legacySignalTiming",
-                  "deprecated": true
-                },
                 "price": {
                   "$ref": "#/$defs/signalPrice"
                 },
                 "assetLookback": {
                   "$ref": "#/$defs/assetLookback"
-                },
-                "delay": {
-                  "$ref": "#/$defs/assetLookback",
-                  "deprecated": true
                 },
                 "retrigger": {
                   "$ref": "#/$defs/pyramidingRetrigger"
@@ -397,19 +372,11 @@
           "title": "Signal",
           "description": "Boolean signal definition for this exit rule."
         },
-        "timing": {
-          "$ref": "#/$defs/legacySignalTiming",
-          "deprecated": true
-        },
         "price": {
           "$ref": "#/$defs/signalPrice"
         },
         "assetLookback": {
           "$ref": "#/$defs/assetLookback"
-        },
-        "delay": {
-          "$ref": "#/$defs/assetLookback",
-          "deprecated": true
         },
         "reduce": {
           "$ref": "#/$defs/exitReduce"

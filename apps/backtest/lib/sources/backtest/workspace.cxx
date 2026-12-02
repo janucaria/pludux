@@ -70,11 +70,6 @@ public:
   auto checked_resource_name(std::string_view name, Handle current = {}) const
    -> std::string
   {
-    const auto* resource = named_resource(current);
-    // Allow edits to other fields while legacy names are being cleaned up.
-    if(resource && resource->name() == name) {
-      return std::string{name};
-    }
     const auto key = resource_name_key(name);
     if(find_resource_name<Handle>(key, current)) {
       throw std::invalid_argument{std::format(

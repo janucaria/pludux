@@ -57,49 +57,24 @@ TEST(WorkspaceTest, SelectsFirstAvailableCopyName)
             "Breakout Copy");
 }
 
-TEST(WorkspaceTest, FlagsLegacyDuplicatesAndReimportsFirstMatchingAsset)
+TEST(WorkspaceTest, RejectsAssetEditsAndImportsWithAnAmbiguousName)
 {
-  auto store = Store{};
-  auto state = DocumentState{};
-  auto asset = Asset{" BTC ", {{"Date", {1}}, {"Last", {12}}}};
-  auto resolver = asset.field_resolver();
-  resolver.close_field("Last");
-  asset.field_resolver(resolver);
-  const auto first = store.add_asset(std::move(asset));
-  const auto second = store.add_asset(Asset{"BTC", {{"Date", {2}}}});
-  ASSERT_TRUE(first);
-  ASSERT_TRUE(second);
-  state.add_asset_handle(*first);
-  state.add_asset_handle(*second);
+  auto workspace = Workspace{};
+  workspace.add_asset(Asset{"A"});
+  workspace.add_asset(Asset{"B"});
+  const auto second = workspace.get_asset_handles().back();
+  workspace.store().get_asset(second).name("A");
 
-  auto saved = std::stringstream{};
-  save_workspace_json(saved, Workspace{std::move(store), std::move(state)});
-  auto workspace = load_workspace_json(saved).workspace;
-  ASSERT_TRUE(workspace.has_duplicate_resource_names());
-  EXPECT_TRUE(
-   workspace.duplicate_resource_names<AssetStoreHandle>().contains("BTC"));
-  EXPECT_EQ(workspace.get_asset(*first).name(), " BTC ");
-  EXPECT_EQ(workspace.get_asset(*second).name(), "BTC");
+  auto replacement = Asset{"A", {{"Close", {12}}}};
+  EXPECT_THROW(workspace.update_asset(second, replacement), std::invalid_argument);
+  EXPECT_THROW(workspace.import_asset(replacement), std::invalid_argument);
+  for(const auto handle : workspace.get_asset_handles()) {
+    EXPECT_TRUE(workspace.get_asset(handle).history().field_data().empty());
+  }
 
-  auto replacement = Asset{"BTC"};
-  auto candles = std::istringstream{"Time,Last\n3,42\n"};
-  update_asset_from_csv(replacement, candles);
-  workspace.import_asset(std::move(replacement));
-  EXPECT_EQ(workspace.get_asset(*first).name(), " BTC ");
-  EXPECT_EQ(workspace.get_asset(*first).field_resolver().close_field(), "Last");
-  EXPECT_EQ(workspace.get_asset(*first).field_resolver().datetime_field(),
-            "Time");
-  EXPECT_EQ(workspace.get_asset(*first).history().field_data().at("Last")[0],
-            42);
-  EXPECT_EQ(workspace.get_asset(*second).history().field_data().at("Date")[0],
-            2);
-  EXPECT_EQ(workspace.get_asset_handles(),
-            (std::vector<AssetStoreHandle>{*first, *second}));
-
-  auto renamed = workspace.get_asset(*second);
-  renamed.name("Bitcoin");
-  ASSERT_TRUE(workspace.update_asset(*second, std::move(renamed)));
-  EXPECT_FALSE(workspace.has_duplicate_resource_names());
+  replacement.name("B");
+  ASSERT_TRUE(workspace.update_asset(second, replacement));
+  EXPECT_EQ(workspace.get_asset(second).name(), "B");
 }
 
 TEST(WorkspaceTest, LoadsAndRunsWithoutGuiState)
@@ -135,6 +110,12 @@ TEST(WorkspaceTest, LoadsAndRunsWithoutGuiState)
                                      {*system}});
   ASSERT_TRUE(portfolio);
 
+  auto original_runner = workspace.make_portfolio_runner(*portfolio);
+  ASSERT_TRUE(original_runner);
+  auto& original_results =
+   workspace.store().get_or_create_portfolio_results(*portfolio);
+  ASSERT_EQ(original_runner->run_batch(original_results, 3), 2u);
+
   auto stream = std::stringstream{};
   save_workspace_json(stream, workspace);
   const auto loaded = load_workspace_json(stream);
@@ -146,6 +127,7 @@ TEST(WorkspaceTest, LoadsAndRunsWithoutGuiState)
   ASSERT_TRUE(runner);
   auto results = PortfolioResults{};
   ASSERT_EQ(runner->run_batch(results, 3), 2u);
+  EXPECT_EQ(results.timeline(), original_results.timeline());
   ASSERT_EQ(results.timeline().size(), 2u);
   EXPECT_DOUBLE_EQ(results.timeline().row(0).timestamp, 1.0);
   EXPECT_DOUBLE_EQ(results.timeline().row(1).timestamp, 2.0);

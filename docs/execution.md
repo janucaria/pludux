@@ -18,8 +18,7 @@ losses, trailing stops, and take profits.
   down candle. A doji visits the extreme nearest the open first, with ties
   going to the low.
 
-**Candle Direction** is the default for new Portfolios and older workspaces
-that have no Portfolio Intrabar Path setting.
+The default Portfolio Intrabar Path is **Candle Direction**.
 
 If the open gaps through a pending stop or target, the first reachable price on
 the path can be the open rather than the configured level. Pludux has no

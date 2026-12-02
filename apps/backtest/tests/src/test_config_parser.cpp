@@ -120,34 +120,6 @@ TEST(ConfigParserInfrastructureTest, RejectsMultipleMatchingNodeSerializers)
                std::invalid_argument);
 }
 
-TEST(ConfigParserInfrastructureTest, RejectsLegacyFlatMethodIdentifiers)
-{
-  auto parser = make_backtest_strategy_config_parser();
-  for(const auto* legacy : {"SMA", "ADD", "CLOSE", "GREATER_THAN"}) {
-    SCOPED_TRACE(legacy);
-    EXPECT_THROW(parser.parse_node(json::object{{"method", legacy}}),
-                 std::invalid_argument);
-  }
-
-  auto comparator = make_requested_order_comparator_config_parser();
-  EXPECT_THROW(
-   comparator.parse_node(json::object{{"method", "REQUESTED_ORDER_PRICE"}}),
-   std::invalid_argument);
-
-  EXPECT_THROW(
-   backtest::parse_strategy_config_json(
-    "Legacy plot",
-    json::parse(
-     R"({"version":1,"execution":{"intrabarPath":"CANDLE_DIRECTION"},"plots":[{"items":[{"method":"LINE"}]}]})")),
-   std::invalid_argument);
-  EXPECT_THROW(
-   backtest::parse_strategy_config_json(
-    "Legacy plot source",
-    json::parse(
-     R"({"version":1,"execution":{"intrabarPath":"CANDLE_DIRECTION"},"plots":[{"items":[{"method":"PLOT.LINE","params":{"source":{"method":"SERIES"}}}]}]})")),
-   std::invalid_argument);
-}
-
 TEST(StrategyConfigParserTest, ParsesShorthandsDefaultsAndTypedNodes)
 {
   auto parser = make_backtest_strategy_config_parser();
@@ -722,10 +694,7 @@ TEST(PlotMethodParserTest, ParseAndSerializeMomentumHistogram)
             "negativeRisingColor": "#ffcdd2"
           }
         }]
-      }],
-      "execution": {
-        "intrabarPath": "CANDLE_DIRECTION"
-      }
+      }]
     }
   )");
 
@@ -779,10 +748,7 @@ TEST(PlotMethodParserTest, DefaultsMomentumHistogramMissingColor)
             "negativeFallingColor": "#ef5350"
           }
         }]
-      }],
-      "execution": {
-        "intrabarPath": "CANDLE_DIRECTION"
-      }
+      }]
     }
   )");
 
@@ -3079,16 +3045,6 @@ TEST_F(ConfigParserTest, EntryFilterRejectsNonBooleanRoot)
 {
   const auto config = json::parse(
    R"({"method":"STRATEGY_PERFORMANCE.VALUE","params":{"metric":"WIN_RATE"}})");
-
-  EXPECT_THROW(backtest::parse_entry_filter_node(config),
-               std::invalid_argument);
-}
-
-TEST_F(ConfigParserTest, EntryFilterRejectsLegacyStrategyPerformanceMethod)
-{
-  const auto config = json::parse(R"(
-    {"method":"COMPARISON.GREATER_THAN","target":{"method":"STRATEGY_PERFORMANCE","params":{"metric":"WIN_RATE"}},"threshold":0}
-  )");
 
   EXPECT_THROW(backtest::parse_entry_filter_node(config),
                std::invalid_argument);

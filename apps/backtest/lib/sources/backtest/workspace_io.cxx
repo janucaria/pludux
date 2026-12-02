@@ -245,37 +245,10 @@ auto strategy_entry_to_json(const auto& aset,
 }
 
 template<typename Json>
-void migrate_workspace_call_nodes(Json& config)
-{
-  if(config.is_array()) {
-    for(auto& item : config.array_range()) {
-      migrate_workspace_call_nodes(item);
-    }
-  } else if(config.is_object()) {
-    for(auto& member : config.object_range()) {
-      auto& value = member.value();
-      if(member.key() == "method" && value.is_string() &&
-         value.as_string_view() == "OTHER.CALL") {
-        value = "CALL.FIELD";
-      } else {
-        migrate_workspace_call_nodes(value);
-      }
-    }
-  }
-}
-
-template<typename Json>
 auto strategy_entry_from_json(const Json& json) -> pludux::backtest::Strategy
 {
   using Strategy = pludux::backtest::Strategy;
-  auto strategy = Strategy{};
-  if(json.contains("config")) {
-    auto config = json.at("config");
-    // Keep the old expression editable with an unset tag after the workspace
-    // opens.
-    migrate_workspace_call_nodes(config);
-    strategy = strict_as<Strategy>(config);
-  }
+  auto strategy = value_or<Strategy>(json, "config", Strategy{});
   strategy.name(value_or<std::string>(json, "name", Strategy{}.name()));
   return strategy;
 }
@@ -1719,10 +1692,10 @@ struct json_traits<Json, pludux::backtest::StoreDescriptor> {
         pludux::backtest::ProfileStoreHandle>>(json,
                                                "profileStoreDataResolver"),
        std::move(portfolio_results_resolver),
-       value_or<
+       required_as<
         pludux::backtest::StoreDataResolver<pludux::backtest::Call,
                                             pludux::backtest::CallStoreHandle>>(
-        json, "callResourceResolver", {})}};
+        json, "callResourceResolver")}};
     } catch(...) {
       return conversion_failed<value_type>();
     }
@@ -1797,9 +1770,7 @@ struct json_traits<Json, pludux::backtest::StoreArena> {
        vector_from_json<pludux::backtest::Broker>(json.at("brokers")),
        vector_from_json<pludux::backtest::Profile>(json.at("profiles")),
        {},
-       json.contains("callResources")
-        ? vector_from_json<pludux::backtest::Call>(json.at("callResources"))
-        : std::vector<pludux::backtest::Call>{}}};
+       vector_from_json<pludux::backtest::Call>(json.at("callResources"))}};
     } catch(...) {
       return conversion_failed<value_type>();
     }
@@ -1893,10 +1864,8 @@ struct json_traits<Json, pludux::backtest::DocumentState> {
                    json.at("brokerHandles")),
                   vector_from_json<pludux::backtest::ProfileStoreHandle>(
                    json.at("profileHandles")),
-                  json.contains("callResourceHandles")
-                   ? vector_from_json<pludux::backtest::CallStoreHandle>(
-                      json.at("callResourceHandles"))
-                   : std::vector<pludux::backtest::CallStoreHandle>{}}};
+                  vector_from_json<pludux::backtest::CallStoreHandle>(
+                   json.at("callResourceHandles"))}};
     } catch(...) {
       return conversion_failed<value_type>();
     }
@@ -1943,16 +1912,10 @@ auto load_workspace_json(std::istream& input) -> WorkspaceFile
   const auto root = jsoncons::ojson::parse(
    input, jsoncons::json_options{}.allow_comments(false));
   const auto& document = root.at("pludux");
-  const auto version = required_as<std::string>(document, "$version");
+  (void)required_as<std::string>(document, "$version");
   auto workspace =
    Workspace{required_as<Store>(document, "store"),
              required_as<DocumentState>(document, "documentState")};
-  if(version != PLUDUX_VERSION) {
-    for(const auto handle : workspace.get_portfolio_handles()) {
-      workspace.store().get_or_create_portfolio_results(handle);
-    }
-    workspace.reset_all_portfolios();
-  }
   return {std::move(workspace),
           document.contains("viewState")
            ? std::optional<jsoncons::ojson>{document.at("viewState")}

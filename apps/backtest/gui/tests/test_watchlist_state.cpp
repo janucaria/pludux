@@ -265,20 +265,24 @@ TEST(WatchlistImport, AcceptsAStaticWatchlist)
   EXPECT_TRUE(watchlist.events().empty());
 }
 
-TEST(WatchlistEditor, NoOpAndRenamePreserveLegacyTimestampsAndEventOrder)
+TEST(WatchlistEditor, NoOpAndRenamePreserveFractionalTimestampsAndEventOrder)
 {
   const auto state = ApplicationState{};
   using pludux::backtest::AssetStoreHandle;
   const auto initial = std::vector{AssetStoreHandle{0, 1}};
+  const auto first = 200000.125;
+  const auto second = 200000.25;
   const auto events = std::vector<WatchlistEvent>{
-   {200000.125, AssetStoreHandle{1, 1}, WatchlistEventAction::Add},
-   {200000.125, initial.front(), WatchlistEventAction::Remove},
-   {200000.125, AssetStoreHandle{2, 1}, WatchlistEventAction::Add},
-   {200000.25, initial.front(), WatchlistEventAction::Add}};
-  const auto original = Watchlist{"Legacy", initial, events};
+   {first, AssetStoreHandle{1, 1}, WatchlistEventAction::Add},
+   {first, initial.front(), WatchlistEventAction::Remove},
+   {first, AssetStoreHandle{2, 1}, WatchlistEventAction::Add},
+   {second, initial.front(), WatchlistEventAction::Add}};
+  const auto original = Watchlist{"Membership", initial, events};
 
   auto draft = pludux::apps::edit_watchlist_draft(original);
   ASSERT_EQ(draft.dates.size(), 2u);
+  EXPECT_EQ(draft.dates[0].date, "200000.125");
+  EXPECT_EQ(draft.dates[1].date, "200000.25");
   EXPECT_EQ(pludux::apps::make_watchlist(draft, state), original);
   draft.name = "Renamed";
   const auto renamed = pludux::apps::make_watchlist(draft, state);
