@@ -250,6 +250,29 @@ TEST_F(NodeEditorTest, ExactlyNOfKeepsThresholdWhenAddingConditions)
   EXPECT_EQ(group->conditions().size(), 2U);
 }
 
+TEST_F(NodeEditorTest, OneOfCarriesExistingConditions)
+{
+  using Context = BacktestMethodContext;
+  const auto child = StrategyNode{TrueNode{}};
+  auto expression = StrategyNode{ExactlyNOfNode<Context>{2, {child}}};
+  render_ = [&] {
+    return ui::render_node(expression, {}, {}, ui::NodeField::Condition, {});
+  };
+
+  EXPECT_FALSE(frame());
+  search("One Of");
+  EXPECT_TRUE(tap(find("One Of")));
+  const auto* group = node_cast<OneOfNode<Context>>(expression);
+  ASSERT_NE(group, nullptr);
+  ASSERT_EQ(group->conditions().size(), 1U);
+  EXPECT_EQ(group->conditions().front(), child);
+
+  EXPECT_TRUE(tap(find(PLUDUX_ICON_ADD " Add Condition")));
+  group = node_cast<OneOfNode<Context>>(expression);
+  ASSERT_NE(group, nullptr);
+  EXPECT_EQ(group->conditions().size(), 2U);
+}
+
 TEST_F(NodeEditorTest, PortfolioArithmeticCarriesBothOperands)
 {
   auto left = ComparatorNode{RequestedOrderPriceNode{}};

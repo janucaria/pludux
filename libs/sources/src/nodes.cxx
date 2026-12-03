@@ -43,6 +43,7 @@ export import :nodes.none_of_node;
 export import :nodes.at_least_n_of_node;
 export import :nodes.at_most_n_of_node;
 export import :nodes.exactly_n_of_node;
+export import :nodes.one_of_node;
 export import :nodes.crossover_node;
 export import :nodes.crossunder_node;
 export import :nodes.logical_node;

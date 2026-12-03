@@ -231,6 +231,7 @@ Period-like parameters are numeric expressions, commonly unsigned
 | `LOGIC.AT_LEAST_N_OF` | True when at least `n` child conditions are true | Variable-length `items` list, `n` defaults to 1 |
 | `LOGIC.AT_MOST_N_OF` | True when at most `n` child conditions are true | Variable-length `items` list, `n` defaults to 1 |
 | `LOGIC.EXACTLY_N_OF` | True when exactly `n` child conditions are true | Variable-length `items` list, `n` defaults to 1 |
+| `LOGIC.ONE_OF` | True when exactly one child condition is true | Alias for `LOGIC.EXACTLY_N_OF` with `n` fixed at 1. Takes only the `items` list |
 | `LOGIC.NOT` | Logical negation | One condition |
 | `LOGIC.AND` | Both conditions | Two conditions |
 | `LOGIC.OR` | Either condition | Two conditions |

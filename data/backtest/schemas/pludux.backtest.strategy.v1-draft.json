@@ -3108,7 +3108,8 @@
                 "LOGIC.NONE_OF",
                 "LOGIC.AT_LEAST_N_OF",
                 "LOGIC.AT_MOST_N_OF",
-                "LOGIC.EXACTLY_N_OF"
+                "LOGIC.EXACTLY_N_OF",
+                "LOGIC.ONE_OF"
               ]
             },
             "params": {
@@ -3121,7 +3122,7 @@
                     "$ref": "#/$defs/signalAsParameter"
                   },
                   "title": "Items",
-                  "description": "Signal list to combine. ALL_OF requires every item to be true. ANY_OF requires at least one item to be true. NONE_OF is true when zero items are true, including for an empty list. AT_LEAST_N_OF requires at least n items to be true. AT_MOST_N_OF allows at most n items to be true. EXACTLY_N_OF requires exactly n items to be true."
+                  "description": "Signal list to combine. ALL_OF requires every item to be true. ANY_OF requires at least one item to be true. NONE_OF is true when zero items are true, including for an empty list. AT_LEAST_N_OF requires at least n items to be true. AT_MOST_N_OF allows at most n items to be true. EXACTLY_N_OF requires exactly n items to be true. ONE_OF is EXACTLY_N_OF with n fixed at 1."
                 }
               }
             }
@@ -3155,7 +3156,7 @@
         }
       ],
       "title": "Composite Signal",
-      "description": "Combines a list of signals into a grouped condition using ALL_OF, ANY_OF, NONE_OF, AT_LEAST_N_OF, AT_MOST_N_OF, or EXACTLY_N_OF."
+      "description": "Combines a list of signals into a grouped condition using ALL_OF, ANY_OF, NONE_OF, AT_LEAST_N_OF, AT_MOST_N_OF, EXACTLY_N_OF, or ONE_OF."
     },
     "comparisonMethod": {
       "allOf": [

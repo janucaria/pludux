@@ -477,7 +477,8 @@ TEST(RequestedOrderComparatorConfigParserTest,
                                 "LOGIC.NONE_OF",
                                 "LOGIC.AT_LEAST_N_OF",
                                 "LOGIC.AT_MOST_N_OF",
-                                "LOGIC.EXACTLY_N_OF"}) {
+                                "LOGIC.EXACTLY_N_OF",
+                                "LOGIC.ONE_OF"}) {
     SCOPED_TRACE(strategy_only);
     EXPECT_THROW(parser.parse_node(json::parse(std::string{"{\"method\":\""} +
                                                strategy_only + "\"}")),
@@ -2938,6 +2939,25 @@ TEST_F(ConfigParserTest, CountedGroupsRoundTripThresholdAndNestedItems)
       EXPECT_THROW(parse_node_method(config), std::exception);
     }
   }
+}
+
+TEST_F(ConfigParserTest, OneOfRoundTripsAsAnAliasForExactlyOne)
+{
+  auto config = json::parse(R"({
+    "method": "LOGIC.ONE_OF",
+    "params": {
+      "items": [false, {"method": "LOGIC.NOT", "params": {"condition": false}}]
+    }
+  })");
+  const auto alias = parse_node_method(config);
+  const auto serialized = serialize_node_method(alias);
+  EXPECT_EQ(serialized.at("method"), "LOGIC.ONE_OF");
+  EXPECT_FALSE(serialized.at("params").contains("n"));
+  EXPECT_EQ(config_parser.parse_node(serialized), alias.node());
+
+  config["method"] = "LOGIC.EXACTLY_N_OF";
+  config.at("params")["n"] = 1;
+  EXPECT_EQ(parse_node_method(config), alias);
 }
 
 TEST_F(ConfigParserTest, ParseAnyConditionMethodIsInvalid)

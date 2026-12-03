@@ -137,6 +137,7 @@ target_sources(${PROJECT_NAME}
         src/nodes/at_least_n_of_node.cxx
         src/nodes/at_most_n_of_node.cxx
         src/nodes/exactly_n_of_node.cxx
+        src/nodes/one_of_node.cxx
         src/nodes/comparison_node.cxx
         src/nodes/boolean_node.cxx
         src/nodes/logical_node.cxx
