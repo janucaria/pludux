@@ -146,6 +146,27 @@ TEST_F(NodeEditorTest, StrategyComparisonCarriesBothOperandsToCrossover)
   EXPECT_FALSE(frame());
 }
 
+TEST_F(NodeEditorTest, StrategyNoneOfCarriesExistingConditions)
+{
+  using Context = BacktestMethodContext;
+  const auto first = StrategyNode{FalseNode{}};
+  const auto second = StrategyNode{TrueNode{}};
+  auto expression = StrategyNode{AnyOfNode<Context>{first, second}};
+  render_ = [&] {
+    return ui::render_node(expression, {}, {}, ui::NodeField::Condition, {});
+  };
+
+  EXPECT_FALSE(frame());
+  search("None Of");
+  EXPECT_TRUE(tap(find("None Of")));
+  const auto* group = node_cast<NoneOfNode<Context>>(expression);
+  ASSERT_NE(group, nullptr);
+  ASSERT_EQ(group->conditions().size(), 2U);
+  EXPECT_EQ(group->conditions()[0], first);
+  EXPECT_EQ(group->conditions()[1], second);
+  EXPECT_FALSE(frame());
+}
+
 TEST_F(NodeEditorTest, PortfolioArithmeticCarriesBothOperands)
 {
   auto left = ComparatorNode{RequestedOrderPriceNode{}};

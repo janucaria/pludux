@@ -473,7 +473,8 @@ TEST(RequestedOrderComparatorConfigParserTest,
                                 "LOGIC.NOT",
                                 "LOGIC.XOR",
                                 "LOGIC.ALL_OF",
-                                "LOGIC.ANY_OF"}) {
+                                "LOGIC.ANY_OF",
+                                "LOGIC.NONE_OF"}) {
     SCOPED_TRACE(strategy_only);
     EXPECT_THROW(parser.parse_node(json::parse(std::string{"{\"method\":\""} +
                                                strategy_only + "\"}")),
@@ -2883,6 +2884,26 @@ TEST_F(ConfigParserTest, ParseSignalMethodsAsSeriesRoundTrip)
     const auto deserialized_config = parse_node_method(serialized_config);
     EXPECT_EQ(method, deserialized_config);
   }
+}
+
+TEST_F(ConfigParserTest, NoneOfRoundTripsNestedItems)
+{
+  const auto config = json::parse(R"({
+    "method": "LOGIC.NONE_OF",
+    "params": {
+      "items": [false, {"method": "LOGIC.NOT", "params": {"condition": true}}]
+    }
+  })");
+  const auto parsed = parse_node_method(config);
+  const auto serialized = serialize_node_method(parsed);
+
+  EXPECT_EQ(serialized.at("method"), "LOGIC.NONE_OF");
+  ASSERT_EQ(serialized.at("params").at("items").size(), 2U);
+  EXPECT_EQ(parse_node_method(serialized), parsed);
+  EXPECT_THROW(
+   parse_node_method(
+    json::parse(R"({"method":"LOGIC.NONE_OF","params":{"items":false}})")),
+   std::invalid_argument);
 }
 
 TEST_F(ConfigParserTest, ParseAnyConditionMethodIsInvalid)

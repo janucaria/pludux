@@ -102,6 +102,24 @@ TEST(TypedCompositeNodeTest, AnyOfComposesAndEvaluatesForConcreteContext)
    evaluate_series_method(method, snapshot[0], ConcreteMethodContext{}), 1.0);
 }
 
+TEST(TypedCompositeNodeTest, NoneOfIsTrueWhenNoChildIsTrue)
+{
+  using Node = NoneOfNode<ConcreteMethodContext>;
+  const auto history = AssetHistory{{"Close", {5.0}}};
+  const auto snapshot = AssetSnapshot{history};
+  auto conversion_context = NodeToErasedMethodContext{};
+  const auto evaluate = [&](const Node& node) {
+    const auto method =
+     node_to_erased_method<ConcreteMethodContext>(node, conversion_context);
+    return evaluate_series_method(method, snapshot[0], ConcreteMethodContext{});
+  };
+
+  EXPECT_DOUBLE_EQ(evaluate(Node{}), 1.0);
+  EXPECT_DOUBLE_EQ(evaluate(Node{FalseNode{}, FalseNode{}}), 1.0);
+  EXPECT_DOUBLE_EQ(evaluate(Node{FalseNode{}, TrueNode{}}), 0.0);
+  EXPECT_DOUBLE_EQ(evaluate(Node{TrueNode{}, TrueNode{}}), 0.0);
+}
+
 TEST(TypedCompositeNodeTest, MacdConvertsTypedMultiInputChildren)
 {
   const auto node = MacdNode<ConcreteMethodContext>{

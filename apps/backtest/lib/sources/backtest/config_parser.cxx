@@ -1430,6 +1430,7 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
   };
   register_collection.template operator()<AllOfNode<TContext>>("LOGIC.ALL_OF");
   register_collection.template operator()<AnyOfNode<TContext>>("LOGIC.ANY_OF");
+  register_collection.template operator()<NoneOfNode<TContext>>("LOGIC.NONE_OF");
 
   parser.register_node_parser(
    "POSITION.R_MULTIPLE",

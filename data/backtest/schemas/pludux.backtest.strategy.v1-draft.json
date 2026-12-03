@@ -3104,7 +3104,8 @@
             "method": {
               "enum": [
                 "LOGIC.ALL_OF",
-                "LOGIC.ANY_OF"
+                "LOGIC.ANY_OF",
+                "LOGIC.NONE_OF"
               ]
             },
             "params": {
@@ -3117,7 +3118,7 @@
                     "$ref": "#/$defs/signalAsParameter"
                   },
                   "title": "Items",
-                  "description": "Signal list to combine. ALL_OF requires every item to be true. ANY_OF requires at least one item to be true."
+                  "description": "Signal list to combine. ALL_OF requires every item to be true. ANY_OF requires at least one item to be true. NONE_OF is true when zero items are true, including for an empty list."
                 }
               }
             }
@@ -3125,7 +3126,7 @@
         }
       ],
       "title": "Composite Signal",
-      "description": "Combines one or more signals into a grouped condition using ALL_OF or ANY_OF."
+      "description": "Combines a list of signals into a grouped condition using ALL_OF, ANY_OF, or NONE_OF."
     },
     "comparisonMethod": {
       "allOf": [

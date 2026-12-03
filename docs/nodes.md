@@ -227,6 +227,7 @@ Period-like parameters are numeric expressions, commonly unsigned
 | `COMPARISON.CROSSUNDER` | Value crosses from at/above to below reference | Requires previous values |
 | `LOGIC.ALL_OF` | All child conditions | Variable-length list |
 | `LOGIC.ANY_OF` | Any child condition | Variable-length list |
+| `LOGIC.NONE_OF` | True when zero child conditions are true | Variable-length list, including an empty list |
 | `LOGIC.NOT` | Logical negation | One condition |
 | `LOGIC.AND` | Both conditions | Two conditions |
 | `LOGIC.OR` | Either condition | Two conditions |

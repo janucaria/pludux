@@ -49,6 +49,7 @@ import :methods.value_method;
 import :methods.wma_method;
 import :methods.all_of_method;
 import :methods.any_of_method;
+import :methods.none_of_method;
 import :methods.crossover_method;
 import :methods.crossunder_method;
 import :methods.logical_method;
@@ -1129,6 +1130,27 @@ auto pludux_tag_invoke(EvaluateSeriesMethod,
     return std::ranges::any_of(
      method.conditions(), [&asset_snapshot, &context](const auto& method) {
        return evaluate_signal_method(method, asset_snapshot, context);
+     });
+  }
+}
+
+// NoneOf
+template<typename TConditionMethod>
+auto pludux_tag_invoke(EvaluateSeriesMethod,
+                       const NoneOfMethod<TConditionMethod>& method,
+                       AssetSnapshot asset_snapshot,
+                       auto context) noexcept -> double
+{
+  if constexpr(requires {
+                 context.evaluate_conditions(
+                  method.conditions(), asset_snapshot, false);
+               }) {
+    return !context.evaluate_conditions(
+     method.conditions(), asset_snapshot, false);
+  } else {
+    return std::ranges::none_of(
+     method.conditions(), [&asset_snapshot, &context](const auto& condition) {
+       return evaluate_signal_method(condition, asset_snapshot, context);
      });
   }
 }
