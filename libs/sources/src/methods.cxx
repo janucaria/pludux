@@ -40,6 +40,7 @@ export import :methods.all_of_method;
 export import :methods.any_of_method;
 export import :methods.none_of_method;
 export import :methods.at_least_n_of_method;
+export import :methods.at_most_n_of_method;
 export import :methods.crossover_method;
 export import :methods.crossunder_method;
 export import :methods.logical_method;

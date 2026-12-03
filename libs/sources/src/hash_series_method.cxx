@@ -52,6 +52,7 @@ import :methods.all_of_method;
 import :methods.any_of_method;
 import :methods.none_of_method;
 import :methods.at_least_n_of_method;
+import :methods.at_most_n_of_method;
 import :methods.crossover_method;
 import :methods.crossunder_method;
 import :methods.logical_method;
@@ -125,7 +126,8 @@ using MethodRegistry = mp11::mp_list<mp11::mp_quote<AbsDiffMethod>,
                                      mp11::mp_quote<DonchianChannelMethod>,
                                      mp11::mp_quote<OffsetComparisonMethod>,
                                      mp11::mp_quote<NoneOfMethod>,
-                                     mp11::mp_quote<AtLeastNOfMethod>>;
+                                     mp11::mp_quote<AtLeastNOfMethod>,
+                                     mp11::mp_quote<AtMostNOfMethod>>;
 
 template<typename TMethod>
 consteval auto series_type_hash_id_of(const TMethod&) -> std::size_t
@@ -605,6 +607,18 @@ auto hash_series_method(const AtLeastNOfMethod<TConditionMethod>& method) noexce
  -> std::size_t
 {
   auto hash = merge_hashes(series_type_hash_id_of(method), method.minimum());
+  for(const auto& condition : method.conditions()) {
+    hash = merge_hashes(hash, hash_series_method_or_std_hash(condition));
+  }
+  return hash;
+}
+
+// AtMostNOf
+template<typename TConditionMethod>
+auto hash_series_method(const AtMostNOfMethod<TConditionMethod>& method) noexcept
+ -> std::size_t
+{
+  auto hash = merge_hashes(series_type_hash_id_of(method), method.maximum());
   for(const auto& condition : method.conditions()) {
     hash = merge_hashes(hash, hash_series_method_or_std_hash(condition));
   }

@@ -475,7 +475,8 @@ TEST(RequestedOrderComparatorConfigParserTest,
                                 "LOGIC.ALL_OF",
                                 "LOGIC.ANY_OF",
                                 "LOGIC.NONE_OF",
-                                "LOGIC.AT_LEAST_N_OF"}) {
+                                "LOGIC.AT_LEAST_N_OF",
+                                "LOGIC.AT_MOST_N_OF"}) {
     SCOPED_TRACE(strategy_only);
     EXPECT_THROW(parser.parse_node(json::parse(std::string{"{\"method\":\""} +
                                                strategy_only + "\"}")),
@@ -2907,30 +2908,33 @@ TEST_F(ConfigParserTest, NoneOfRoundTripsNestedItems)
    std::invalid_argument);
 }
 
-TEST_F(ConfigParserTest, AtLeastNOfRoundTripsThresholdAndNestedItems)
+TEST_F(ConfigParserTest, CountedGroupsRoundTripThresholdAndNestedItems)
 {
-  auto config = json::parse(R"({
-    "method": "LOGIC.AT_LEAST_N_OF",
-    "params": {
-      "n": 2,
-      "items": [true, {"method": "LOGIC.NOT", "params": {"condition": false}}]
+  for(const auto* id : {"LOGIC.AT_LEAST_N_OF", "LOGIC.AT_MOST_N_OF"}) {
+    SCOPED_TRACE(id);
+    auto config = json::parse(R"({
+      "params": {
+        "n": 2,
+        "items": [true, {"method": "LOGIC.NOT", "params": {"condition": false}}]
+      }
+    })");
+    config["method"] = id;
+    const auto parsed = parse_node_method(config);
+    const auto serialized = serialize_node_method(parsed);
+    EXPECT_EQ(serialized.at("method"), id);
+    EXPECT_EQ(serialized.at("params").at("n"), 2);
+    ASSERT_EQ(serialized.at("params").at("items").size(), 2U);
+    EXPECT_EQ(parse_node_method(serialized), parsed);
+
+    config.at("params").erase("n");
+    const auto with_default = serialize_node_method(parse_node_method(config));
+    EXPECT_EQ(with_default.at("params").at("n"), 1);
+
+    for(const auto* invalid : {"-1", "1.5", "\"2\"", "true", "4294967296"}) {
+      SCOPED_TRACE(invalid);
+      config.at("params")["n"] = json::parse(invalid);
+      EXPECT_THROW(parse_node_method(config), std::exception);
     }
-  })");
-  const auto parsed = parse_node_method(config);
-  const auto serialized = serialize_node_method(parsed);
-  EXPECT_EQ(serialized.at("method"), "LOGIC.AT_LEAST_N_OF");
-  EXPECT_EQ(serialized.at("params").at("n"), 2);
-  ASSERT_EQ(serialized.at("params").at("items").size(), 2U);
-  EXPECT_EQ(parse_node_method(serialized), parsed);
-
-  config.at("params").erase("n");
-  EXPECT_EQ(serialize_node_method(parse_node_method(config)).at("params").at("n"),
-            1);
-
-  for(const auto* invalid : {"-1", "1.5", "\"2\"", "true", "4294967296"}) {
-    SCOPED_TRACE(invalid);
-    config.at("params")["n"] = json::parse(invalid);
-    EXPECT_THROW(parse_node_method(config), std::exception);
   }
 }
 

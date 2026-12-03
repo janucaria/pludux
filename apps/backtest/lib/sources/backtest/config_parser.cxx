@@ -1399,7 +1399,10 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
      return LogicalNotNode<TContext>{parser.parse_node(params.at("condition"))};
    });
 
-  const auto register_collection = [&]<typename TNode>(const char* name) {
+  const auto register_collection =
+   [&]<typename TNode,
+       std::uint32_t (TNode::*Threshold)() const noexcept = nullptr>(
+    const char* name) {
     parser.register_node_parser(
      name,
      [](const Parser& parser, const Node& node) -> jsoncons::ojson {
@@ -1413,8 +1416,8 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
        }
        jsoncons::ojson params =
         jsoncons::ojson::object{{"items", std::move(items)}};
-       if constexpr(std::is_same_v<TNode, AtLeastNOfNode<TContext>>) {
-         params["n"] = value->minimum();
+       if constexpr(Threshold != nullptr) {
+         params["n"] = (value->*Threshold)();
        }
        return params;
      },
@@ -1430,10 +1433,10 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
        for(const auto& item : items.array_range()) {
          conditions.push_back(parser.parse_node(item));
        }
-       if constexpr(std::is_same_v<TNode, AtLeastNOfNode<TContext>>) {
-         const auto minimum = get_param_or<std::uint32_t>(
-          params, "n", TNode{}.minimum());
-         return TNode{minimum, std::move(conditions)};
+       if constexpr(Threshold != nullptr) {
+         const auto threshold =
+          get_param_or<std::uint32_t>(params, "n", (TNode{}.*Threshold)());
+         return TNode{threshold, std::move(conditions)};
        } else {
          return TNode{std::move(conditions)};
        }
@@ -1442,8 +1445,12 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
   register_collection.template operator()<AllOfNode<TContext>>("LOGIC.ALL_OF");
   register_collection.template operator()<AnyOfNode<TContext>>("LOGIC.ANY_OF");
   register_collection.template operator()<NoneOfNode<TContext>>("LOGIC.NONE_OF");
-  register_collection.template operator()<AtLeastNOfNode<TContext>>(
+  register_collection.template operator()<AtLeastNOfNode<TContext>,
+                                          &AtLeastNOfNode<TContext>::minimum>(
    "LOGIC.AT_LEAST_N_OF");
+  register_collection.template operator()<AtMostNOfNode<TContext>,
+                                          &AtMostNOfNode<TContext>::maximum>(
+   "LOGIC.AT_MOST_N_OF");
 
   parser.register_node_parser(
    "POSITION.R_MULTIPLE",

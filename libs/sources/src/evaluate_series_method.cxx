@@ -3,6 +3,7 @@ module;
 #include <algorithm>
 #include <cmath>
 #include <concepts>
+#include <cstddef>
 #include <functional>
 #include <limits>
 #include <ranges>
@@ -51,6 +52,7 @@ import :methods.all_of_method;
 import :methods.any_of_method;
 import :methods.none_of_method;
 import :methods.at_least_n_of_method;
+import :methods.at_most_n_of_method;
 import :methods.crossover_method;
 import :methods.crossunder_method;
 import :methods.logical_method;
@@ -1156,15 +1158,15 @@ auto pludux_tag_invoke(EvaluateSeriesMethod,
   }
 }
 
-// AtLeastNOf
-template<typename TConditionMethod>
-auto pludux_tag_invoke(EvaluateSeriesMethod,
-                       const AtLeastNOfMethod<TConditionMethod>& method,
-                       AssetSnapshot asset_snapshot,
-                       auto context) noexcept -> double
+} // namespace pludux
+
+namespace pludux {
+
+auto evaluate_at_least_n_of(const auto& conditions,
+                            auto needed,
+                            AssetSnapshot asset_snapshot,
+                            auto& context) noexcept -> bool
 {
-  const auto& conditions = method.conditions();
-  auto needed = method.minimum();
   if(needed == 0 || needed > conditions.size()) {
     return needed == 0;
   }
@@ -1183,6 +1185,35 @@ auto pludux_tag_invoke(EvaluateSeriesMethod,
     }
     return false;
   }
+}
+
+} // namespace pludux
+
+export namespace pludux {
+
+// AtLeastNOf
+template<typename TConditionMethod>
+auto pludux_tag_invoke(EvaluateSeriesMethod,
+                       const AtLeastNOfMethod<TConditionMethod>& method,
+                       AssetSnapshot asset_snapshot,
+                       auto context) noexcept -> double
+{
+  return evaluate_at_least_n_of(
+   method.conditions(), method.minimum(), asset_snapshot, context);
+}
+
+// AtMostNOf
+template<typename TConditionMethod>
+auto pludux_tag_invoke(EvaluateSeriesMethod,
+                       const AtMostNOfMethod<TConditionMethod>& method,
+                       AssetSnapshot asset_snapshot,
+                       auto context) noexcept -> double
+{
+  const auto& conditions = method.conditions();
+  const auto maximum = static_cast<std::size_t>(method.maximum());
+  return maximum >= conditions.size() ||
+         !evaluate_at_least_n_of(
+          conditions, maximum + 1, asset_snapshot, context);
 }
 
 // Crossover

@@ -979,6 +979,13 @@ TEST(CallRunnerTest, OnlyQualifyingBooleanBranchesAttachTheCallRow)
    {LogicalNotNode<Context>{
      AtLeastNOfNode<Context>{2, {CallMatchesNode{"buy"}}}},
     false},
+   {AtMostNOfNode<Context>{
+     0, {LogicalNotNode<Context>{CallMatchesNode{"buy"}}, FalseNode{}}},
+    true},
+   {LogicalNotNode<Context>{AtMostNOfNode<Context>{
+     1, {TrueNode{}, CallMatchesNode{"buy"}}}},
+    true},
+   {AtMostNOfNode<Context>{1, {CallMatchesNode{"buy"}}}, false},
    {LogicalNotNode<Context>{
      StrategyNode{LogicalNotNode<Context>{CallMatchesNode{"buy"}}}},
     true},
