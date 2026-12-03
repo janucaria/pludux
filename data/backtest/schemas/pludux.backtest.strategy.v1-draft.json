@@ -3105,7 +3105,8 @@
               "enum": [
                 "LOGIC.ALL_OF",
                 "LOGIC.ANY_OF",
-                "LOGIC.NONE_OF"
+                "LOGIC.NONE_OF",
+                "LOGIC.AT_LEAST_N_OF"
               ]
             },
             "params": {
@@ -3118,7 +3119,27 @@
                     "$ref": "#/$defs/signalAsParameter"
                   },
                   "title": "Items",
-                  "description": "Signal list to combine. ALL_OF requires every item to be true. ANY_OF requires at least one item to be true. NONE_OF is true when zero items are true, including for an empty list."
+                  "description": "Signal list to combine. ALL_OF requires every item to be true. ANY_OF requires at least one item to be true. NONE_OF is true when zero items are true, including for an empty list. AT_LEAST_N_OF requires at least n items to be true."
+                }
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "method": { "const": "LOGIC.AT_LEAST_N_OF" }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "properties": {
+                  "n": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295,
+                    "default": 1,
+                    "title": "Minimum Passing Conditions"
+                  }
                 }
               }
             }
@@ -3126,7 +3147,7 @@
         }
       ],
       "title": "Composite Signal",
-      "description": "Combines a list of signals into a grouped condition using ALL_OF, ANY_OF, or NONE_OF."
+      "description": "Combines a list of signals into a grouped condition using ALL_OF, ANY_OF, NONE_OF, or AT_LEAST_N_OF."
     },
     "comparisonMethod": {
       "allOf": [

@@ -343,6 +343,14 @@ void collect_declarations(const NoneOfNode<BacktestMethodContext>& node,
   }
 }
 
+void collect_declarations(const AtLeastNOfNode<BacktestMethodContext>& node,
+                          StrategyDeclarations& declarations)
+{
+  for(const auto& condition : node.conditions()) {
+    collect_declarations(condition, declarations);
+  }
+}
+
 template<typename TComparator, typename TContext>
 void collect_declarations(const ComparisonNode<TComparator, TContext>& node,
                           StrategyDeclarations& declarations)
@@ -466,6 +474,7 @@ void collect_declarations(const ErasedNode<BacktestMethodContext>& node,
   PLUDUX_COLLECT_IF_NODE(AllOfNode<BacktestMethodContext>)
   PLUDUX_COLLECT_IF_NODE(AnyOfNode<BacktestMethodContext>)
   PLUDUX_COLLECT_IF_NODE(NoneOfNode<BacktestMethodContext>)
+  PLUDUX_COLLECT_IF_NODE(AtLeastNOfNode<BacktestMethodContext>)
   PLUDUX_COLLECT_IF_NODE(GreaterEqualNode<BacktestMethodContext>)
   PLUDUX_COLLECT_IF_NODE(GreaterThanNode<BacktestMethodContext>)
   PLUDUX_COLLECT_IF_NODE(LessThanNode<BacktestMethodContext>)

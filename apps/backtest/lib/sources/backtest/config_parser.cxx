@@ -1411,7 +1411,12 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
        for(const auto& item : value->conditions()) {
          items.push_back(parser.serialize_node(item));
        }
-       return jsoncons::ojson::object{{"items", std::move(items)}};
+       jsoncons::ojson params =
+        jsoncons::ojson::object{{"items", std::move(items)}};
+       if constexpr(std::is_same_v<TNode, AtLeastNOfNode<TContext>>) {
+         params["n"] = value->minimum();
+       }
+       return params;
      },
      [](typename Parser::Parser parser, const jsoncons::ojson& params) -> Node {
        const auto items = params.contains("items")
@@ -1425,12 +1430,20 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
        for(const auto& item : items.array_range()) {
          conditions.push_back(parser.parse_node(item));
        }
-       return TNode{std::move(conditions)};
+       if constexpr(std::is_same_v<TNode, AtLeastNOfNode<TContext>>) {
+         const auto minimum = get_param_or<std::uint32_t>(
+          params, "n", TNode{}.minimum());
+         return TNode{minimum, std::move(conditions)};
+       } else {
+         return TNode{std::move(conditions)};
+       }
      });
   };
   register_collection.template operator()<AllOfNode<TContext>>("LOGIC.ALL_OF");
   register_collection.template operator()<AnyOfNode<TContext>>("LOGIC.ANY_OF");
   register_collection.template operator()<NoneOfNode<TContext>>("LOGIC.NONE_OF");
+  register_collection.template operator()<AtLeastNOfNode<TContext>>(
+   "LOGIC.AT_LEAST_N_OF");
 
   parser.register_node_parser(
    "POSITION.R_MULTIPLE",

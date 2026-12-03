@@ -228,6 +228,7 @@ Period-like parameters are numeric expressions, commonly unsigned
 | `LOGIC.ALL_OF` | All child conditions | Variable-length list |
 | `LOGIC.ANY_OF` | Any child condition | Variable-length list |
 | `LOGIC.NONE_OF` | True when zero child conditions are true | Variable-length list, including an empty list |
+| `LOGIC.AT_LEAST_N_OF` | True when at least `n` child conditions are true | Variable-length `items` list, `n` defaults to 1 |
 | `LOGIC.NOT` | Logical negation | One condition |
 | `LOGIC.AND` | Both conditions | Two conditions |
 | `LOGIC.OR` | Either condition | Two conditions |
@@ -240,6 +241,10 @@ operand and include equality at the threshold. A positive gap requires the
 target to be strictly above or below the reference, respectively. Each comparison
 returns `false` if an operand or the threshold is non-finite, including during
 indicator warm-up.
+
+For `LOGIC.AT_LEAST_N_OF`, `n` is an integer from 0 through 4,294,967,295.
+An `n` of 0 always returns `true`. An `n` greater than the number of items
+always returns `false`.
 
 All conditions are available to Strategy signals. Entry Filters accept the six
 basic numeric comparisons listed first and `LOGIC.AND`, `LOGIC.OR`, `LOGIC.XOR`,

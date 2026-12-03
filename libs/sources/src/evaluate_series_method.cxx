@@ -50,6 +50,7 @@ import :methods.wma_method;
 import :methods.all_of_method;
 import :methods.any_of_method;
 import :methods.none_of_method;
+import :methods.at_least_n_of_method;
 import :methods.crossover_method;
 import :methods.crossunder_method;
 import :methods.logical_method;
@@ -1152,6 +1153,35 @@ auto pludux_tag_invoke(EvaluateSeriesMethod,
      method.conditions(), [&asset_snapshot, &context](const auto& condition) {
        return evaluate_signal_method(condition, asset_snapshot, context);
      });
+  }
+}
+
+// AtLeastNOf
+template<typename TConditionMethod>
+auto pludux_tag_invoke(EvaluateSeriesMethod,
+                       const AtLeastNOfMethod<TConditionMethod>& method,
+                       AssetSnapshot asset_snapshot,
+                       auto context) noexcept -> double
+{
+  const auto& conditions = method.conditions();
+  auto needed = method.minimum();
+  if(needed == 0 || needed > conditions.size()) {
+    return needed == 0;
+  }
+  if constexpr(requires {
+                 context.evaluate_at_least_conditions(
+                  conditions, asset_snapshot, needed);
+               }) {
+    return context.evaluate_at_least_conditions(
+     conditions, asset_snapshot, needed);
+  } else {
+    for(const auto& condition : conditions) {
+      if(evaluate_signal_method(condition, asset_snapshot, context) &&
+         --needed == 0) {
+        return true;
+      }
+    }
+    return false;
   }
 }
 

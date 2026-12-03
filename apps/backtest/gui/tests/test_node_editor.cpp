@@ -9,6 +9,8 @@ module;
 #include <string>
 #include <unordered_map>
 
+#include "../src/ui/pludux_icons.hpp"
+
 export module pludux.apps.backtest;
 
 import :ui.node_editor;
@@ -165,6 +167,33 @@ TEST_F(NodeEditorTest, StrategyNoneOfCarriesExistingConditions)
   EXPECT_EQ(group->conditions()[0], first);
   EXPECT_EQ(group->conditions()[1], second);
   EXPECT_FALSE(frame());
+}
+
+TEST_F(NodeEditorTest, AtLeastNOfKeepsThresholdWhenAddingConditions)
+{
+  using Context = BacktestMethodContext;
+  const auto child = StrategyNode{TrueNode{}};
+  auto expression = StrategyNode{AnyOfNode<Context>{child}};
+  render_ = [&] {
+    return ui::render_node(expression, {}, {}, ui::NodeField::Condition, {});
+  };
+
+  EXPECT_FALSE(frame());
+  search("At Least N Of");
+  EXPECT_TRUE(tap(find("At Least N Of")));
+  const auto* group = node_cast<AtLeastNOfNode<Context>>(expression);
+  ASSERT_NE(group, nullptr);
+  ASSERT_EQ(group->conditions().size(), 1U);
+  EXPECT_EQ(group->conditions().front(), child);
+  EXPECT_EQ(group->minimum(), 1U);
+
+  expression = AtLeastNOfNode<Context>{2, {child}};
+  EXPECT_FALSE(frame());
+  EXPECT_TRUE(tap(find(PLUDUX_ICON_ADD " Add Condition")));
+  group = node_cast<AtLeastNOfNode<Context>>(expression);
+  ASSERT_NE(group, nullptr);
+  EXPECT_EQ(group->minimum(), 2U);
+  EXPECT_EQ(group->conditions().size(), 2U);
 }
 
 TEST_F(NodeEditorTest, PortfolioArithmeticCarriesBothOperands)

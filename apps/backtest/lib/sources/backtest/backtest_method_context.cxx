@@ -377,22 +377,35 @@ public:
                            AssetSnapshot snapshot,
                            bool all) const
   {
-    auto matching = EntryCalls{};
-    auto opposing = EntryCalls{};
-    auto triggered = all;
+    return evaluate_at_least_conditions(
+     conditions, snapshot, all ? conditions.size() : 1);
+  }
+
+  bool evaluate_at_least_conditions(const auto& conditions,
+                                    AssetSnapshot snapshot,
+                                    std::size_t minimum) const
+  {
+    auto remaining = conditions.size();
+    if(minimum == 0 || minimum > remaining) {
+      return minimum == 0;
+    }
+    const auto track_calls = signal_calls_ != nullptr;
+    auto passing_calls = EntryCalls{};
+    auto failing_calls = EntryCalls{};
+    auto passing = std::size_t{0};
     for(const auto& method : conditions) {
-      const auto result =
-       evaluate_condition(method, snapshot, signal_calls_ != nullptr);
-      if(result.triggered == all) {
-        append_calls(matching, result.calls);
-      } else {
-        if(!signal_calls_)
-          return !all;
-        triggered = !all;
-        append_calls(opposing, result.calls);
+      const auto result = evaluate_condition(method, snapshot, track_calls);
+      passing += result.triggered;
+      --remaining;
+      if(track_calls) {
+        append_calls(result.triggered ? passing_calls : failing_calls,
+                     result.calls);
+      } else if(passing >= minimum || passing + remaining < minimum) {
+        break;
       }
     }
-    remember_calls(triggered == all ? matching : opposing);
+    const auto triggered = passing >= minimum;
+    remember_calls(triggered ? passing_calls : failing_calls);
     return triggered;
   }
 

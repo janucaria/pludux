@@ -474,7 +474,8 @@ TEST(RequestedOrderComparatorConfigParserTest,
                                 "LOGIC.XOR",
                                 "LOGIC.ALL_OF",
                                 "LOGIC.ANY_OF",
-                                "LOGIC.NONE_OF"}) {
+                                "LOGIC.NONE_OF",
+                                "LOGIC.AT_LEAST_N_OF"}) {
     SCOPED_TRACE(strategy_only);
     EXPECT_THROW(parser.parse_node(json::parse(std::string{"{\"method\":\""} +
                                                strategy_only + "\"}")),
@@ -2904,6 +2905,33 @@ TEST_F(ConfigParserTest, NoneOfRoundTripsNestedItems)
    parse_node_method(
     json::parse(R"({"method":"LOGIC.NONE_OF","params":{"items":false}})")),
    std::invalid_argument);
+}
+
+TEST_F(ConfigParserTest, AtLeastNOfRoundTripsThresholdAndNestedItems)
+{
+  auto config = json::parse(R"({
+    "method": "LOGIC.AT_LEAST_N_OF",
+    "params": {
+      "n": 2,
+      "items": [true, {"method": "LOGIC.NOT", "params": {"condition": false}}]
+    }
+  })");
+  const auto parsed = parse_node_method(config);
+  const auto serialized = serialize_node_method(parsed);
+  EXPECT_EQ(serialized.at("method"), "LOGIC.AT_LEAST_N_OF");
+  EXPECT_EQ(serialized.at("params").at("n"), 2);
+  ASSERT_EQ(serialized.at("params").at("items").size(), 2U);
+  EXPECT_EQ(parse_node_method(serialized), parsed);
+
+  config.at("params").erase("n");
+  EXPECT_EQ(serialize_node_method(parse_node_method(config)).at("params").at("n"),
+            1);
+
+  for(const auto* invalid : {"-1", "1.5", "\"2\"", "true", "4294967296"}) {
+    SCOPED_TRACE(invalid);
+    config.at("params")["n"] = json::parse(invalid);
+    EXPECT_THROW(parse_node_method(config), std::exception);
+  }
 }
 
 TEST_F(ConfigParserTest, ParseAnyConditionMethodIsInvalid)
