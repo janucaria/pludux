@@ -986,6 +986,18 @@ TEST(CallRunnerTest, OnlyQualifyingBooleanBranchesAttachTheCallRow)
      1, {TrueNode{}, CallMatchesNode{"buy"}}}},
     true},
    {AtMostNOfNode<Context>{1, {CallMatchesNode{"buy"}}}, false},
+   {ExactlyNOfNode<Context>{
+     0, {LogicalNotNode<Context>{CallMatchesNode{"buy"}}}},
+    true},
+   {LogicalNotNode<Context>{ExactlyNOfNode<Context>{
+     1, {TrueNode{}, CallMatchesNode{"buy"}}}},
+    true},
+   {LogicalNotNode<Context>{ExactlyNOfNode<Context>{
+     1, {FalseNode{}, LogicalNotNode<Context>{CallMatchesNode{"buy"}}}}},
+    true},
+   {LogicalNotNode<Context>{ExactlyNOfNode<Context>{
+     2, {CallMatchesNode{"buy"}}}},
+    false},
    {LogicalNotNode<Context>{
      StrategyNode{LogicalNotNode<Context>{CallMatchesNode{"buy"}}}},
     true},
@@ -1023,6 +1035,44 @@ TEST(CallRunnerTest, OnlyQualifyingBooleanBranchesAttachTheCallRow)
       EXPECT_TRUE(std::isnan(values->get().at(1)));
     }
   }
+}
+
+TEST(CallRunnerTest, ExactlyNOfPreservesBothKindsOfCallEvidence)
+{
+  using Context = BacktestMethodContext;
+  const auto asset =
+   make_asset("ABC", "1,100,100,100,100,1\n2,102,104,101,104,1\n");
+  const auto market = Market{"Market"};
+  const auto broker = Broker{"Broker"};
+  const auto profile = fixed_quantity_profile();
+  const auto signal = as_method(ExactlyNOfNode<Context>{
+   1, {LogicalNotNode<Context>{CallMatchesNode{"research"}},
+       CallMatchesNode{"buy"}}});
+  auto calls = CallValues{};
+  calls[1].emplace("buy", CallRow{2, "buy", {{"target", 120}}});
+  calls[1].emplace("research", CallRow{3, "research", {{"target", 130}}});
+  auto setup = call_setup_with_values(
+   std::move(calls), call_rule(ValueMethod{10.0}, {}, {}, signal));
+  setup.series_methods.set("buy target", as_method(CallNode{"buy", "target"}));
+  setup.series_methods.set("research target",
+                           as_method(CallNode{"research", "target"}));
+  auto runner = SingleBacktest{asset, market, broker, profile, {setup}, 1'000};
+  auto results = std::vector<SeriesEvaluationResults>(1);
+  auto timeline = BacktestTimeline{};
+
+  runner.run(results, timeline);
+  runner.run(results, timeline);
+
+  ASSERT_TRUE(timeline.open_position(1));
+  const auto decisions = timeline.position_sizing_decisions(0);
+  ASSERT_EQ(decisions.size(), 1U);
+  EXPECT_EQ(decisions.front().call_row, 2U);
+  const auto buy = results[0].results(std::string{"buy target"});
+  const auto research = results[0].results(std::string{"research target"});
+  ASSERT_TRUE(buy);
+  ASSERT_TRUE(research);
+  EXPECT_DOUBLE_EQ(buy->get().at(1), 120);
+  EXPECT_DOUBLE_EQ(research->get().at(1), 130);
 }
 
 TEST(CallPortfolioTest, CustomPriceUsesTheCurrentCallAndEarlierRealAssetData)

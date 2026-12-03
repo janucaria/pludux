@@ -476,7 +476,8 @@ TEST(RequestedOrderComparatorConfigParserTest,
                                 "LOGIC.ANY_OF",
                                 "LOGIC.NONE_OF",
                                 "LOGIC.AT_LEAST_N_OF",
-                                "LOGIC.AT_MOST_N_OF"}) {
+                                "LOGIC.AT_MOST_N_OF",
+                                "LOGIC.EXACTLY_N_OF"}) {
     SCOPED_TRACE(strategy_only);
     EXPECT_THROW(parser.parse_node(json::parse(std::string{"{\"method\":\""} +
                                                strategy_only + "\"}")),
@@ -2910,7 +2911,8 @@ TEST_F(ConfigParserTest, NoneOfRoundTripsNestedItems)
 
 TEST_F(ConfigParserTest, CountedGroupsRoundTripThresholdAndNestedItems)
 {
-  for(const auto* id : {"LOGIC.AT_LEAST_N_OF", "LOGIC.AT_MOST_N_OF"}) {
+  for(const auto* id :
+      {"LOGIC.AT_LEAST_N_OF", "LOGIC.AT_MOST_N_OF", "LOGIC.EXACTLY_N_OF"}) {
     SCOPED_TRACE(id);
     auto config = json::parse(R"({
       "params": {

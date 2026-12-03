@@ -385,9 +385,28 @@ public:
                                     AssetSnapshot snapshot,
                                     std::size_t minimum) const
   {
+    return evaluate_counted_conditions(conditions, snapshot, minimum, false);
+  }
+
+  bool evaluate_exactly_conditions(const auto& conditions,
+                                   AssetSnapshot snapshot,
+                                   std::size_t count) const
+  {
+    return evaluate_counted_conditions(conditions, snapshot, count, true);
+  }
+
+private:
+  bool evaluate_counted_conditions(const auto& conditions,
+                                    AssetSnapshot snapshot,
+                                    std::size_t count,
+                                    bool exact) const
+  {
     auto remaining = conditions.size();
-    if(minimum == 0 || minimum > remaining) {
-      return minimum == 0;
+    if(count > remaining) {
+      return false;
+    }
+    if(!exact && count == 0) {
+      return true;
     }
     const auto track_calls = signal_calls_ != nullptr;
     auto passing_calls = EntryCalls{};
@@ -400,15 +419,21 @@ public:
       if(track_calls) {
         append_calls(result.triggered ? passing_calls : failing_calls,
                      result.calls);
-      } else if(passing >= minimum || passing + remaining < minimum) {
+      } else if(passing + remaining < count ||
+                (exact ? passing > count : passing >= count)) {
         break;
       }
     }
-    const auto triggered = passing >= minimum;
-    remember_calls(triggered ? passing_calls : failing_calls);
+    const auto enough = passing >= count;
+    const auto triggered = enough && (!exact || passing == count);
+    remember_calls(enough ? passing_calls : failing_calls);
+    if(exact && triggered) {
+      remember_calls(failing_calls);
+    }
     return triggered;
   }
 
+public:
   template<typename Operation>
   bool evaluate_binary_condition(Operation op,
                                  const auto& first,

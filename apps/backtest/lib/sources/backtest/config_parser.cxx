@@ -1451,6 +1451,9 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
   register_collection.template operator()<AtMostNOfNode<TContext>,
                                           &AtMostNOfNode<TContext>::maximum>(
    "LOGIC.AT_MOST_N_OF");
+  register_collection.template operator()<ExactlyNOfNode<TContext>,
+                                          &ExactlyNOfNode<TContext>::count>(
+   "LOGIC.EXACTLY_N_OF");
 
   parser.register_node_parser(
    "POSITION.R_MULTIPLE",

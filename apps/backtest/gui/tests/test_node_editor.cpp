@@ -223,6 +223,33 @@ TEST_F(NodeEditorTest, AtMostNOfKeepsThresholdWhenAddingConditions)
   EXPECT_EQ(group->conditions().size(), 2U);
 }
 
+TEST_F(NodeEditorTest, ExactlyNOfKeepsThresholdWhenAddingConditions)
+{
+  using Context = BacktestMethodContext;
+  const auto child = StrategyNode{TrueNode{}};
+  auto expression = StrategyNode{AnyOfNode<Context>{child}};
+  render_ = [&] {
+    return ui::render_node(expression, {}, {}, ui::NodeField::Condition, {});
+  };
+
+  EXPECT_FALSE(frame());
+  search("Exactly N Of");
+  EXPECT_TRUE(tap(find("Exactly N Of")));
+  const auto* group = node_cast<ExactlyNOfNode<Context>>(expression);
+  ASSERT_NE(group, nullptr);
+  ASSERT_EQ(group->conditions().size(), 1U);
+  EXPECT_EQ(group->conditions().front(), child);
+  EXPECT_EQ(group->count(), 1U);
+
+  expression = ExactlyNOfNode<Context>{2, {child}};
+  EXPECT_FALSE(frame());
+  EXPECT_TRUE(tap(find(PLUDUX_ICON_ADD " Add Condition")));
+  group = node_cast<ExactlyNOfNode<Context>>(expression);
+  ASSERT_NE(group, nullptr);
+  EXPECT_EQ(group->count(), 2U);
+  EXPECT_EQ(group->conditions().size(), 2U);
+}
+
 TEST_F(NodeEditorTest, PortfolioArithmeticCarriesBothOperands)
 {
   auto left = ComparatorNode{RequestedOrderPriceNode{}};

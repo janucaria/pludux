@@ -4,6 +4,7 @@ module;
 #include <cmath>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <ranges>
@@ -53,6 +54,7 @@ import :methods.any_of_method;
 import :methods.none_of_method;
 import :methods.at_least_n_of_method;
 import :methods.at_most_n_of_method;
+import :methods.exactly_n_of_method;
 import :methods.crossover_method;
 import :methods.crossunder_method;
 import :methods.logical_method;
@@ -1214,6 +1216,37 @@ auto pludux_tag_invoke(EvaluateSeriesMethod,
   return maximum >= conditions.size() ||
          !evaluate_at_least_n_of(
           conditions, maximum + 1, asset_snapshot, context);
+}
+
+// ExactlyNOf
+template<typename TConditionMethod>
+auto pludux_tag_invoke(EvaluateSeriesMethod,
+                       const ExactlyNOfMethod<TConditionMethod>& method,
+                       AssetSnapshot asset_snapshot,
+                       auto context) noexcept -> double
+{
+  const auto& conditions = method.conditions();
+  const auto count = method.count();
+  if(count > conditions.size()) {
+    return false;
+  }
+  if constexpr(requires {
+                 context.evaluate_exactly_conditions(
+                  conditions, asset_snapshot, count);
+               }) {
+    return context.evaluate_exactly_conditions(conditions, asset_snapshot, count);
+  } else {
+    auto passing = std::uint32_t{0};
+    for(const auto& condition : conditions) {
+      if(evaluate_signal_method(condition, asset_snapshot, context)) {
+        if(passing == count) {
+          return false;
+        }
+        ++passing;
+      }
+    }
+    return passing == count;
+  }
 }
 
 // Crossover

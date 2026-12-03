@@ -230,6 +230,7 @@ Period-like parameters are numeric expressions, commonly unsigned
 | `LOGIC.NONE_OF` | True when zero child conditions are true | Variable-length list, including an empty list |
 | `LOGIC.AT_LEAST_N_OF` | True when at least `n` child conditions are true | Variable-length `items` list, `n` defaults to 1 |
 | `LOGIC.AT_MOST_N_OF` | True when at most `n` child conditions are true | Variable-length `items` list, `n` defaults to 1 |
+| `LOGIC.EXACTLY_N_OF` | True when exactly `n` child conditions are true | Variable-length `items` list, `n` defaults to 1 |
 | `LOGIC.NOT` | Logical negation | One condition |
 | `LOGIC.AND` | Both conditions | Two conditions |
 | `LOGIC.OR` | Either condition | Two conditions |
@@ -243,12 +244,16 @@ target to be strictly above or below the reference, respectively. Each compariso
 returns `false` if an operand or the threshold is non-finite, including during
 indicator warm-up.
 
-For `LOGIC.AT_LEAST_N_OF` and `LOGIC.AT_MOST_N_OF`, `n` is an integer from 0
-through 4,294,967,295. `LOGIC.AT_LEAST_N_OF` always returns `true` when `n` is 0
-and always returns `false` when `n` exceeds the number of items.
+For `LOGIC.AT_LEAST_N_OF`, `LOGIC.AT_MOST_N_OF`, and `LOGIC.EXACTLY_N_OF`, `n`
+is an integer from 0 through 4,294,967,295. `LOGIC.AT_LEAST_N_OF` always returns
+`true` when `n` is 0 and always returns `false` when `n` exceeds the number of
+items.
 `LOGIC.AT_MOST_N_OF` behaves like `LOGIC.NONE_OF` when `n` is 0 and always
 returns `true` when `n` is at least the number of items, including for an empty
 list.
+`LOGIC.EXACTLY_N_OF` behaves like `LOGIC.NONE_OF` when `n` is 0, returning `true`
+for an empty list in that case. It always returns `false` when `n` exceeds the
+number of items.
 
 All conditions are available to Strategy signals. Entry Filters accept the six
 basic numeric comparisons listed first and `LOGIC.AND`, `LOGIC.OR`, `LOGIC.XOR`,

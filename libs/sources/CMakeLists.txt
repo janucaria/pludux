@@ -75,6 +75,7 @@ target_sources(${PROJECT_NAME}
         src/methods/none_of_method.cxx
         src/methods/at_least_n_of_method.cxx
         src/methods/at_most_n_of_method.cxx
+        src/methods/exactly_n_of_method.cxx
         src/methods/comparison_method.cxx
         src/methods/boolean_method.cxx
         src/methods/logical_method.cxx
@@ -135,6 +136,7 @@ target_sources(${PROJECT_NAME}
         src/nodes/none_of_node.cxx
         src/nodes/at_least_n_of_node.cxx
         src/nodes/at_most_n_of_node.cxx
+        src/nodes/exactly_n_of_node.cxx
         src/nodes/comparison_node.cxx
         src/nodes/boolean_node.cxx
         src/nodes/logical_node.cxx

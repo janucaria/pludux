@@ -214,6 +214,7 @@ using StrategyRenderer = RenderNode<SelectOutputNode<StrategyContext>,
                                     NoneOfNode<StrategyContext>,
                                     AtLeastNOfNode<StrategyContext>,
                                     AtMostNOfNode<StrategyContext>,
+                                    ExactlyNOfNode<StrategyContext>,
                                     TrueNode,
                                     FalseNode,
                                     LessThanNode<StrategyContext>,
@@ -427,6 +428,8 @@ auto get_default_series_node(const std::string& series_id)
     return AtLeastNOfNode<StrategyContext>{};
   } else if(series_id == "LOGIC.AT_MOST_N_OF") {
     return AtMostNOfNode<StrategyContext>{};
+  } else if(series_id == "LOGIC.EXACTLY_N_OF") {
+    return ExactlyNOfNode<StrategyContext>{};
   } else if(series_id == "LOGIC.ALWAYS") {
     return TrueNode{};
   } else if(series_id == "LOGIC.NEVER") {
@@ -805,6 +808,8 @@ auto get_series_node_id(const ErasedNode<StrategyContext>& node) -> std::string
     return "LOGIC.AT_LEAST_N_OF";
   } else if(node_cast<AtMostNOfNode<StrategyContext>>(node)) {
     return "LOGIC.AT_MOST_N_OF";
+  } else if(node_cast<ExactlyNOfNode<StrategyContext>>(node)) {
+    return "LOGIC.EXACTLY_N_OF";
   } else if(node_cast<TrueNode>(node)) {
     return "LOGIC.ALWAYS";
   } else if(node_cast<FalseNode>(node)) {
@@ -966,6 +971,8 @@ auto get_series_node_title(const std::string& series_id) -> std::string
     return "At Least N Of";
   } else if(series_id == "LOGIC.AT_MOST_N_OF") {
     return "At Most N Of";
+  } else if(series_id == "LOGIC.EXACTLY_N_OF") {
+    return "Exactly N Of";
   } else if(series_id == "LOGIC.ALWAYS") {
     return "Always";
   } else if(series_id == "LOGIC.NEVER") {
@@ -1206,6 +1213,7 @@ auto get_series_node_category(const std::string& series_id) -> std::string
     {"LOGIC.NONE_OF", "Logic & Comparison"},
     {"LOGIC.AT_LEAST_N_OF", "Logic & Comparison"},
     {"LOGIC.AT_MOST_N_OF", "Logic & Comparison"},
+    {"LOGIC.EXACTLY_N_OF", "Logic & Comparison"},
     {"LOGIC.ALWAYS", "Logic & Comparison"},
     {"LOGIC.NEVER", "Logic & Comparison"},
     {"COMPARISON.LESS_THAN", "Logic & Comparison"},
@@ -1303,6 +1311,7 @@ auto get_series_node_combo_entries() -> const std::vector<ui::ComboEntry>&
      "LOGIC.NONE_OF",
      "LOGIC.AT_LEAST_N_OF",
      "LOGIC.AT_MOST_N_OF",
+     "LOGIC.EXACTLY_N_OF",
      "LOGIC.ALWAYS",
      "LOGIC.NEVER",
      "COMPARISON.LESS_THAN",
@@ -1371,6 +1380,8 @@ auto get_condition_node_id(const ErasedNode<StrategyContext>& node)
     return "LOGIC.AT_LEAST_N_OF";
   } else if(node_cast<AtMostNOfNode<StrategyContext>>(node)) {
     return "LOGIC.AT_MOST_N_OF";
+  } else if(node_cast<ExactlyNOfNode<StrategyContext>>(node)) {
+    return "LOGIC.EXACTLY_N_OF";
   } else if(node_cast<TrueNode>(node)) {
     return "LOGIC.ALWAYS";
   } else if(node_cast<FalseNode>(node)) {
@@ -1424,6 +1435,8 @@ auto get_condition_node_title(const std::string& condition_id) -> std::string
     return "At Least N Of";
   } else if(condition_id == "LOGIC.AT_MOST_N_OF") {
     return "At Most N Of";
+  } else if(condition_id == "LOGIC.EXACTLY_N_OF") {
+    return "Exactly N Of";
   } else if(condition_id == "LOGIC.ALWAYS") {
     return "Always";
   } else if(condition_id == "LOGIC.NEVER") {
@@ -1480,6 +1493,7 @@ auto get_condition_node_category(const std::string& condition_id) -> std::string
     {"LOGIC.NONE_OF", "Logic"},
     {"LOGIC.AT_LEAST_N_OF", "Logic"},
     {"LOGIC.AT_MOST_N_OF", "Logic"},
+    {"LOGIC.EXACTLY_N_OF", "Logic"},
     {"LOGIC.NOT", "Logic"},
     {"LOGIC.AND", "Logic"},
     {"LOGIC.OR", "Logic"},
@@ -1516,6 +1530,7 @@ auto get_condition_node_combo_entries() -> const std::vector<ui::ComboEntry>&
      "LOGIC.NONE_OF",
      "LOGIC.AT_LEAST_N_OF",
      "LOGIC.AT_MOST_N_OF",
+     "LOGIC.EXACTLY_N_OF",
      "LOGIC.NOT",
      "LOGIC.AND",
      "LOGIC.OR",
@@ -1560,6 +1575,8 @@ auto get_default_condition_node(const std::string& condition_id)
     return AtLeastNOfNode<StrategyContext>{};
   } else if(condition_id == "LOGIC.AT_MOST_N_OF") {
     return AtMostNOfNode<StrategyContext>{};
+  } else if(condition_id == "LOGIC.EXACTLY_N_OF") {
+    return ExactlyNOfNode<StrategyContext>{};
   } else if(condition_id == "LOGIC.ALWAYS") {
     return TrueNode{};
   } else if(condition_id == "LOGIC.NEVER") {
@@ -2361,7 +2378,8 @@ private:
              std::same_as<TNode, AnyOfNode<StrategyContext>> ||
              std::same_as<TNode, NoneOfNode<StrategyContext>> ||
              std::same_as<TNode, AtLeastNOfNode<StrategyContext>> ||
-             std::same_as<TNode, AtMostNOfNode<StrategyContext>>
+             std::same_as<TNode, AtMostNOfNode<StrategyContext>> ||
+             std::same_as<TNode, ExactlyNOfNode<StrategyContext>>
   friend auto pludux_tag_invoke(RenderNodeTag, NodeEditor& self, TNode& node)
    -> bool
   {
@@ -2378,6 +2396,13 @@ private:
       ui::field_label("Maximum Passing Conditions");
       if(ui::input_uint32("##maximum_passing_conditions", maximum)) {
         node.maximum(maximum);
+        changed = true;
+      }
+    } else if constexpr(std::same_as<TNode, ExactlyNOfNode<StrategyContext>>) {
+      auto count = node.count();
+      ui::field_label("Required Passing Conditions");
+      if(ui::input_uint32("##required_passing_conditions", count)) {
+        node.count(count);
         changed = true;
       }
     }
