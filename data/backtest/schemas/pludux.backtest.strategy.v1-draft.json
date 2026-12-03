@@ -863,6 +863,53 @@
       "title": "Price In Range",
       "description": "Returns the candle open if it falls within the inclusive bounds, or the first bound touched if the candle reaches the range. If one bound evaluates to NaN, the other is used as a single price level. Returns NaN if the candle misses, both bounds are NaN, or a bound is infinite."
     },
+    "roundPriceToTickMethod": {
+      "allOf": [
+        { "$ref": "#/$defs/baseMethod" },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "MARKET.ROUND_PRICE_DOWN_TO_TICK",
+                "MARKET.ROUND_PRICE_UP_TO_TICK",
+                "MARKET.ROUND_PRICE_TO_NEAREST_TICK"
+              ]
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "price": { "$ref": "#/$defs/seriesAsParameter" }
+              },
+              "required": ["price"]
+            }
+          },
+          "required": ["params"]
+        }
+      ],
+      "title": "Round Price to Tick",
+      "description": "Rounds a price down, up, or to the nearest valid price on the Market tick grid."
+    },
+    "movePriceByTicksMethod": {
+      "allOf": [
+        { "$ref": "#/$defs/baseMethod" },
+        {
+          "properties": {
+            "method": { "const": "MARKET.MOVE_PRICE_BY_TICKS" },
+            "params": {
+              "type": "object",
+              "properties": {
+                "price": { "$ref": "#/$defs/seriesAsParameter" },
+                "ticks": { "$ref": "#/$defs/seriesAsParameter" }
+              },
+              "required": ["price", "ticks"]
+            }
+          },
+          "required": ["params"]
+        }
+      ],
+      "title": "Move Price by Ticks",
+      "description": "Moves a price by a signed whole number of adjacent Market ticks. The ticks expression must evaluate to a whole number."
+    },
     "externFieldMethod": {
       "allOf": [
         { "$ref": "#/$defs/baseMethod" },
@@ -2887,6 +2934,12 @@
         },
         {
           "$ref": "#/$defs/priceInRangeMethod"
+        },
+        {
+          "$ref": "#/$defs/roundPriceToTickMethod"
+        },
+        {
+          "$ref": "#/$defs/movePriceByTicksMethod"
         },
         {
           "$ref": "#/$defs/externFieldMethod"

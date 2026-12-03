@@ -217,6 +217,59 @@ TEST(PriceInRangeTest, FillsCustomEntryAtOpenOrBoundaryAndSkipsMisses)
   }
 }
 
+TEST(PriceTickTest, WrappedOpenAndCloseNeedACustomPriceTouch)
+{
+  auto market = Market{"IDX"};
+  market.base_tick_size(1.0);
+  market.price_tick_bands({{500.0, 5.0}, {200.0, 2.0}});
+  const auto broker = Broker{"Test"};
+  const auto profile =
+   Profile{"Test", PositionSizingNode{FixedQuantityPositionSizing{1.0}}};
+
+  const auto check_price = [&](StrategyNode quote) {
+    auto node_context = NodeToErasedMethodContext{};
+    const auto price = node_to_erased_method<BacktestMethodContext>(
+     PriceTickNode{PriceTickOperation::Move, std::move(quote), ValueNode{1.0}},
+     node_context);
+    for(const auto high : {504.0, 505.0}) {
+      const auto asset = make_single_bar_asset_with_range(500, high, 498, 500);
+      auto runner =
+       SingleBacktest{asset,
+                      market,
+                      broker,
+                      profile,
+                      {},
+                      BacktestRunner::PositionRule{BooleanMethod<true>{},
+                                                   {},
+                                                   BooleanMethod<false>{},
+                                                   1,
+                                                   0,
+                                                   ValueMethod{10.0},
+                                                   {},
+                                                   SignalOrder{price, 0}},
+                      BacktestRunner::PositionRule{},
+                      1000.0};
+      auto results = SeriesEvaluationResults{};
+      auto timeline = BacktestTimeline{};
+      runner.run(results, timeline);
+
+      const auto touched = high == 505.0;
+      const auto& events = timeline.trade_events(0);
+      EXPECT_EQ(
+       timeline.strategy_state(0, 0).strategy_open_position.has_value(),
+       touched);
+      ASSERT_EQ(events.size(), touched ? 1u : 0u);
+      if(touched) {
+        EXPECT_EQ(events.front().type(), TradeEvent::Type::entry);
+        EXPECT_DOUBLE_EQ(events.front().price(), 505.0);
+      }
+    }
+  };
+
+  check_price(OpenNode{});
+  check_price(CloseNode{});
+}
+
 auto run_single_entry(
  PositionSizingNode position_sizing,
  double entry_price = 100.0,

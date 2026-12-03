@@ -81,6 +81,7 @@ export import :position_method;
 export import :position_node;
 export import :call_node;
 export import :price_in_range_node;
+export import :price_tick_node;
 export import :extern_field_node;
 export import :pyramiding_layer_method;
 export import :pyramiding_layer_node;

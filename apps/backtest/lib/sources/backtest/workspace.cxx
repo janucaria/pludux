@@ -626,6 +626,9 @@ public:
 
   void add_market(this Workspace& self, backtest::Market market)
   {
+    if(!market.tick_rules_valid()) {
+      throw std::invalid_argument{"Invalid Market price tick rules"};
+    }
     market.name(
      self.checked_resource_name<backtest::MarketStoreHandle>(market.name()));
     const auto handle_opt = self.store_.add_market(std::move(market));
@@ -655,6 +658,9 @@ public:
     const auto& market = self.get_market_if_present(handle);
     if(!market) {
       return false;
+    }
+    if(!edit_market.tick_rules_valid()) {
+      throw std::invalid_argument{"Invalid Market price tick rules"};
     }
 
     edit_market.name(self.checked_resource_name(edit_market.name(), handle));

@@ -1366,7 +1366,8 @@ private:
                                          self.position_calls(),
                                          nullptr,
                                          self.external_data_.get(),
-                                         &self.retrospective_cache_};
+                                         &self.retrospective_cache_,
+                                         &self.market_};
     auto& touches =
      self.entry_touches_[self.active_strategy_index_.value_or(0)];
     context.use_call_table(self.call_values());
@@ -1421,7 +1422,8 @@ private:
                            self.position_calls(),
                            nullptr,
                            self.external_data_.get(),
-                           &cache},
+                           &cache,
+                           &self.market_},
      *position);
     context.use_call_table(self.call_values());
     context.use_execution_candle(candle);
@@ -1745,7 +1747,9 @@ private:
      self.active_strategy_index_
       ? &self.strategy_states_[*self.active_strategy_index_].call_cache
       : nullptr,
-     self.external_data_.get()};
+     self.external_data_.get(),
+     nullptr,
+     &self.market_};
     context.use_call_table(self.call_values());
     context.use_execution_candle(*self.active_snapshot_);
     if(self.strategy_trade_session_.is_open())

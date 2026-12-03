@@ -251,10 +251,63 @@ private:
       ImGui::InputDouble("##quantity_step", &quantity_step, 0.01, 1.0, "%.8f");
       self.editing_market_ptr_->quantity_step(quantity_step);
     }
+
+    ui::form_section("Price Ticks",
+                     "Strategy tick methods use these increments on the "
+                     "asset's price scale. A size of zero leaves the price "
+                     "unchanged.");
+    auto& market = *self.editing_market_ptr_;
+    auto base = market.base_tick_size();
+    ui::field_label("Base Tick Size");
+    if(ImGui::InputDouble("##base_tick_size", &base, 0.0, 0.0, "%.15g"))
+      market.base_tick_size(base);
+
+    auto bands = market.price_tick_bands();
+    auto changed = false;
+    if(!bands.empty() && ImGui::BeginTable("Price Tick Bands", 3)) {
+      ImGui::TableSetupColumn("Threshold");
+      ImGui::TableSetupColumn("Tick Size");
+      ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+      ImGui::TableHeadersRow();
+      for(std::size_t index = 0; index < bands.size(); ++index) {
+        auto& band = bands[index];
+        ImGui::PushID(static_cast<int>(index));
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::SetNextItemWidth(-1);
+        changed |=
+         ImGui::InputDouble("##threshold", &band.threshold, 0.0, 0.0, "%.15g");
+        ImGui::TableNextColumn();
+        ImGui::SetNextItemWidth(-1);
+        changed |=
+         ImGui::InputDouble("##tick_size", &band.tick_size, 0.0, 0.0, "%.15g");
+        ImGui::TableNextColumn();
+        const auto remove = ImGui::SmallButton("Remove");
+        ImGui::PopID();
+        if(remove) {
+          bands.erase(std::next(bands.begin(), index));
+          changed = true;
+          break;
+        }
+      }
+      ImGui::EndTable();
+    }
+    if(ImGui::Button("Add Price Band")) {
+      bands.emplace_back();
+      changed = true;
+    }
+    if(changed)
+      market.price_tick_bands(std::move(bands));
+    if(!market.tick_rules_valid()) {
+      ImGui::TextWrapped("Use unique, finite thresholds and finite, "
+                         "nonnegative tick sizes.");
+    }
   }
 
   bool submit_market_changes(this auto& self, WindowContext& context)
   {
+    if(!self.editing_market_ptr_->tick_rules_valid())
+      return false;
     if(!context.prepare_resource_name<backtest::MarketStoreHandle>(
         *self.editing_market_ptr_, self.selected_market_handle_opt_)) {
       return false;

@@ -25,6 +25,7 @@ import :equity_node;
 import :extern_field_node;
 import :position_node;
 import :price_in_range_node;
+import :price_tick_node;
 import :pyramiding_layer_node;
 import :requested_order_node;
 import :risk_distance_node;
@@ -864,6 +865,31 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
      return PriceInRangeNode{parser.parse_node(params.at("first")),
                              parser.parse_node(params.at("second"))};
    });
+
+  if constexpr(std::same_as<TContext, BacktestMethodContext>) {
+    for(const auto operation : price_tick_operations) {
+      parser.register_node_parser(
+       price_tick_node_id(operation),
+       [operation](const Parser& parser, const Node& node) -> jsoncons::ojson {
+         const auto* tick = node_cast<PriceTickNode>(node);
+         if(!tick || tick->operation != operation)
+           return jsoncons::ojson::null();
+         auto result = jsoncons::ojson{jsoncons::ojson::object{
+          {"price", parser.serialize_node(tick->price)}}};
+         if(operation == PriceTickOperation::Move)
+           result["ticks"] = parser.serialize_node(tick->ticks);
+         return result;
+       },
+       [operation](typename Parser::Parser parser,
+                   const jsoncons::ojson& params) -> Node {
+         auto node =
+          PriceTickNode{operation, parser.parse_node(params.at("price"))};
+         if(operation == PriceTickOperation::Move)
+           node.ticks = parser.parse_node(params.at("ticks"));
+         return node;
+       });
+    }
+  }
 
   const auto register_parameterless = [&]<typename TNode>(const char* name) {
     parser.register_node_parser(

@@ -1010,6 +1010,16 @@ TEST(StrategyParserTest, LoadsEveryBundledStrategySample)
      }
    })");
   EXPECT_NO_THROW(compiled_schema.validate(operator_document));
+  const auto tick_document = jsoncons::ojson::parse(R"({
+    "version": 1,
+    "series": {
+      "down": {"method":"MARKET.ROUND_PRICE_DOWN_TO_TICK","params":{"price":499}},
+      "up": {"method":"MARKET.ROUND_PRICE_UP_TO_TICK","params":{"price":499}},
+      "nearest": {"method":"MARKET.ROUND_PRICE_TO_NEAREST_TICK","params":{"price":499}},
+      "moved": {"method":"MARKET.MOVE_PRICE_BY_TICKS","params":{"price":"MARKET_DATA.OPEN","ticks":2}}
+    }
+  })");
+  EXPECT_NO_THROW(compiled_schema.validate(tick_document));
   auto sample_count = std::size_t{0};
   for(const auto& entry :
       std::filesystem::directory_iterator{sample_directory}) {

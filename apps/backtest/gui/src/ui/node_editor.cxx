@@ -149,6 +149,7 @@ using StrategyRenderer = RenderNode<SelectOutputNode<StrategyContext>,
                                     DataNode,
                                     backtest::ExternFieldNode,
                                     backtest::PriceInRangeNode,
+                                    backtest::PriceTickNode,
                                     EquityNode,
                                     EquityPercentNode,
                                     DrawdownNode,
@@ -336,6 +337,14 @@ auto make_offset_comparison_node(std::string_view id,
 auto get_default_series_node(const std::string& series_id)
  -> ErasedNode<StrategyContext>
 {
+  for(const auto operation : backtest::price_tick_operations) {
+    if(series_id == backtest::price_tick_node_id(operation)) {
+      auto node = backtest::PriceTickNode{operation, CloseNode{}};
+      if(operation == backtest::PriceTickOperation::Move)
+        node.ticks = ValueNode{1.0};
+      return node;
+    }
+  }
   if(series_id == "MARKET_DATA.OPEN") {
     return OpenNode{};
   } else if(series_id == "MARKET_DATA.CLOSE") {
@@ -655,6 +664,8 @@ auto get_series_node_id(const ErasedNode<StrategyContext>& node) -> std::string
     return "MARKET_DATA.FIELD";
   } else if(node_cast<backtest::ExternFieldNode>(node)) {
     return "EXTERN.FIELD";
+  } else if(const auto* tick = node_cast<backtest::PriceTickNode>(node)) {
+    return backtest::price_tick_node_id(tick->operation);
   } else if(node_cast<backtest::PriceInRangeNode>(node)) {
     return "MARKET_DATA.PRICE_IN_RANGE";
   } else if(node_cast<EquityNode>(node)) {
@@ -816,6 +827,10 @@ auto get_series_node_id(const ErasedNode<StrategyContext>& node) -> std::string
 
 auto get_series_node_title(const std::string& series_id) -> std::string
 {
+  for(const auto operation : backtest::price_tick_operations) {
+    if(series_id == backtest::price_tick_node_id(operation))
+      return backtest::price_tick_node_title(operation);
+  }
   if(series_id == "REQUESTED_ORDER.PRICE") {
     return "Requested Order Price";
   } else if(series_id == "REQUESTED_ORDER.DIRECTION") {
@@ -1295,6 +1310,14 @@ auto get_series_node_combo_entries() -> const std::vector<ui::ComboEntry>&
        ui::ComboEntry{.id = id,
                       .title = get_series_node_title(id),
                       .category = get_series_node_category(id)});
+      if(id == "MARKET_DATA.PRICE_IN_RANGE") {
+        for(const auto operation : backtest::price_tick_operations) {
+          result.push_back(
+           ui::ComboEntry{.id = backtest::price_tick_node_id(operation),
+                          .title = backtest::price_tick_node_title(operation),
+                          .category = "Price & Volume"});
+        }
+      }
     }
     return result;
   }();
@@ -2690,6 +2713,16 @@ private:
                           node.source(),
 
                           [&](auto child) { node.source(std::move(child)); });
+    return changed;
+  }
+
+  friend auto pludux_tag_invoke(RenderNodeTag,
+                                NodeEditor& self,
+                                backtest::PriceTickNode& node) -> bool
+  {
+    auto changed = self.field("Price", node.price, NodeField::Series);
+    if(node.operation == backtest::PriceTickOperation::Move)
+      changed |= self.field("Ticks", node.ticks, NodeField::Series);
     return changed;
   }
 

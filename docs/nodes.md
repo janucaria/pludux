@@ -34,6 +34,7 @@ are defined by the parser; the GUI may seed a more useful initial expression.
 | Family | Strategy | Comparator | Entry Filter |
 | --- | --- | --- | --- |
 | Market data, lookback, scalar arithmetic | Yes | Yes | No |
+| Market tick prices | Yes | No | No |
 | External Asset fields | Yes | No | No |
 | Call signals and row values | Yes | No | No |
 | Constant | Yes | Yes | Yes |
@@ -60,6 +61,10 @@ the execution contract.
 | `MARKET_DATA.VOLUME` | Current visible volume | Strategy, comparator |
 | `MARKET_DATA.FIELD` | Named imported numeric field; required `field` string | Strategy, comparator |
 | `MARKET_DATA.PRICE_IN_RANGE` | First price the visible candle reaches in the inclusive range between `first` and `second` | Strategy |
+| `MARKET.ROUND_PRICE_DOWN_TO_TICK` | Greatest valid price at or below `price` | Strategy |
+| `MARKET.ROUND_PRICE_UP_TO_TICK` | Smallest valid price at or above `price` | Strategy |
+| `MARKET.ROUND_PRICE_TO_NEAREST_TICK` | Closest valid price to `price`. Ties round up. | Strategy |
+| `MARKET.MOVE_PRICE_BY_TICKS` | Moves `price` by a signed whole number of `ticks`. Positive values move up and negative values move down. | Strategy |
 | `EXTERN.FIELD` | Field from an Asset bound by the System. Requires `reference` and `field` strings. | Strategy |
 | `PORTFOLIO.EQUITY` | Current Portfolio equity | Strategy, Entry Filter |
 | `PORTFOLIO.EQUITY_PERCENT` | Equity relative to initial capital, percent | Strategy, Entry Filter |
@@ -88,6 +93,25 @@ either boundary. Otherwise, it returns the boundary closest to the open if the
 candle reaches it. If one bound evaluates to `NaN`, the other bound supplies
 a single price level. It returns `NaN` if the candle never reaches the range
 or single price, both bounds evaluate to `NaN`, or a bound is infinite.
+[Signal prices and Asset Lookback](execution.md#signal-prices-and-asset-lookback)
+
+### Market tick prices
+
+These methods use the Portfolio's [Market tick grid](risk-market-broker.md#market-tick-grid)
+for actual and hypothetical trades. At an off-grid starting price, the first
+valid price in the requested direction counts as one tick. With IDX-style
+bands, moving up one tick from Rp498 gives Rp500. Moving down one tick from
+Rp500 gives Rp498. Rounding Rp499 down gives Rp498 and rounding up gives Rp500.
+
+Zero ticks leave the price unchanged. A method starting in a zero-size band
+also returns the input price. If a move would enter a zero-size band, it stops
+at the last reachable price. Directional rounding returns `NaN` when it cannot
+reach a valid price before a zero-size band.
+
+When one of these methods wraps **Open** or **Close** in a Price expression,
+the result is a custom price. For example, if the candle opens at Rp500,
+moving **Open** up one tick sets a custom price of Rp505 that the candle must
+reach under the existing fill rules.
 [Signal prices and Asset Lookback](execution.md#signal-prices-and-asset-lookback)
 
 ## External Asset fields

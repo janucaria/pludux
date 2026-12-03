@@ -19,6 +19,7 @@ export module pludux.backtest:backtest_method_context;
 import pludux;
 import :calls;
 import :external_asset_data;
+import :market;
 
 export namespace pludux::backtest {
 
@@ -166,16 +167,16 @@ public:
              std::same_as<Node, FrozenUnitQuantityNode>);
   }
 
-  BacktestMethodContext(
-   const StrategyMethodRegistry& series_methods,
-   SeriesEvaluationResults& series_evaluation_results,
-   std::size_t current_index,
-   const BacktestAccountState& account_state,
-   std::size_t pyramiding_layer,
-   const EntryCalls* calls = nullptr,
-   SeriesEvaluationResults* call_cache = nullptr,
-   const ExternalAssetData* external_data = nullptr,
-   SeriesEvaluationResults* retrospective_cache = nullptr) noexcept
+  BacktestMethodContext(const StrategyMethodRegistry& series_methods,
+                        SeriesEvaluationResults& series_evaluation_results,
+                        std::size_t current_index,
+                        const BacktestAccountState& account_state,
+                        std::size_t pyramiding_layer,
+                        const EntryCalls* calls = nullptr,
+                        SeriesEvaluationResults* call_cache = nullptr,
+                        const ExternalAssetData* external_data = nullptr,
+                        SeriesEvaluationResults* retrospective_cache = nullptr,
+                        const Market* market = nullptr) noexcept
   : series_methods_{series_methods}
   , series_evaluation_results_{series_evaluation_results}
   , current_index_{current_index}
@@ -186,7 +187,14 @@ public:
   , call_cache_{call_cache}
   , external_data_{external_data}
   , retrospective_cache_{retrospective_cache}
+  , market_{market}
   {
+  }
+
+  auto market() const noexcept -> const Market&
+  {
+    static const auto default_market = Market{};
+    return market_ ? *market_ : default_market;
   }
 
   auto call_series_method(this const BacktestMethodContext& self,
@@ -585,6 +593,7 @@ private:
   SeriesEvaluationResults* call_cache_;
   const ExternalAssetData* external_data_;
   SeriesEvaluationResults* retrospective_cache_;
+  const Market* market_;
   SeriesEvaluationResults* entry_cache_ = nullptr;
   double position_initial_entry_price_{
    std::numeric_limits<double>::quiet_NaN()};

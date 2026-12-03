@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <jsoncons/json.hpp>
 
+#include <cmath>
 #include <limits>
 #include <sstream>
 #include <stdexcept>
@@ -12,6 +13,145 @@ import pludux.backtest.workspace_io;
 
 using namespace pludux;
 using namespace pludux::backtest;
+
+TEST(MarketTickTest, MovesBetweenAdjacentIdxPrices)
+{
+  auto market = Market{"IDX"};
+  market.base_tick_size(1.0);
+  market.price_tick_bands(
+   {{200.0, 2.0}, {500.0, 5.0}, {2'000.0, 10.0}, {5'000.0, 25.0}});
+
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(200.0, -1.0), 199.0);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(500.0, -1.0), 498.0);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(2'000.0, -1.0), 1'995.0);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(5'000.0, -1.0), 4'990.0);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(498.0, 1.0), 500.0);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(498.0, 2.0), 505.0);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(505.0, -3.0), 496.0);
+
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(499.0, 0.0), 499.0);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(499.0, 1.0), 500.0);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(499.0, -1.0), 498.0);
+  EXPECT_DOUBLE_EQ(market.round_price_down_to_tick(499.0), 498.0);
+  EXPECT_DOUBLE_EQ(market.round_price_up_to_tick(499.0), 500.0);
+  EXPECT_DOUBLE_EQ(market.round_price_to_nearest_tick(499.0), 500.0);
+}
+
+TEST(MarketTickTest, UsesBandOrderIndependentlyOfInputAndAcceptsDecreasingSizes)
+{
+  auto market = Market{"Fractional"};
+  market.base_tick_size(0.05);
+  const auto bands = std::vector<PriceTickBand>{{1.03, 0.01}, {0.0, 0.05}};
+  market.price_tick_bands(bands);
+  EXPECT_TRUE(market.tick_rules_valid());
+  EXPECT_EQ(market.price_tick_bands(), bands);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(1.0, 1.0), 1.03);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(1.03, -1.0), 1.0);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(1.03, 1.0), 1.04);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(0.0, -1.0), -0.05);
+
+  auto reordered = market;
+  reordered.price_tick_bands({bands.back(), bands.front()});
+  EXPECT_TRUE(market.equivalent_rules(reordered));
+  reordered.base_tick_size(0.02);
+  EXPECT_FALSE(market.equivalent_rules(reordered));
+}
+
+TEST(MarketTickTest, RoundsToGridMultiplesEvenWhenAThresholdIsOffGrid)
+{
+  auto market = Market{};
+  market.base_tick_size(0.1);
+  market.price_tick_bands({{1.03, 0.05}, {1.04, 0.05}});
+  EXPECT_DOUBLE_EQ(market.round_price_up_to_tick(1.03), 1.05);
+  EXPECT_DOUBLE_EQ(market.round_price_down_to_tick(1.03), 1.0);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(1.0, 1.0), 1.05);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(1.05, -1.0), 1.0);
+  EXPECT_DOUBLE_EQ(market.round_price_down_to_tick(0.3), 0.3);
+  EXPECT_DOUBLE_EQ(market.round_price_up_to_tick(0.3), 0.3);
+  EXPECT_DOUBLE_EQ(market.round_price_to_nearest_tick(0.15), 0.2);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(0.3, 1.0), 0.4);
+}
+
+TEST(MarketTickTest, ZeroSizeBandsLeavePricesUnchangedAndStopMovement)
+{
+  auto market = Market{};
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(0.5, 4.0), 0.5);
+  EXPECT_DOUBLE_EQ(market.round_price_down_to_tick(0.5), 0.5);
+  market.price_tick_bands({{1.0, 0.05}, {1.2, 0.0}, {1.3, 0.05}});
+
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(1.10, -3.0), 1.0);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(1.10, 10.0), 1.15);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(1.3, -10.0), 1.3);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(1.21, -3.0), 1.21);
+  EXPECT_DOUBLE_EQ(market.move_price_by_ticks(1.2, 3.0), 1.2);
+  EXPECT_DOUBLE_EQ(market.round_price_up_to_tick(1.21), 1.21);
+  EXPECT_TRUE(std::isnan(market.round_price_up_to_tick(1.17)));
+  EXPECT_DOUBLE_EQ(market.round_price_to_nearest_tick(1.17), 1.15);
+
+  market.price_tick_bands({{1.31, 0.05}});
+  EXPECT_TRUE(std::isnan(market.round_price_down_to_tick(1.32)));
+  EXPECT_DOUBLE_EQ(market.round_price_to_nearest_tick(1.32), 1.35);
+}
+
+TEST(MarketTickTest, RejectsInvalidRulesAndTickCounts)
+{
+  auto market = Market{};
+  EXPECT_TRUE(std::isnan(market.move_price_by_ticks(1.0, 0.5)));
+  EXPECT_TRUE(std::isnan(
+   market.move_price_by_ticks(1.0, std::numeric_limits<double>::infinity())));
+  EXPECT_TRUE(std::isnan(
+   market.round_price_up_to_tick(std::numeric_limits<double>::quiet_NaN())));
+
+  market.base_tick_size(-1.0);
+  EXPECT_FALSE(market.tick_rules_valid());
+  market.base_tick_size(0.0);
+  market.price_tick_bands({{0.0, 1.0}, {5.0, 1.0}, {0.0, 2.0}});
+  EXPECT_FALSE(market.tick_rules_valid());
+  EXPECT_TRUE(std::isnan(market.move_price_by_ticks(1.0, 1.0)));
+  market.price_tick_bands({{std::numeric_limits<double>::infinity(), 1.0}});
+  EXPECT_FALSE(market.tick_rules_valid());
+  market.price_tick_bands({{0.0, std::numeric_limits<double>::quiet_NaN()}});
+  EXPECT_FALSE(market.tick_rules_valid());
+}
+
+TEST(WorkspaceTest, RejectsInvalidTickRulesWhenCommittingMarkets)
+{
+  auto workspace = Workspace{};
+  const auto market = Market{"IDX"};
+  auto invalid = market;
+  invalid.price_tick_bands({{200.0, 2.0}, {200.0, 5.0}});
+
+  EXPECT_THROW(workspace.add_market(invalid), std::invalid_argument);
+  EXPECT_TRUE(workspace.get_market_handles().empty());
+
+  workspace.add_market(market);
+  const auto handle = workspace.get_market_handles().front();
+  EXPECT_THROW(workspace.update_market(handle, invalid), std::invalid_argument);
+  EXPECT_EQ(workspace.get_market(handle), market);
+}
+
+TEST(WorkspaceTest, PreservesPriceTickBandsAndTheirInputOrderOnReload)
+{
+  auto workspace = Workspace{};
+  auto market = Market{"Fractional ticks"};
+  market.base_tick_size(0.00001);
+  const auto bands =
+   std::vector<PriceTickBand>{{1.03, 0.01}, {0.0, 0.0}, {0.5, 0.005}};
+  market.price_tick_bands(bands);
+  workspace.add_market(market);
+  ASSERT_EQ(workspace.get_market_handles().size(), 1u);
+  const auto handle = workspace.get_market_handles().front();
+
+  auto stream = std::stringstream{};
+  save_workspace_json(stream, workspace);
+  const auto loaded = load_workspace_json(stream);
+  const auto* restored = loaded.workspace.get_market_if_present(handle);
+  ASSERT_NE(restored, nullptr);
+  EXPECT_EQ(*restored, market);
+  EXPECT_DOUBLE_EQ(restored->base_tick_size(), 0.00001);
+  EXPECT_EQ(restored->price_tick_bands(), bands);
+  EXPECT_DOUBLE_EQ(restored->move_price_by_ticks(0.0, 3.0), 0.0);
+}
 
 TEST(WorkspaceTest, RequiresUniqueNamesWithinEachResourceType)
 {

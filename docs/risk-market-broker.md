@@ -53,6 +53,33 @@ paths search for a fitting quantity and floor it to the step. If the resulting
 quantity is zero, below minimum, or violates the constraint, the order is
 rejected rather than rounded upward.
 
+## Market tick grid
+
+Set a **Base Tick Size** for prices below the first band, then add a **Threshold**
+and **Tick Size** for each band. Each threshold is inclusive. A band applies up
+to the next higher threshold. You can enter bands in any order. Thresholds must
+be finite and unique, and tick sizes must be finite and nonnegative. Both can
+be fractional or zero.
+
+This IDX-style table gives the grid `Rp496 → Rp498 → Rp500 → Rp505` around Rp500.
+
+| From price | Tick size |
+| --- | ---: |
+| Base | Rp1 |
+| Rp200 | Rp2 |
+| Rp500 | Rp5 |
+| Rp2,000 | Rp10 |
+| Rp5,000 | Rp25 |
+
+In a positive-size band, a valid price is a multiple of the tick size in the
+band where it lands. A zero size means tick rounding and movement from prices
+in that range leave the price unchanged. The default base is zero with no bands.
+
+The grid applies when a Strategy uses a tick-price method. The methods operate
+on the Strategy's input price scale, including split-adjusted data. Imported
+candles and ordinary fill behavior remain unchanged.
+[Market tick-price methods](nodes.md#market-tick-prices)
+
 ## Broker fees
 
 A Broker contains ordered fee rules, and all applicable rules are summed.

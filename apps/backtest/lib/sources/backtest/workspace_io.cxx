@@ -833,11 +833,23 @@ struct json_traits<Json, pludux::backtest::Market> {
   {
     try {
       const auto defaults = value_type{};
-      return result_type{value_type{
+      auto market = value_type{
        value_or<std::string>(json, "name", defaults.name()),
        value_or<double>(
         json, "minOrderQuantity", defaults.min_order_quantity()),
-       value_or<double>(json, "quantityStep", defaults.quantity_step())}};
+       value_or<double>(json, "quantityStep", defaults.quantity_step())};
+      market.base_tick_size(value_or<double>(json, "baseTickSize", 0.0));
+      if(json.contains("priceTickBands")) {
+        auto bands = std::vector<pludux::backtest::PriceTickBand>{};
+        for(const auto& band : json.at("priceTickBands").array_range()) {
+          bands.push_back({strict_as<double>(band.at("threshold")),
+                           strict_as<double>(band.at("tickSize"))});
+        }
+        market.price_tick_bands(std::move(bands));
+      }
+      if(!market.tick_rules_valid())
+        return conversion_failed<value_type>();
+      return result_type{std::move(market)};
     } catch(...) {
       return conversion_failed<value_type>();
     }
@@ -851,6 +863,18 @@ struct json_traits<Json, pludux::backtest::Market> {
     json["name"] = market.name();
     json["minOrderQuantity"] = market.min_order_quantity();
     json["quantityStep"] = market.quantity_step();
+    if(market.base_tick_size() != 0.0)
+      json["baseTickSize"] = market.base_tick_size();
+    if(!market.price_tick_bands().empty()) {
+      auto bands = typename Json::array();
+      for(const auto& band : market.price_tick_bands()) {
+        auto row = Json{};
+        row["threshold"] = band.threshold;
+        row["tickSize"] = band.tick_size;
+        bands.push_back(std::move(row));
+      }
+      json["priceTickBands"] = std::move(bands);
+    }
     return json;
   }
 };
