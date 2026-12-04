@@ -32,11 +32,11 @@ shifts only the Signal's Asset data and indicators. A value of 0 reads the
 execution candle, and 1 reads the Asset's previous real candle. Calls,
 position state, and account state use the current decision context.
 
-With **Open** and Asset Lookback 0, the Signal can use the current open and
-matching Call Records. Unfinished fields such as the current high, low, close,
-and volume return missing values. Use Asset Lookback 1 to read the previous
-completed candle at the open. A timestamp where only another Asset has a
-candle does not count toward the lookback.
+A timestamp where only another Asset has a candle does not count toward the
+lookback. With **Open** and Asset Lookback 0, the Signal can read the execution
+candle's completed data, including its high, low, close, and volume. Using
+fields that become known after the open introduces look-ahead bias. Use Asset
+Lookback 1 for Signals that need the previous completed candle at the open.
 
 **Price** uses the standard Strategy method editor. The **Open** and **Close**
 methods used directly fill at the corresponding event of the execution candle.

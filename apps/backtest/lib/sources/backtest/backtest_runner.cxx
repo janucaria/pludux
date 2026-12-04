@@ -773,7 +773,7 @@ public:
        self.with_open_position_context(context, *position);
       if(rule.pyramiding_order().at_open() && !self.pyramiding_is_paused() &&
          self.pyramiding_signal_triggered(
-          rule, asset_snapshot, position_context, true)) {
+          rule, asset_snapshot, position_context)) {
         self.execute_pyramiding_action(
          asset_snapshot.open(), decision_snapshot, context);
       } else {
@@ -1237,21 +1237,11 @@ private:
            });
   }
 
-  static auto signal_market_view(const AssetSnapshot& candle,
-                                 const PositionRule::SignalOrder& order,
-                                 bool at_open) noexcept -> AssetSnapshot
-  {
-    if(at_open && order.asset_lookback == 0)
-      return candle.at_open();
-    return candle[order.asset_lookback];
-  }
-
   auto signal_cache(this BacktestRunner& self,
-                    const AssetSnapshot& market,
                     SeriesEvaluationResults& scratch)
    -> SeriesEvaluationResults&
   {
-    if(!market.open_only() && self.active_strategy_index_) {
+    if(self.active_strategy_index_) {
       auto& state = self.strategy_states_[*self.active_strategy_index_];
       if(state.asset_only_signals)
         return state.asset_signal_cache;
@@ -1263,24 +1253,22 @@ private:
                             const StrategyMethod& method,
                             const PositionRule::SignalOrder& order,
                             const AssetSnapshot& candle,
-                            BacktestMethodContext context,
-                            bool at_open = false) -> bool
+                            BacktestMethodContext context) -> bool
   {
     auto scratch = SeriesEvaluationResults{};
-    const auto market = signal_market_view(candle, order, at_open);
-    context.use_signal_view(market, self.signal_cache(market, scratch));
+    const auto market = candle[order.asset_lookback];
+    context.use_signal_view(market, self.signal_cache(scratch));
     return evaluate_signal_method(method, market, context);
   }
 
   auto evaluate_entry_signal(this BacktestRunner& self,
                              const PositionRule& rule,
                              const AssetSnapshot& candle,
-                             BacktestMethodContext context,
-                             bool at_open = false) -> EntrySignal
+                             BacktestMethodContext context) -> EntrySignal
   {
     auto scratch = SeriesEvaluationResults{};
-    const auto market = signal_market_view(candle, rule.entry_order(), at_open);
-    auto& cache = self.signal_cache(market, scratch);
+    const auto market = candle[rule.entry_order().asset_lookback];
+    auto& cache = self.signal_cache(scratch);
     context.use_entry_fields(cache);
     context.use_signal_view(market, cache);
     return context.entry_signal(rule.entry_method(), market);
@@ -1310,7 +1298,7 @@ private:
     const auto& order = rule.entry_order();
     if(!(at_open ? order.at_open() : order.at_close()))
       return {};
-    return self.evaluate_entry_signal(rule, candle, context, at_open);
+    return self.evaluate_entry_signal(rule, candle, context);
   }
 
   static auto usable_trade_price(double price) noexcept -> bool
@@ -1786,14 +1774,12 @@ private:
   auto pyramiding_signal_triggered(this BacktestRunner& self,
                                    const PositionRule& rule,
                                    const AssetSnapshot& snapshot,
-                                   BacktestMethodContext context,
-                                   bool at_open = false) -> bool
+                                   BacktestMethodContext context) -> bool
   {
     const auto signal = self.evaluate_rule_signal(rule.pyramiding_signal(),
                                                   rule.pyramiding_order(),
                                                   snapshot,
-                                                  context,
-                                                  at_open);
+                                                  context);
     if(rule.pyramiding_retrigger() == PyramidingRetrigger::EveryEvaluation) {
       return signal;
     }
@@ -2804,8 +2790,7 @@ private:
          self.evaluate_rule_signal(exit.signal_method(),
                                    exit.order(),
                                    *self.active_snapshot_,
-                                   context,
-                                   true)) {
+                                   context)) {
         indices.push_back(i);
       }
     }

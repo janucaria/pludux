@@ -122,10 +122,6 @@ TEST(PriceInRangeTest, SelectsOpenOrFirstReachableBoundary)
   EXPECT_TRUE(std::isnan(evaluate(missing, missing, candle)));
   EXPECT_TRUE(
    std::isnan(evaluate(95, std::numeric_limits<double>::infinity(), candle)));
-  EXPECT_DOUBLE_EQ(evaluate(90, 110, candle.at_open()), 100);
-  EXPECT_DOUBLE_EQ(evaluate(missing, 100, candle.at_open()), 100);
-  EXPECT_TRUE(std::isnan(evaluate(missing, 105, candle.at_open())));
-  EXPECT_TRUE(std::isnan(evaluate(105, 115, candle.at_open())));
 }
 
 auto make_position_rule(

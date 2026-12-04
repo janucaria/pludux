@@ -344,8 +344,7 @@ public:
      (touch_view_ || retrospective_cache_) && snapshot.index() == current_index_
       ? snapshot[1]
       : snapshot;
-    return external_data_ && visible_snapshot.size() != 0 &&
-             (!visible_snapshot.open_only() || field == "OPEN")
+    return external_data_ && visible_snapshot.size() != 0
             ? external_data_->value(
                reference, field, visible_snapshot.datetime())
             : std::numeric_limits<double>::quiet_NaN();

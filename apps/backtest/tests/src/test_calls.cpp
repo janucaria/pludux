@@ -693,7 +693,7 @@ TEST(CallPortfolioTest, LinkedCallEntersOnlyAfterTheAssetJoinsTheWatchlist)
   EXPECT_TRUE(timeline.open_position(2));
 }
 
-TEST(CallRunnerTest, ZeroLookbackNeverReadsTheCurrentCloseAtTheOpen)
+TEST(CallRunnerTest, OpenWithZeroLookbackUsesExecutionCandleClose)
 {
   const auto asset = make_asset("ABC", "1,90,92,89,91,1\n2,100,102,99,101,1\n");
   const auto market = Market{"Market"};
@@ -702,12 +702,12 @@ TEST(CallRunnerTest, ZeroLookbackNeverReadsTheCurrentCloseAtTheOpen)
   auto setup = call_setup(
    {{1, CallRow{.row = 2}}, {2, CallRow{.row = 3}}},
    call_rule(
-    CloseMethod{},
+    ValueMethod{10.0},
     {},
     {},
     as_method(LogicalAndNode<BacktestMethodContext>{
      CallMatchesNode{"buy"},
-     GreaterThanNode<BacktestMethodContext>{CloseNode{}, ValueNode{0}}})));
+     GreaterThanNode<BacktestMethodContext>{CloseNode{}, ValueNode{100.5}}})));
   auto runner = SingleBacktest{asset, market, broker, profile, {setup}, 1000};
   auto results = std::vector<SeriesEvaluationResults>(1);
   auto timeline = BacktestTimeline{};
@@ -715,8 +715,8 @@ TEST(CallRunnerTest, ZeroLookbackNeverReadsTheCurrentCloseAtTheOpen)
   runner.run(results, timeline);
   EXPECT_FALSE(timeline.open_position(0));
   EXPECT_TRUE(timeline.position_sizing_decisions(0).empty());
-  EXPECT_FALSE(timeline.open_position(1));
-  EXPECT_TRUE(timeline.position_sizing_decisions(1).empty());
+  ASSERT_TRUE(timeline.open_position(1));
+  EXPECT_DOUBLE_EQ(timeline.open_position(1)->entry_price(), 100);
 }
 
 TEST(CallRunnerTest, ExternalFieldReadsOnlyThePrecedingCandleAtCallOpen)

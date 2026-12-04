@@ -17,9 +17,9 @@ are defined by the parser; the GUI may seed a more useful initial expression.
   Portfolio currency. Percentage nodes use percentage points.
 - Nodes see state from the current execution phase. Open and intrabar
   comparators read the preceding completed candle. `REQUESTED_ORDER.PRICE`
-  gives the executable fill price. For a custom Price, a Signal with Asset
-  Lookback 0 can use the execution Asset's completed candle when modeling an
-  earlier touch. This applies to signal entries, signal exits, and pyramiding.
+  gives the executable fill price. An entry, exit, or pyramiding Signal with
+  Asset Lookback 0 can read the execution candle's completed data, including
+  when the fill is at the open or an intrabar touch.
   [Signal prices and Asset Lookback](execution.md#signal-prices-and-asset-lookback)
 - Indicators and lookbacks need history. Before sufficient history exists they
   can produce a non-finite value. Arithmetic generally propagates non-finite
