@@ -1,10 +1,9 @@
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <memory>
-#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -21,26 +20,26 @@ public:
   {
   }
 
-  void render_plot_line(const std::vector<double>& data, std::uint32_t)
+  void render_plot_line(const pludux::backtest::PlotSeries& data, std::uint32_t) const
   {
-    *rendered_values_ = data;
+    capture(data);
   }
 
-  void render_plot_histogram(const std::vector<double>& data, std::uint32_t)
+  void render_plot_histogram(const pludux::backtest::PlotSeries& data,
+                             std::uint32_t) const
   {
-    *rendered_values_ = data;
+    capture(data);
   }
 
-  void render_plot_momentum_histogram(const std::vector<double>& data,
-                                      const std::vector<std::uint32_t>&)
+  void render_plot_momentum_histogram(const pludux::backtest::PlotSeries& data,
+                                      const std::vector<std::uint32_t>&) const
   {
-    *rendered_values_ = data;
+    capture(data);
   }
 
-  auto series_results(const std::string&) const
-   -> std::optional<std::reference_wrapper<const std::vector<double>>>
+  auto series_results(const std::string&) const -> pludux::backtest::PlotSeries
   {
-    return std::nullopt;
+    return pludux::backtest::PlotSeries{samples_};
   }
 
   auto results_size() const -> std::size_t
@@ -49,7 +48,17 @@ public:
   }
 
 private:
+  void capture(const pludux::backtest::PlotSeries& data) const
+  {
+    const auto size = results_size();
+    rendered_values_->resize(size);
+    for(auto index = std::size_t{}; index < size; ++index) {
+      (*rendered_values_)[index] = data.value_at(index);
+    }
+  }
+
   std::shared_ptr<std::vector<double>> rendered_values_;
+  std::vector<double> samples_{2.0, 4.0};
 };
 
 } // namespace
@@ -75,6 +84,24 @@ TEST(ErasedPlotSourceMethodTest, UsesConcreteContextType)
   const auto source =
    ErasedPlotSourceMethod<ConcretePlotContext>{ConstantPlotSourceMethod{7.0}};
 
-  EXPECT_EQ(source(ConcretePlotContext{rendered_values}),
-            (std::vector<double>{7.0, 7.0, 7.0}));
+  const auto context = ConcretePlotContext{rendered_values};
+  context.render_plot_line(source(context), 0);
+  EXPECT_EQ(*rendered_values, (std::vector<double>{7.0, 7.0, 7.0}));
+}
+
+TEST(ErasedPlotSourceMethodTest, BorrowsSamplesForTheChartBarCount)
+{
+  using namespace pludux::backtest;
+
+  auto rendered_values = std::make_shared<std::vector<double>>();
+  const auto source =
+   ErasedPlotSourceMethod<ConcretePlotContext>{SeriesPlotSourceMethod{"values"}};
+
+  const auto context = ConcretePlotContext{rendered_values};
+  context.render_plot_line(source(context), 0);
+
+  ASSERT_EQ(rendered_values->size(), 3U);
+  EXPECT_DOUBLE_EQ(rendered_values->at(0), 2.0);
+  EXPECT_DOUBLE_EQ(rendered_values->at(1), 4.0);
+  EXPECT_TRUE(std::isnan(rendered_values->at(2)));
 }

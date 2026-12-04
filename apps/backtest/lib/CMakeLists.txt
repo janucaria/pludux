@@ -26,6 +26,7 @@ target_sources(${PROJECT_NAME}
     sources/backtest/execution_model.cxx
     sources/backtest/intrabar_path.cxx
     sources/backtest/plots/plot_method_contextable.cxx
+    sources/backtest/plots/plot_series.cxx
     sources/backtest/plots/erased_plot_method_context.cxx
     sources/backtest/plots/source/erased_plot_source_method.cxx
     sources/backtest/plots/source/constant_plot_source_method.cxx

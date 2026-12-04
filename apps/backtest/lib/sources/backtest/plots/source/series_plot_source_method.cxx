@@ -2,10 +2,10 @@ module;
 
 #include <string>
 #include <utility>
-#include <vector>
 
 export module pludux.backtest:plots.series_plot_source_method;
 
+import :plots.plot_series;
 import :plots.plot_method_contextable;
 
 export namespace pludux::backtest {
@@ -21,12 +21,10 @@ public:
    -> bool = default;
 
   auto operator()(this const SeriesPlotSourceMethod& self,
-                  PlotMethodContextable auto context)
-   -> const std::vector<double>&
+                  const PlotMethodContextable auto& context)
+   -> PlotSeries
   {
-    static const auto empty_result = std::vector<double>{};
-    const auto series_results_opt = context.series_results(self.series_name_);
-    return series_results_opt ? series_results_opt->get() : empty_result;
+    return context.series_results(self.series_name_);
   }
 
   auto series_name(this const SeriesPlotSourceMethod& self) noexcept

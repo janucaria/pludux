@@ -3,6 +3,7 @@ module;
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -42,22 +43,24 @@ public:
   {
     const auto& data = self.source_(context);
 
+    const auto size = context.results_size();
     auto bar_colors = std::vector<std::uint32_t>{};
-    bar_colors.reserve(data.size());
+    bar_colors.reserve(size);
 
-    for(auto i = std::size_t{0}; i < data.size(); ++i) {
-      const auto value = data[i];
-      const auto has_previous =
-       i > 0 && std::isfinite(data[i - 1]) && std::isfinite(value);
+    auto previous = std::numeric_limits<double>::quiet_NaN();
+    for(auto i = std::size_t{0}; i < size; ++i) {
+      const auto value = data.value_at(i);
+      const auto has_previous = std::isfinite(previous) && std::isfinite(value);
       if(value >= 0.0) {
-        const auto is_rising = !has_previous || value >= data[i - 1];
+        const auto is_rising = !has_previous || value >= previous;
         bar_colors.push_back(is_rising ? self.positive_rising_color_
                                        : self.positive_falling_color_);
       } else {
-        const auto is_falling = !has_previous || value <= data[i - 1];
+        const auto is_falling = !has_previous || value <= previous;
         bar_colors.push_back(is_falling ? self.negative_falling_color_
                                         : self.negative_rising_color_);
       }
+      previous = value;
     }
 
     context.render_plot_momentum_histogram(data, bar_colors);

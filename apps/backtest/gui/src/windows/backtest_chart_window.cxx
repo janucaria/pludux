@@ -7,6 +7,7 @@ module;
 #include <cstdio>
 #include <ctime>
 #include <format>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <ranges>
@@ -67,83 +68,70 @@ public:
   }
 
   void render_plot_line(this const StrategyPlotContext& self,
-                        const std::vector<double>& data,
+                        const backtest::PlotSeries& series,
                         std::uint32_t color)
   {
     const auto plot_spec =
      ImPlotSpec{ImPlotProp_LineColor,
                 ImGui::ColorConvertU32ToFloat4(static_cast<ImU32>(color))};
     const auto plot_id = std::format("##{}", self.item_id_);
-    ImPlot::PlotLine(
-     plot_id.c_str(), data.data(), data.size(), 1.0, 0.0, plot_spec);
-    self.record_value(data, color);
+    auto payload = std::cref(series);
+    ImPlot::PlotLineG(
+     plot_id.c_str(),
+     get_point,
+     &payload,
+     static_cast<int>(self.results_size_),
+     plot_spec);
+    self.record_value(series, color);
   }
 
   void render_plot_histogram(this const StrategyPlotContext& self,
-                             const std::vector<double>& data,
+                             const backtest::PlotSeries& series,
                              std::uint32_t color)
   {
     const auto plot_spec =
      ImPlotSpec{ImPlotProp_FillColor,
                 ImGui::ColorConvertU32ToFloat4(static_cast<ImU32>(color))};
     const auto plot_id = std::format("##{}", self.item_id_);
-    ImPlot::PlotBars(
-     plot_id.c_str(), data.data(), data.size(), 0.8, 0.0, plot_spec);
-    self.record_value(data, color);
+    auto payload = std::cref(series);
+    ImPlot::PlotBarsG(
+     plot_id.c_str(),
+     get_point,
+     &payload,
+     static_cast<int>(self.results_size_),
+     0.8,
+     plot_spec);
+    self.record_value(series, color);
   }
 
   void render_plot_momentum_histogram(this const StrategyPlotContext& self,
-                                      const std::vector<double>& data,
-                                      const std::vector<std::uint32_t>& colors)
+                                      const backtest::PlotSeries& series,
+                                      std::vector<std::uint32_t>& colors)
   {
-    auto unique_colors = std::vector<std::uint32_t>{};
-    for(const auto color : colors) {
-      if(std::ranges::find(unique_colors, color) == unique_colors.end()) {
-        unique_colors.push_back(color);
-      }
-    }
-
-    ImGui::PushID(self.item_id_.c_str());
-    for(auto color_index = std::size_t{0}; color_index < unique_colors.size();
-        ++color_index) {
-      const auto color = unique_colors[color_index];
-      auto color_data = std::vector<double>(
-       data.size(), std::numeric_limits<double>::quiet_NaN());
-      for(auto i = std::size_t{0}; i < data.size() && i < colors.size(); ++i) {
-        if(colors[i] == color) {
-          color_data[i] = data[i];
-        }
-      }
-
-      const auto plot_spec =
-       ImPlotSpec{ImPlotProp_FillColor,
-                  ImGui::ColorConvertU32ToFloat4(static_cast<ImU32>(color))};
-      const auto label =
-       std::format("##momentum_histogram_color_{}", color_index);
-      ImPlot::PlotBars(label.c_str(),
-                       color_data.data(),
-                       color_data.size(),
-                       0.8,
-                       0.0,
-                       plot_spec);
-    }
-    ImGui::PopID();
+    colors.resize(self.results_size_, 0xFFFFFFFF);
+    auto plot_spec = ImPlotSpec{};
+    plot_spec.FillColors = colors.data();
+    plot_spec.LineWeight = 0.0f;
+    const auto plot_id = std::format("##{}", self.item_id_);
+    auto payload = std::cref(series);
+    ImPlot::PlotBarsG(plot_id.c_str(),
+                      get_point,
+                      &payload,
+                      static_cast<int>(self.results_size_),
+                      0.8,
+                      plot_spec);
 
     const auto color = self.inspected_index_ < colors.size()
                         ? colors[self.inspected_index_]
                         : std::uint32_t{0xFFFFFFFF};
-    self.record_value(data, color);
+    self.record_value(series, color);
   }
 
   auto series_results(this const StrategyPlotContext& self,
-                      const std::string& name)
-   -> std::optional<std::reference_wrapper<const std::vector<double>>>
+                      const std::string& name) -> backtest::PlotSeries
   {
-    if(const auto results = self.series_results_.results(name)) {
-      return results;
-    }
-
-    return std::nullopt;
+    const auto result = self.series_results_.results(name);
+    return result ? backtest::PlotSeries{result->get()} : backtest::PlotSeries{};
   }
 
   auto results_size(this const StrategyPlotContext& self) -> std::size_t
@@ -152,12 +140,20 @@ public:
   }
 
 private:
+  static auto get_point(int index, void* payload) -> ImPlotPoint
+  {
+    using SeriesReference = std::reference_wrapper<const backtest::PlotSeries>;
+    const auto& series = static_cast<const SeriesReference*>(payload)->get();
+    return {static_cast<double>(index),
+            series.value_at(static_cast<std::size_t>(index))};
+  }
+
   void record_value(this const StrategyPlotContext& self,
-                    const std::vector<double>& data,
+                    const backtest::PlotSeries& data,
                     std::uint32_t color)
   {
-    const auto value = self.inspected_index_ < data.size()
-                        ? data[self.inspected_index_]
+    const auto value = self.inspected_index_ < self.results_size_
+                        ? data.value_at(self.inspected_index_)
                         : std::numeric_limits<double>::quiet_NaN();
     self.values_.push_back(PlotValue{self.item_label_, value, color});
   }

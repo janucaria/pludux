@@ -537,38 +537,38 @@ class PlotMethodTestContext {
 public:
   PlotMethodTestContext(std::vector<double> data,
                         std::shared_ptr<HistogramRenderCapture> capture)
-  : data_{std::make_shared<std::vector<double>>(std::move(data))}
+  : data_{std::move(data)}
   , capture_{std::move(capture)}
   {
   }
 
-  void render_plot_line(const std::vector<double>&, std::uint32_t)
+  void render_plot_line(const pludux::backtest::PlotSeries&, std::uint32_t) const
   {
   }
 
-  void render_plot_histogram(const std::vector<double>&, std::uint32_t)
+  void render_plot_histogram(const pludux::backtest::PlotSeries&, std::uint32_t) const
   {
   }
 
-  void render_plot_momentum_histogram(const std::vector<double>&,
-                                      const std::vector<std::uint32_t>& colors)
+  void
+  render_plot_momentum_histogram(const pludux::backtest::PlotSeries&,
+                                 const std::vector<std::uint32_t>& colors) const
   {
     capture_->colors = colors;
   }
 
-  auto series_results(const std::string&) const
-   -> std::optional<std::reference_wrapper<const std::vector<double>>>
+  auto series_results(const std::string&) const -> pludux::backtest::PlotSeries
   {
-    return std::cref(*data_);
+    return pludux::backtest::PlotSeries{data_};
   }
 
   auto results_size() const -> std::size_t
   {
-    return data_->size();
+    return data_.size();
   }
 
 private:
-  std::shared_ptr<std::vector<double>> data_;
+  std::vector<double> data_;
   std::shared_ptr<HistogramRenderCapture> capture_;
 };
 
