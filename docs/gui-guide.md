@@ -6,7 +6,8 @@ bar to switch views. The top toolbar uses icons when space is limited.
 
 On a touch device, tap a text field to open the on-screen keyboard. If
 **Show keyboard** appears, tap it to start typing. The workspace resizes
-above the keyboard. The web app requires a browser with WebGPU, such as
+above the keyboard. Swipe within a scrollable list or panel to move through its
+content. The web app requires a browser with WebGPU, such as
 Chrome on Android or Safari 26 or later on iOS and iPadOS.
 
 ## Main windows
@@ -197,8 +198,9 @@ by closed trades in descending close-time order. Events uses newest-first time
 order and retains execution order within equal timestamps.
 
 In either chart scope, hover over a plot to inspect that timestamp across
-subplots. Click to pin it, then click again or choose **Clear pin** from the
-right-click menu. The menu also offers **Fit all bars**, **Follow latest bars**,
+subplots. Click or tap to pin it. Click or tap again, or choose **Clear pin**
+from the chart menu. Right-click or press and hold on the chart to open the
+menu. It also offers **Fit all bars**, **Follow latest bars**,
 and **Reset row heights**. Drag the divider between plots to resize them.
 Drawdown and P&L Drawdown keep 0% at the bottom of the Y-axis when you zoom.
 The Equity legend shows the amount and its percentage of Portfolio initial

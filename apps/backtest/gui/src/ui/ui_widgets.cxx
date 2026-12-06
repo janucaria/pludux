@@ -388,9 +388,6 @@ export auto searchable_combo(const char* combo_label,
 {
   struct PickerState {
     ImGuiTextFilter filter;
-    bool touching{};
-    bool dragging{};
-    float last_y{};
   };
   static auto states = std::unordered_map<ImGuiID, PickerState>{};
 
@@ -432,8 +429,6 @@ export auto searchable_combo(const char* combo_label,
         ImGui::SetKeyboardFocusHere();
       }
       filter.Clear();
-      state.touching = false;
-      state.dragging = false;
     }
 
     if(node_picker) {
@@ -453,25 +448,6 @@ export auto searchable_combo(const char* combo_label,
                                    ImGui::GetContentRegionAvail().y -
                                     ImGui::GetFrameHeightWithSpacing());
       ImGui::BeginChild("node_results", ImVec2{0.0f, height});
-      const auto y = ImGui::GetMousePos().y;
-      if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-        state.touching = ImGui::IsWindowHovered(
-                          ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) &&
-                         ImGui::GetMousePos().x <
-                          ImGui::GetWindowPos().x + ImGui::GetWindowWidth() -
-                           ImGui::GetStyle().ScrollbarSize;
-        state.dragging = false;
-        state.last_y = y;
-      }
-      const auto drag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left, 8.0f);
-      if(state.touching && (drag.x != 0.0f || drag.y != 0.0f)) {
-        state.dragging = true;
-        ImGui::SetScrollY(ImGui::GetScrollY() + state.last_y - y);
-        state.last_y = y;
-      }
-      if(ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-        state.touching = false;
-      }
     }
 
     auto last_category = std::string{};
@@ -495,8 +471,7 @@ export auto searchable_combo(const char* combo_label,
                                       : ImGuiSelectableFlags_None;
       const auto size =
        ImVec2{0.0f, touch_picker ? ImGui::GetFrameHeight() : 0.0f};
-      if(ImGui::Selectable(entry.title.c_str(), is_selected, flags, size) &&
-         (!touch_picker || !state.dragging)) {
+      if(ImGui::Selectable(entry.title.c_str(), is_selected, flags, size)) {
         tapped_result = true;
         if(!node_picker || !is_selected) {
           selected_id = entry.id;

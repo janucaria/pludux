@@ -3,6 +3,8 @@
 
 #ifdef __EMSCRIPTEN__
 extern "C" {
+void pludux_js_install_pointer_source_tracking();
+
 int pludux_js_install_touch_keyboard();
 
 void pludux_js_set_touch_keyboard_active(int active);

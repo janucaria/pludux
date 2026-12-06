@@ -10,6 +10,7 @@ module;
 #include <unordered_map>
 
 #include "../src/ui/pludux_icons.hpp"
+#include "../src/ui/touch_gestures.hpp"
 
 export module pludux.apps.backtest;
 
@@ -54,6 +55,7 @@ protected:
     widgets.clear();
     labels.clear();
     ImGui::NewFrame();
+    self.touch_scroll_.update();
     ImGui::SetNextWindowPos(ImVec2{0.0f, 0.0f});
     ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
     ImGui::Begin("Node editor", nullptr, ImGuiWindowFlags_NoTitleBar);
@@ -125,6 +127,7 @@ protected:
   std::function<bool()> render_;
   ImGuiID root_picker_{};
   bool touch_{};
+  ui::TouchScroll touch_scroll_;
 };
 
 TEST_F(NodeEditorTest, StrategyComparisonCarriesBothOperandsToCrossover)
@@ -303,6 +306,7 @@ TEST_F(NodeEditorTest, TouchPickerSupportsScrollingAndKeyboardResize)
   render_ = [&] { return ui::render_node(expression); };
   touch_ = true;
   ui::set_touch_input_enabled(touch_);
+  ImGui::GetIO().AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
   ImGui::GetStyle().FramePadding = ImVec2{10.0f, 10.0f};
 
   EXPECT_FALSE(frame());
@@ -319,6 +323,11 @@ TEST_F(NodeEditorTest, TouchPickerSupportsScrollingAndKeyboardResize)
   EXPECT_FALSE(frame());
   io.AddMousePosEvent(point.x, point.y - 12.0f);
   EXPECT_FALSE(frame());
+  const auto first_scroll_y = widget.window->Scroll.y;
+  EXPECT_GT(first_scroll_y, 0.0f);
+  io.AddMousePosEvent(point.x, point.y - 24.0f);
+  EXPECT_FALSE(frame());
+  EXPECT_GT(widget.window->Scroll.y, first_scroll_y);
   io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
   EXPECT_FALSE(frame());
   EXPECT_GT(widget.window->Scroll.y, 0.0f);
@@ -335,6 +344,41 @@ TEST_F(NodeEditorTest, TouchPickerSupportsScrollingAndKeyboardResize)
   ASSERT_NE(comparison, nullptr);
   EXPECT_EQ(comparison->target(), left);
   EXPECT_EQ(comparison->threshold(), right);
+}
+
+TEST_F(NodeEditorTest, TouchHoldFiresOnceAndIgnoresTapsAndDrags)
+{
+  auto hold = ui::TouchHold{};
+  render_ = [&] { return hold.update(true); };
+  auto& io = ImGui::GetIO();
+  io.DeltaTime = 0.2f;
+  io.AddMouseSourceEvent(ImGuiMouseSource_TouchScreen);
+  io.AddMousePosEvent(50.0f, 50.0f);
+  EXPECT_FALSE(frame());
+
+  constexpr auto button = ImGuiMouseButton_Left;
+  io.AddMouseButtonEvent(button, true);
+  EXPECT_FALSE(frame());
+  io.AddMouseButtonEvent(button, false);
+  EXPECT_FALSE(frame());
+
+  io.AddMouseButtonEvent(button, true);
+  EXPECT_FALSE(frame());
+  io.AddMousePosEvent(80.0f, 50.0f);
+  for(auto index = 0; index < 4; ++index) {
+    EXPECT_FALSE(frame());
+  }
+  io.AddMouseButtonEvent(button, false);
+  EXPECT_FALSE(frame());
+
+  io.AddMouseButtonEvent(button, true);
+  EXPECT_FALSE(frame());
+  EXPECT_FALSE(frame());
+  EXPECT_FALSE(frame());
+  EXPECT_TRUE(frame());
+  EXPECT_FALSE(frame());
+  io.AddMouseButtonEvent(button, false);
+  EXPECT_FALSE(frame());
 }
 
 } // namespace

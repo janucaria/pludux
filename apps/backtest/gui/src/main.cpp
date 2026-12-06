@@ -21,6 +21,7 @@
 #include <emscripten/html5.h>
 
 #include "emscripten_js_imports.hpp"
+#include "ui/touch_gestures.hpp"
 #else
 #include <glfw3webgpu.h>
 #endif
@@ -38,6 +39,14 @@ import pludux.apps.backtest;
 #ifdef __EMSCRIPTEN__
 
 extern "C" {
+
+EMSCRIPTEN_KEEPALIVE void pludux_web_set_pointer_source(int is_touch)
+{
+  if(ImGui::GetCurrentContext()) {
+    ImGui::GetIO().AddMouseSourceEvent(
+     is_touch ? ImGuiMouseSource_TouchScreen : ImGuiMouseSource_Mouse);
+  }
+}
 
 EMSCRIPTEN_KEEPALIVE void pludux_web_text_input(unsigned int character)
 {
@@ -239,6 +248,7 @@ private:
 
   WebStartupState web_startup_state_{WebStartupState::ShowLoadingScreen};
   bool web_loading_overlay_hidden_{};
+  pludux::apps::ui::TouchScroll touch_scroll_;
 #endif
 
   std::string initialization_error_;
@@ -251,6 +261,7 @@ private:
     });
 
 #ifdef __EMSCRIPTEN__
+    pludux_js_install_pointer_source_tracking();
     self.touch_input_enabled_ = pludux_js_install_touch_keyboard() != 0;
 #endif
     if(!glfwInit()) {
@@ -606,6 +617,9 @@ private:
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
 
+#ifdef __EMSCRIPTEN__
+    self.touch_scroll_.update();
+#endif
     std::forward<DrawContent>(draw_content)();
 
     // Rendering

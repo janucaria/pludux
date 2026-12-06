@@ -1,4 +1,25 @@
 mergeInto(LibraryManager.library, {
+  pludux_js_install_pointer_source_tracking__deps: ['pludux_web_set_pointer_source'],
+  pludux_js_install_pointer_source_tracking: function () {
+    const canvas = Module.canvas;
+    let isTouch = false;
+    function setSource(touch) {
+      if (isTouch !== touch) {
+        isTouch = touch;
+        _pludux_web_set_pointer_source(touch ? 1 : 0);
+      }
+    }
+
+    // Register before GLFW so ImGui sees the touch position one frame before
+    // the press, as required by controls that use overlap-aware hit testing.
+    for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) {
+      canvas.addEventListener(type, () => setSource(true), true);
+    }
+    for (const type of ['mousedown', 'mousemove', 'mouseup', 'mouseenter', 'mouseleave', 'wheel']) {
+      canvas.addEventListener(type, () => setSource(false), true);
+    }
+  },
+
   $pluduxTouchKeyboard: {
     editor: null,
     active: false

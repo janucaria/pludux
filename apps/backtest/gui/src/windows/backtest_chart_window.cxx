@@ -23,6 +23,7 @@ module;
 #include "../charts/chart_bar.hpp"
 #include "../scope_results.hpp"
 #include "../ui/pludux_icons.hpp"
+#include "../ui/touch_gestures.hpp"
 
 export module pludux.apps.backtest:windows.backtest_chart_window;
 
@@ -693,6 +694,11 @@ private:
 
     auto& state = self.chart_state_;
     constexpr auto button = ImGuiMouseButton_Left;
+    const auto clicked = chart_hovered && ImGui::IsMouseClicked(button);
+    const auto dragging = ImGui::IsMouseDragging(button);
+    const auto touch_menu =
+     self.touch_context_hold_.update(chart_hovered && !self.legend_hovered_);
+
     if(chart_hovered && !self.legend_hovered_ &&
        state.viewport_mode() == BacktestChartViewportMode::FollowLatest) {
       if(ImGui::IsMouseDoubleClicked(button)) {
@@ -708,13 +714,13 @@ private:
       }
     }
     state.update_inspection(crosshair.hovered_bar,
-                            chart_hovered && ImGui::IsMouseClicked(button),
+                            clicked,
                             ImGui::IsMouseReleased(button),
-                            ImGui::IsMouseDragging(button),
+                            dragging || touch_menu,
                             self.legend_hovered_);
 
     self.render_execution_badge(position, size, execution_status);
-    self.render_chart_context_menu(position, size, single_asset);
+    self.render_chart_context_menu(position, size, single_asset, touch_menu);
     if(!self.legend_hovered_ || crosshair.pinned) {
       self.render_crosshair(crosshair, !self.legend_hovered_);
     }
@@ -839,6 +845,7 @@ private:
 
   BacktestChartState chart_state_{};
   mutable bool legend_hovered_{false};
+  ui::TouchHold touch_context_hold_;
 
   ImVec4 bullish_color_;
   ImVec4 bearish_color_;
@@ -1222,12 +1229,14 @@ private:
   void render_chart_context_menu(this BacktestChartWindow& self,
                                  ImVec2 chart_position,
                                  ImVec2 chart_size,
-                                 bool single_asset)
+                                 bool single_asset,
+                                 bool touch_menu)
   {
     const auto chart_maximum =
      ImVec2{chart_position.x + chart_size.x, chart_position.y + chart_size.y};
-    if(ImGui::IsMouseHoveringRect(chart_position, chart_maximum) &&
-       ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+    if(touch_menu ||
+       (ImGui::IsMouseHoveringRect(chart_position, chart_maximum) &&
+        ImGui::IsMouseReleased(ImGuiMouseButton_Right))) {
       ImGui::OpenPopup("##backtest_chart_context");
     }
 
