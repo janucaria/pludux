@@ -32,11 +32,12 @@ class PortfoliosWindow {
 public:
   void render(this PortfoliosWindow& self, WindowContext& context)
   {
-    ImGui::Begin("Portfolios");
-    if(self.editor_open_) {
-      self.render_editor(context);
-    } else {
-      self.render_list(context);
+    if(ImGui::Begin("Portfolios")) {
+      if(self.editor_open_) {
+        self.render_editor(context);
+      } else {
+        self.render_list(context);
+      }
     }
     ImGui::End();
   }
@@ -132,7 +133,10 @@ private:
 
     ImGui::Spacing();
     ui::search_filter(self.filter_, "##portfolios_search");
-    ImGui::BeginChild("item view", ImVec2(0, 0));
+    if(!ImGui::BeginChild("item view", ImVec2(0, 0))) {
+      ImGui::EndChild();
+      return;
+    }
 
     const auto& portfolio_handles = app_state.get_portfolio_handles();
     const auto duplicates =

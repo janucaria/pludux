@@ -289,8 +289,19 @@ if(NOT EMSCRIPTEN AND BUILD_TESTING)
     FILE_SET CXX_MODULES
     BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/tests
     FILES
+      src/actions.cxx
+      src/actions/load_asset_csv_action.cxx
+      src/actions/load_strategy_json_action.cxx
+      src/application_state.cxx
+      src/backtest_execution_status.cxx
+      src/command_executor.cxx
+      src/portfolio_strategy_selections.cxx
+      src/state_diff.cxx
       src/ui/node_editor.cxx
       src/ui/ui_widgets.cxx
+      src/view_state.cxx
+      src/window_context.cxx
+      src/windows/portfolios_window.cxx
       tests/test_node_editor.cpp
   )
   target_link_libraries(pludux-backtest-test_node_editor

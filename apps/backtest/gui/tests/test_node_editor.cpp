@@ -6,6 +6,7 @@ module;
 #include <imgui_internal.h>
 
 #include <functional>
+#include <list>
 #include <string>
 #include <unordered_map>
 
@@ -16,6 +17,11 @@ export module pludux.apps.backtest;
 
 import :ui.node_editor;
 import :ui.widgets;
+import :window_context;
+import :windows.portfolios_window;
+import pludux.apps.backtest.application_state;
+import pludux.apps.backtest.command_executor;
+import pludux.apps.backtest.portfolio_strategy_selections;
 import pludux.backtest;
 
 namespace {
@@ -23,6 +29,55 @@ namespace {
 using namespace pludux;
 using namespace pludux::backtest;
 namespace ui = pludux::apps::ui;
+
+TEST(PortfoliosWindow, HiddenWindowPreservesSingleAssetScope)
+{
+  auto state = apps::ApplicationState{};
+  state.add_asset(Asset{"Asset"});
+  state.add_profile(Profile{});
+  state.add_strategy(Strategy{});
+  const auto asset = state.get_asset_handles().front();
+  const auto watchlist = state.add_watchlist(Watchlist{"List", {asset}});
+  ASSERT_TRUE(watchlist);
+  const auto system = state.add_system(
+   System{"System",
+          *watchlist,
+          state.get_profile_handles().front(),
+          {},
+          StrategySetup{state.get_strategy_handles().front()}});
+  ASSERT_TRUE(system);
+  const auto portfolio = state.add_portfolio(
+   Portfolio{"Portfolio", 1'000.0, {}, {}, 10, 10, {}, {*system}});
+  ASSERT_TRUE(portfolio);
+  const auto child = apps::PortfolioStrategyKey{{*system, asset}, 0};
+
+  auto alerts = std::list<std::string>{};
+  auto executor = apps::CommandExecutor{};
+  auto discard_drafts = false;
+  auto context =
+   apps::WindowContext{state, alerts, executor, discard_drafts, {}};
+  auto window = apps::PortfoliosWindow{};
+
+  ImGui::CreateContext();
+  auto& io = ImGui::GetIO();
+  io.IniFilename = nullptr;
+  io.DisplaySize = ImVec2{800.0f, 600.0f};
+  io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+  ImGui::NewFrame();
+  ImGui::SetNextWindowSize(ImVec2{600.0f, 450.0f});
+  window.render(context);
+  ImGui::Render();
+
+  EXPECT_TRUE(state.select_portfolio_strategy(*portfolio, child));
+  ImGui::NewFrame();
+  ImGui::SetNextWindowCollapsed(true);
+  window.render(context);
+  ImGui::Render();
+  ImGui::DestroyContext();
+
+  EXPECT_EQ(executor.execute(state), apps::ExecutionEffect::None);
+  EXPECT_EQ(state.selected_portfolio_strategy(), child);
+}
 
 struct Widget {
   ImRect bounds;
