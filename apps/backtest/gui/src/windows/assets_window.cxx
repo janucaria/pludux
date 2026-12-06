@@ -82,6 +82,8 @@ private:
   {
     const auto& app_state = context.app_state();
     const auto& asset_handles = app_state.get_asset_handles();
+    const auto duplicates =
+     app_state.duplicate_resource_names<backtest::AssetStoreHandle>();
     const auto system_ptr = app_state.selected_system_if_present();
 
     ImGui::BeginGroup();
@@ -118,8 +120,11 @@ private:
         const auto has_draft =
          self.selected_asset_handle_opt_ == asset_handle &&
          self.editing_asset_ptr_ && *self.editing_asset_ptr_ != asset;
-        const auto display_name =
-         has_draft ? asset.name() + " (Unsaved)" : asset.name();
+        auto display_name =
+         WindowContext::resource_label(asset.name(), duplicates);
+        if(has_draft) {
+          display_name += " (Unsaved)";
+        }
         const auto action = ui::resource_row(
          display_name.c_str(), selected, i, asset_handles.size());
         if(action == ui::ResourceRowAction::Edit) {
@@ -134,7 +139,8 @@ private:
            "Duplicate Asset", [asset_handle](ApplicationState& app_state) {
              const auto& value = app_state.get_asset(asset_handle);
              auto copy = value;
-             copy.name(value.name() + " Copy");
+             copy.name(app_state.copy_resource_name<backtest::AssetStoreHandle>(
+              value.name()));
              app_state.add_asset(std::move(copy));
            });
         } else if(action == ui::ResourceRowAction::MoveUp) {
@@ -250,8 +256,9 @@ private:
     ImGui::EndChild();
 
     if(ImGui::Button("OK")) {
-      self.submit_asset_changes(context);
-      self.reset();
+      if(self.submit_asset_changes(context)) {
+        self.reset();
+      }
     }
 
     ImGui::SameLine();
@@ -281,10 +288,9 @@ private:
     const auto same_asset = selected_asset == *self.editing_asset_ptr_;
 
     if(ImGui::Button("OK")) {
-      if(!same_asset) {
-        self.submit_asset_changes(context);
+      if(!(!same_asset) || self.submit_asset_changes(context)) {
+        self.reset();
       }
-      self.reset();
     }
 
     ImGui::SameLine();
@@ -416,16 +422,16 @@ private:
     }
   }
 
-  void submit_asset_changes(this auto& self, WindowContext& context)
+  bool submit_asset_changes(this auto& self, WindowContext& context)
   {
+    if(!context.prepare_resource_name<backtest::AssetStoreHandle>(
+        *self.editing_asset_ptr_, self.selected_asset_handle_opt_)) {
+      return false;
+    }
     context.push_edit(
      self.selected_asset_handle_opt_ ? "Edit Asset" : "Add Asset",
      [asset_handle_opt = self.selected_asset_handle_opt_,
       edit_asset_ptr = self.editing_asset_ptr_](ApplicationState& app_state) {
-       if(edit_asset_ptr->name().empty()) {
-         edit_asset_ptr->name("Unnamed");
-       }
-
        if(!asset_handle_opt.has_value()) {
          app_state.add_asset(std::move(*edit_asset_ptr));
          return;
@@ -433,6 +439,7 @@ private:
 
        app_state.update_asset(asset_handle_opt.value(), *edit_asset_ptr);
      });
+    return true;
   }
 
   void reset(this auto& self)

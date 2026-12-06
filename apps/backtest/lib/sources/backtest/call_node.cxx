@@ -60,38 +60,38 @@ public:
   }
 
   auto operator==(const CallNode&) const -> bool = default;
-  auto tag() const noexcept -> const std::string&
+  auto tag(this const CallNode& self) noexcept -> const std::string&
   {
-    return tag_;
+    return self.tag_;
   }
-  void tag(std::string value)
+  void tag(this CallNode& self, std::string value)
   {
-    tag_ = std::move(value);
+    self.tag_ = std::move(value);
   }
-  auto field() const noexcept -> const std::string&
+  auto field(this const CallNode& self) noexcept -> const std::string&
   {
-    return field_;
+    return self.field_;
   }
-  void field(std::string value)
+  void field(this CallNode& self, std::string value)
   {
-    field_ = std::move(value);
+    self.field_ = std::move(value);
   }
-  auto representation() const noexcept -> Representation
+  auto representation(this const CallNode& self) noexcept -> Representation
   {
-    return representation_;
+    return self.representation_;
   }
-  void representation(Representation value) noexcept
+  void representation(this CallNode& self, Representation value) noexcept
   {
-    representation_ = value;
+    self.representation_ = value;
   }
 
-  auto source() const noexcept -> Source
+  auto source(this const CallNode& self) noexcept -> Source
   {
-    return source_;
+    return self.source_;
   }
-  void source(Source value) noexcept
+  void source(this CallNode& self, Source value) noexcept
   {
-    source_ = value;
+    self.source_ = value;
   }
 
 private:

@@ -2,6 +2,7 @@ module;
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <optional>
 #include <vector>
 
@@ -16,8 +17,75 @@ using pludux::apps::BacktestChartState;
 using pludux::apps::BacktestChartViewportMode;
 using pludux::apps::BacktestTopPlot;
 using pludux::apps::is_drawdown_plot;
+using pludux::apps::make_watchlist_chart_overlay;
 using pludux::apps::PortfolioStrategyKey;
+using pludux::backtest::AssetStoreHandle;
 using pludux::backtest::PortfolioStoreHandle;
+using pludux::backtest::Watchlist;
+using pludux::backtest::WatchlistEventAction;
+
+TEST(WatchlistChartOverlay, ShowsBeforeFirstAddAndRepeatedAbsences)
+{
+  using enum WatchlistEventAction;
+  const auto asset = AssetStoreHandle{1, 1};
+  const auto other = AssetStoreHandle{2, 1};
+  const auto timestamps = std::array{10.0, 20.0, 50.0, 60.0};
+  const auto watchlist = Watchlist{"Rotation",
+                                   {},
+                                   {{20.0, asset, Add},
+                                    {25.0, other, Add},
+                                    {30.0, asset, Remove},
+                                    {40.0, asset, Add},
+                                    {60.0, asset, Remove}}};
+
+  const auto overlay =
+   make_watchlist_chart_overlay(watchlist, asset, timestamps);
+  ASSERT_EQ(overlay.transitions.size(), 4);
+  EXPECT_DOUBLE_EQ(overlay.transitions[0].x, 1.0);
+  EXPECT_DOUBLE_EQ(overlay.transitions[1].x, 1.0 + 1.0 / 3.0);
+  EXPECT_DOUBLE_EQ(overlay.transitions[1].datetime, 30.0);
+  EXPECT_EQ(overlay.transitions[1].action, Remove);
+  EXPECT_DOUBLE_EQ(overlay.transitions[2].x, 1.0 + 2.0 / 3.0);
+  EXPECT_DOUBLE_EQ(overlay.transitions[2].datetime, 40.0);
+  EXPECT_EQ(overlay.transitions[2].action, Add);
+  EXPECT_DOUBLE_EQ(overlay.transitions[3].x, 3.0);
+  ASSERT_EQ(overlay.gaps.size(), 3);
+  EXPECT_DOUBLE_EQ(overlay.gaps[0].start, -0.5);
+  EXPECT_DOUBLE_EQ(overlay.gaps[0].end, overlay.transitions[0].x);
+  EXPECT_DOUBLE_EQ(overlay.gaps[1].start, overlay.transitions[1].x);
+  EXPECT_DOUBLE_EQ(overlay.gaps[1].end, overlay.transitions[2].x);
+  EXPECT_DOUBLE_EQ(overlay.gaps[2].start, overlay.transitions[3].x);
+  EXPECT_DOUBLE_EQ(overlay.gaps[2].end, 3.5);
+}
+
+TEST(WatchlistChartOverlay, UsesPriorMembershipAndIncludesFirstCandleBoundary)
+{
+  using enum WatchlistEventAction;
+  const auto asset = AssetStoreHandle{1, 1};
+  const auto timestamps = std::array{20.0, 30.0};
+  const auto inactive =
+   Watchlist{"Rotation", {asset}, {{15.0, asset, Remove}, {40.0, asset, Add}}};
+  const auto active = Watchlist{"Static", {asset}};
+  const auto rejoins =
+   Watchlist{"Rotation", {asset}, {{15.0, asset, Remove}, {20.0, asset, Add}}};
+
+  const auto inactive_overlay =
+   make_watchlist_chart_overlay(inactive, asset, timestamps);
+  EXPECT_TRUE(inactive_overlay.transitions.empty());
+  ASSERT_EQ(inactive_overlay.gaps.size(), 1);
+  EXPECT_DOUBLE_EQ(inactive_overlay.gaps[0].start, -0.5);
+  EXPECT_DOUBLE_EQ(inactive_overlay.gaps[0].end, 1.5);
+  const auto active_overlay =
+   make_watchlist_chart_overlay(active, asset, timestamps);
+  EXPECT_TRUE(active_overlay.transitions.empty());
+  EXPECT_TRUE(active_overlay.gaps.empty());
+  const auto rejoining_overlay =
+   make_watchlist_chart_overlay(rejoins, asset, timestamps);
+  ASSERT_EQ(rejoining_overlay.transitions.size(), 1);
+  EXPECT_DOUBLE_EQ(rejoining_overlay.transitions[0].x, 0.0);
+  ASSERT_EQ(rejoining_overlay.gaps.size(), 1);
+  EXPECT_DOUBLE_EQ(rejoining_overlay.gaps[0].end, 0.0);
+}
 
 TEST(BacktestChartState, DrawdownMetricsUseTheSeparateDrawdownPlot)
 {

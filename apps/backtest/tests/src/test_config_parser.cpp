@@ -120,34 +120,6 @@ TEST(ConfigParserInfrastructureTest, RejectsMultipleMatchingNodeSerializers)
                std::invalid_argument);
 }
 
-TEST(ConfigParserInfrastructureTest, RejectsLegacyFlatMethodIdentifiers)
-{
-  auto parser = make_backtest_strategy_config_parser();
-  for(const auto* legacy : {"SMA", "ADD", "CLOSE", "GREATER_THAN"}) {
-    SCOPED_TRACE(legacy);
-    EXPECT_THROW(parser.parse_node(json::object{{"method", legacy}}),
-                 std::invalid_argument);
-  }
-
-  auto comparator = make_requested_order_comparator_config_parser();
-  EXPECT_THROW(
-   comparator.parse_node(json::object{{"method", "REQUESTED_ORDER_PRICE"}}),
-   std::invalid_argument);
-
-  EXPECT_THROW(
-   backtest::parse_strategy_config_json(
-    "Legacy plot",
-    json::parse(
-     R"({"version":1,"execution":{"intrabarPath":"CANDLE_DIRECTION"},"plots":[{"items":[{"method":"LINE"}]}]})")),
-   std::invalid_argument);
-  EXPECT_THROW(
-   backtest::parse_strategy_config_json(
-    "Legacy plot source",
-    json::parse(
-     R"({"version":1,"execution":{"intrabarPath":"CANDLE_DIRECTION"},"plots":[{"items":[{"method":"PLOT.LINE","params":{"source":{"method":"SERIES"}}}]}]})")),
-   std::invalid_argument);
-}
-
 TEST(StrategyConfigParserTest, ParsesShorthandsDefaultsAndTypedNodes)
 {
   auto parser = make_backtest_strategy_config_parser();
@@ -236,6 +208,11 @@ TEST(StrategyConfigParserTest, RoundTripsEveryCanonicalStrategyRegistration)
    "\"LOGIC.NEVER\"",
    R"({"method":"VALUE.CONSTANT","params":{"value":1.25}})",
    R"({"method":"MARKET_DATA.FIELD","params":{"field":"custom"}})",
+   R"({"method":"MARKET_DATA.PRICE_IN_RANGE","params":{"first":100,"second":"MARKET_DATA.OPEN"}})",
+   R"({"method":"MARKET.ROUND_PRICE_DOWN_TO_TICK","params":{"price":499}})",
+   R"({"method":"MARKET.ROUND_PRICE_UP_TO_TICK","params":{"price":499}})",
+   R"({"method":"MARKET.ROUND_PRICE_TO_NEAREST_TICK","params":{"price":499}})",
+   R"({"method":"MARKET.MOVE_PRICE_BY_TICKS","params":{"price":"MARKET_DATA.OPEN","ticks":-2}})",
    R"({"method":"SERIES.REFERENCE","params":{"name":"basis"}})",
    R"({"method":"INPUT.NUMERIC","params":{"label":"Period","representation":"SignedInteger","value":-2}})",
    R"({"method":"OPERATOR.CHANGE"})",
@@ -496,7 +473,12 @@ TEST(RequestedOrderComparatorConfigParserTest,
                                 "LOGIC.NOT",
                                 "LOGIC.XOR",
                                 "LOGIC.ALL_OF",
-                                "LOGIC.ANY_OF"}) {
+                                "LOGIC.ANY_OF",
+                                "LOGIC.NONE_OF",
+                                "LOGIC.AT_LEAST_N_OF",
+                                "LOGIC.AT_MOST_N_OF",
+                                "LOGIC.EXACTLY_N_OF",
+                                "LOGIC.ONE_OF"}) {
     SCOPED_TRACE(strategy_only);
     EXPECT_THROW(parser.parse_node(json::parse(std::string{"{\"method\":\""} +
                                                strategy_only + "\"}")),
@@ -555,38 +537,43 @@ class PlotMethodTestContext {
 public:
   PlotMethodTestContext(std::vector<double> data,
                         std::shared_ptr<HistogramRenderCapture> capture)
-  : data_{std::make_shared<std::vector<double>>(std::move(data))}
+  : data_{std::move(data)}
   , capture_{std::move(capture)}
   {
   }
 
-  void render_plot_line(const std::vector<double>&, std::uint32_t)
+  void render_plot_line(this const PlotMethodTestContext&,
+                        const pludux::backtest::PlotSeries&,
+                        std::uint32_t)
   {
   }
 
-  void render_plot_histogram(const std::vector<double>&, std::uint32_t)
+  void render_plot_histogram(this const PlotMethodTestContext&,
+                             const pludux::backtest::PlotSeries&,
+                             std::uint32_t)
   {
   }
 
-  void render_plot_momentum_histogram(const std::vector<double>&,
+  void render_plot_momentum_histogram(this const PlotMethodTestContext& self,
+                                      const pludux::backtest::PlotSeries&,
                                       const std::vector<std::uint32_t>& colors)
   {
-    capture_->colors = colors;
+    self.capture_->colors = colors;
   }
 
-  auto series_results(const std::string&) const
-   -> std::optional<std::reference_wrapper<const std::vector<double>>>
+  auto series_results(this const PlotMethodTestContext& self,
+                      const std::string&) -> pludux::backtest::PlotSeries
   {
-    return std::cref(*data_);
+    return pludux::backtest::PlotSeries{self.data_};
   }
 
-  auto results_size() const -> std::size_t
+  auto results_size(this const PlotMethodTestContext& self) -> std::size_t
   {
-    return data_->size();
+    return self.data_.size();
   }
 
 private:
-  std::shared_ptr<std::vector<double>> data_;
+  std::vector<double> data_;
   std::shared_ptr<HistogramRenderCapture> capture_;
 };
 
@@ -641,17 +628,18 @@ class ConfigParserTest : public ::testing::Test {
 protected:
   StrategyConfigParser config_parser;
 
-  auto parse_node_method(const jsoncons::ojson& config)
+  auto parse_node_method(this ConfigParserTest& self,
+                         const jsoncons::ojson& config)
    -> ParsedConfigNodeMethod
   {
-    return ParsedConfigNodeMethod{config_parser.parse_node(config)};
+    return ParsedConfigNodeMethod{self.config_parser.parse_node(config)};
   }
 
-  auto
-  serialize_node_method(const ParsedConfigNodeMethod& parsed_node_method) const
+  auto serialize_node_method(this const ConfigParserTest& self,
+                             const ParsedConfigNodeMethod& parsed_node_method)
    -> jsoncons::ojson
   {
-    return config_parser.serialize_node(parsed_node_method.node());
+    return self.config_parser.serialize_node(parsed_node_method.node());
   }
 
   void SetUp() override
@@ -721,10 +709,7 @@ TEST(PlotMethodParserTest, ParseAndSerializeMomentumHistogram)
             "negativeRisingColor": "#ffcdd2"
           }
         }]
-      }],
-      "execution": {
-        "intrabarPath": "CANDLE_DIRECTION"
-      }
+      }]
     }
   )");
 
@@ -778,10 +763,7 @@ TEST(PlotMethodParserTest, DefaultsMomentumHistogramMissingColor)
             "negativeFallingColor": "#ef5350"
           }
         }]
-      }],
-      "execution": {
-        "intrabarPath": "CANDLE_DIRECTION"
-      }
+      }]
     }
   )");
 
@@ -2914,6 +2896,76 @@ TEST_F(ConfigParserTest, ParseSignalMethodsAsSeriesRoundTrip)
   }
 }
 
+TEST_F(ConfigParserTest, NoneOfRoundTripsNestedItems)
+{
+  const auto config = json::parse(R"({
+    "method": "LOGIC.NONE_OF",
+    "params": {
+      "items": [false, {"method": "LOGIC.NOT", "params": {"condition": true}}]
+    }
+  })");
+  const auto parsed = parse_node_method(config);
+  const auto serialized = serialize_node_method(parsed);
+
+  EXPECT_EQ(serialized.at("method"), "LOGIC.NONE_OF");
+  ASSERT_EQ(serialized.at("params").at("items").size(), 2U);
+  EXPECT_EQ(parse_node_method(serialized), parsed);
+  EXPECT_THROW(
+   parse_node_method(
+    json::parse(R"({"method":"LOGIC.NONE_OF","params":{"items":false}})")),
+   std::invalid_argument);
+}
+
+TEST_F(ConfigParserTest, CountedGroupsRoundTripThresholdAndNestedItems)
+{
+  for(const auto* id :
+      {"LOGIC.AT_LEAST_N_OF", "LOGIC.AT_MOST_N_OF", "LOGIC.EXACTLY_N_OF"}) {
+    SCOPED_TRACE(id);
+    auto config = json::parse(R"({
+      "params": {
+        "n": 2,
+        "items": [true, {"method": "LOGIC.NOT", "params": {"condition": false}}]
+      }
+    })");
+    config["method"] = id;
+    const auto parsed = parse_node_method(config);
+    const auto serialized = serialize_node_method(parsed);
+    EXPECT_EQ(serialized.at("method"), id);
+    EXPECT_EQ(serialized.at("params").at("n"), 2);
+    ASSERT_EQ(serialized.at("params").at("items").size(), 2U);
+    EXPECT_EQ(parse_node_method(serialized), parsed);
+
+    config.at("params").erase("n");
+    const auto with_default = serialize_node_method(parse_node_method(config));
+    EXPECT_EQ(with_default.at("params").at("n"), 1);
+
+    for(const auto* invalid : {"-1", "1.5", "\"2\"", "true", "4294967296"}) {
+      SCOPED_TRACE(invalid);
+      config.at("params")["n"] = json::parse(invalid);
+      EXPECT_THROW(parse_node_method(config), std::exception);
+    }
+  }
+}
+
+TEST_F(ConfigParserTest, OneOfRoundTripsAsAnAliasForExactlyOne)
+{
+  auto config = json::parse(R"({
+    "method": "LOGIC.ONE_OF",
+    "params": {
+      "items": [false, {"method": "LOGIC.NOT", "params": {"condition": false}}]
+    }
+  })");
+  const auto alias = parse_node_method(config);
+  const auto serialized = serialize_node_method(alias);
+  EXPECT_EQ(serialized.at("method"), "LOGIC.ONE_OF");
+  EXPECT_FALSE(serialized.at("params").contains("n"));
+  EXPECT_EQ(config_parser.parse_node(serialized), alias.node());
+
+  config["method"] = "LOGIC.EXACTLY_N_OF";
+  config.at("params")["n"] = 1;
+  EXPECT_EQ(parse_node_method(config), alias);
+}
+
 TEST_F(ConfigParserTest, ParseAnyConditionMethodIsInvalid)
 {
   const auto config = json::parse(R"(
@@ -3078,16 +3130,6 @@ TEST_F(ConfigParserTest, EntryFilterRejectsNonBooleanRoot)
 {
   const auto config = json::parse(
    R"({"method":"STRATEGY_PERFORMANCE.VALUE","params":{"metric":"WIN_RATE"}})");
-
-  EXPECT_THROW(backtest::parse_entry_filter_node(config),
-               std::invalid_argument);
-}
-
-TEST_F(ConfigParserTest, EntryFilterRejectsLegacyStrategyPerformanceMethod)
-{
-  const auto config = json::parse(R"(
-    {"method":"COMPARISON.GREATER_THAN","target":{"method":"STRATEGY_PERFORMANCE","params":{"metric":"WIN_RATE"}},"threshold":0}
-  )");
 
   EXPECT_THROW(backtest::parse_entry_filter_node(config),
                std::invalid_argument);

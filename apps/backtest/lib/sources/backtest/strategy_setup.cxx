@@ -36,11 +36,13 @@ public:
   {
   }
 
-  auto operator==(const StrategySetup& other) const noexcept -> bool
+  auto operator==(this const StrategySetup& self,
+                  const StrategySetup& other) noexcept -> bool
   {
-    return strategy_handle_ == other.strategy_handle_ &&
-           inputs_ == other.inputs_ && entry_filter_ == other.entry_filter_ &&
-           call_mappings_ == other.call_mappings_;
+    return self.strategy_handle_ == other.strategy_handle_ &&
+           self.inputs_ == other.inputs_ &&
+           self.entry_filter_ == other.entry_filter_ &&
+           self.call_mappings_ == other.call_mappings_;
   }
 
   auto strategy_handle(this const StrategySetup& self) noexcept

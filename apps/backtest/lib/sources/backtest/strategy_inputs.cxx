@@ -15,6 +15,8 @@ import :call_node;
 import :extern_field_node;
 import :risk_distance_node;
 import :position_node;
+import :price_in_range_node;
+import :price_tick_node;
 import :strategy;
 import :stop_target_price_node;
 
@@ -108,6 +110,21 @@ void collect_declarations(const PercentageNode<BacktestMethodContext>& node,
                           StrategyDeclarations& declarations)
 {
   collect_declarations(node.base(), declarations);
+}
+
+void collect_declarations(const PriceInRangeNode& node,
+                          StrategyDeclarations& declarations)
+{
+  collect_declarations(node.first, declarations);
+  collect_declarations(node.second, declarations);
+}
+
+void collect_declarations(const PriceTickNode& node,
+                          StrategyDeclarations& declarations)
+{
+  collect_declarations(node.price, declarations);
+  if(node.operation == PriceTickOperation::Move)
+    collect_declarations(node.ticks, declarations);
 }
 
 void collect_declarations(const SlAmountNode<BacktestMethodContext>& node,
@@ -318,6 +335,46 @@ void collect_declarations(const AnyOfNode<BacktestMethodContext>& node,
   }
 }
 
+void collect_declarations(const NoneOfNode<BacktestMethodContext>& node,
+                          StrategyDeclarations& declarations)
+{
+  for(const auto& condition : node.conditions()) {
+    collect_declarations(condition, declarations);
+  }
+}
+
+void collect_declarations(const AtLeastNOfNode<BacktestMethodContext>& node,
+                          StrategyDeclarations& declarations)
+{
+  for(const auto& condition : node.conditions()) {
+    collect_declarations(condition, declarations);
+  }
+}
+
+void collect_declarations(const AtMostNOfNode<BacktestMethodContext>& node,
+                          StrategyDeclarations& declarations)
+{
+  for(const auto& condition : node.conditions()) {
+    collect_declarations(condition, declarations);
+  }
+}
+
+void collect_declarations(const ExactlyNOfNode<BacktestMethodContext>& node,
+                          StrategyDeclarations& declarations)
+{
+  for(const auto& condition : node.conditions()) {
+    collect_declarations(condition, declarations);
+  }
+}
+
+void collect_declarations(const OneOfNode<BacktestMethodContext>& node,
+                          StrategyDeclarations& declarations)
+{
+  for(const auto& condition : node.conditions()) {
+    collect_declarations(condition, declarations);
+  }
+}
+
 template<typename TComparator, typename TContext>
 void collect_declarations(const ComparisonNode<TComparator, TContext>& node,
                           StrategyDeclarations& declarations)
@@ -404,6 +461,8 @@ void collect_declarations(const ErasedNode<BacktestMethodContext>& node,
   PLUDUX_COLLECT_IF_NODE(CallNode)
   PLUDUX_COLLECT_IF_NODE(CallMatchesNode)
   PLUDUX_COLLECT_IF_NODE(ExternFieldNode)
+  PLUDUX_COLLECT_IF_NODE(PriceInRangeNode)
+  PLUDUX_COLLECT_IF_NODE(PriceTickNode)
   PLUDUX_COLLECT_IF_NODE(NumericInputNode)
   PLUDUX_COLLECT_IF_NODE(ValueNode)
   PLUDUX_COLLECT_IF_NODE(DataNode)
@@ -438,6 +497,11 @@ void collect_declarations(const ErasedNode<BacktestMethodContext>& node,
   PLUDUX_COLLECT_IF_NODE(StochRsiNode<BacktestMethodContext>)
   PLUDUX_COLLECT_IF_NODE(AllOfNode<BacktestMethodContext>)
   PLUDUX_COLLECT_IF_NODE(AnyOfNode<BacktestMethodContext>)
+  PLUDUX_COLLECT_IF_NODE(NoneOfNode<BacktestMethodContext>)
+  PLUDUX_COLLECT_IF_NODE(AtLeastNOfNode<BacktestMethodContext>)
+  PLUDUX_COLLECT_IF_NODE(AtMostNOfNode<BacktestMethodContext>)
+  PLUDUX_COLLECT_IF_NODE(ExactlyNOfNode<BacktestMethodContext>)
+  PLUDUX_COLLECT_IF_NODE(OneOfNode<BacktestMethodContext>)
   PLUDUX_COLLECT_IF_NODE(GreaterEqualNode<BacktestMethodContext>)
   PLUDUX_COLLECT_IF_NODE(GreaterThanNode<BacktestMethodContext>)
   PLUDUX_COLLECT_IF_NODE(LessThanNode<BacktestMethodContext>)

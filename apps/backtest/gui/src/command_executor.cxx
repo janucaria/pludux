@@ -74,9 +74,9 @@ public:
     return self.last_effect_;
   }
 
-  ExecutionEffect last_effect() const noexcept
+  ExecutionEffect last_effect(this const CommandExecutor& self) noexcept
   {
-    return last_effect_;
+    return self.last_effect_;
   }
 
   void push(this CommandExecutor& self, CommandVariant command)
@@ -84,10 +84,10 @@ public:
     self.pending_commands_.push_back(std::move(command));
   }
 
-  auto affected_call_portfolios() const noexcept
+  auto affected_call_portfolios(this const CommandExecutor& self) noexcept
    -> const std::vector<backtest::PortfolioStoreHandle>&
   {
-    return affected_call_portfolios_;
+    return self.affected_call_portfolios_;
   }
 
   auto can_undo(this const CommandExecutor& self) noexcept -> bool
@@ -112,16 +112,6 @@ public:
     return self.redo_stack_.empty() ? nullptr : &self.redo_stack_.back().label;
   }
 
-  auto undo_size(this const CommandExecutor& self) noexcept -> std::size_t
-  {
-    return self.undo_stack_.size();
-  }
-
-  auto redo_size(this const CommandExecutor& self) noexcept -> std::size_t
-  {
-    return self.redo_stack_.size();
-  }
-
 private:
   using HistoryState = std::variant<StateDiff, ApplicationState>;
 
@@ -139,12 +129,13 @@ private:
   std::vector<backtest::PortfolioStoreHandle> affected_call_portfolios_;
 
   void record_affected_call_portfolios(
+   this CommandExecutor& self,
    const std::vector<backtest::PortfolioStoreHandle>& affected)
   {
     for(const auto portfolio : affected) {
-      if(std::ranges::find(affected_call_portfolios_, portfolio) ==
-         affected_call_portfolios_.end())
-        affected_call_portfolios_.push_back(portfolio);
+      if(std::ranges::find(self.affected_call_portfolios_, portfolio) ==
+         self.affected_call_portfolios_.end())
+        self.affected_call_portfolios_.push_back(portfolio);
     }
   }
 
@@ -167,17 +158,19 @@ private:
   {
     auto candidate = app_state;
     command.action(candidate);
-    auto inverse = create_state_diff(candidate, app_state);
-    const auto document_changed = !inverse.empty(candidate);
+    auto inverse =
+     create_state_diff(candidate.workspace(), app_state.workspace());
+    const auto document_changed = !inverse.empty(candidate.workspace());
     const auto view_changed = candidate.view_state() != app_state.view_state();
 
-    const auto calls_changed = inverse.only_calls_changed(candidate);
+    const auto calls_changed =
+     inverse.only_calls_changed(candidate.workspace());
     if(document_changed && !calls_changed) {
       // Application replaces its runners for every document edit.  Include
       // result invalidation in this same candidate transaction so a fresh
       // runner can never resume a partial result from the previous snapshot.
       candidate.reset_all_portfolios();
-      inverse = create_state_diff(candidate, app_state);
+      inverse = create_state_diff(candidate.workspace(), app_state.workspace());
     }
     // Existing runners hold references to Asset, Market, and Broker objects.
     // A Calls-only or view-only edit keeps those objects in place.
@@ -262,16 +255,18 @@ private:
 
     const auto previous = app_state;
     const auto& patch = std::get<StateDiff>(entry.state);
-    const auto calls_changed = patch.only_calls_changed(previous);
+    const auto calls_changed = patch.only_calls_changed(previous.workspace());
     if(calls_changed)
-      self.record_affected_call_portfolios(patch.apply_calls(app_state));
+      self.record_affected_call_portfolios(
+       patch.apply_calls(app_state.workspace()));
     else
-      app_state = patch.apply(previous);
-    auto inverse = create_state_diff(app_state, previous);
-    push_bounded(self.redo_stack_,
-                 HistoryEntry{std::move(entry.label),
-                              std::move(inverse),
-                              std::nullopt});
+      app_state = ApplicationState{patch.apply(previous.workspace()),
+                                   previous.view_state()};
+    auto inverse =
+     create_state_diff(app_state.workspace(), previous.workspace());
+    push_bounded(
+     self.redo_stack_,
+     HistoryEntry{std::move(entry.label), std::move(inverse), std::nullopt});
     return calls_changed ? ExecutionEffect::CallsChanged
                          : ExecutionEffect::DocumentChanged;
   }
@@ -299,16 +294,18 @@ private:
 
     const auto previous = app_state;
     const auto& patch = std::get<StateDiff>(entry.state);
-    const auto calls_changed = patch.only_calls_changed(previous);
+    const auto calls_changed = patch.only_calls_changed(previous.workspace());
     if(calls_changed)
-      self.record_affected_call_portfolios(patch.apply_calls(app_state));
+      self.record_affected_call_portfolios(
+       patch.apply_calls(app_state.workspace()));
     else
-      app_state = patch.apply(previous);
-    auto inverse = create_state_diff(app_state, previous);
-    push_bounded(self.undo_stack_,
-                 HistoryEntry{std::move(entry.label),
-                              std::move(inverse),
-                              std::nullopt});
+      app_state = ApplicationState{patch.apply(previous.workspace()),
+                                   previous.view_state()};
+    auto inverse =
+     create_state_diff(app_state.workspace(), previous.workspace());
+    push_bounded(
+     self.undo_stack_,
+     HistoryEntry{std::move(entry.label), std::move(inverse), std::nullopt});
     return calls_changed ? ExecutionEffect::CallsChanged
                          : ExecutionEffect::DocumentChanged;
   }

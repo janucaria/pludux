@@ -431,11 +431,12 @@ TEST(StrategyParserTest, ParsesPerSideStopLossAndTakeProfit)
 {
   const auto strategy_json = std::string{R"({
     "version": 1,
-    "execution": { "intrabarPath": "HIGH_FIRST" },
     "positions": {
       "long": {
         "entry": {
-          "timing": "CURRENT_CLOSE",
+          "price": "MARKET_DATA.CLOSE",
+          "assetLookback": 0,
+          "priceExitsStart": "NEXT_BAR",
           "signal": true
         },
         "exits": {
@@ -443,13 +444,13 @@ TEST(StrategyParserTest, ParsesPerSideStopLossAndTakeProfit)
           "rules": [
             {
               "enabled": true,
-              "timing": "CURRENT_CLOSE",
+              "price": "MARKET_DATA.CLOSE",
+              "assetLookback": 0,
               "signal": false,
               "reduce": 0.25
             },
             {
               "enabled": false,
-              "timing": "NEXT_OPEN",
               "signal": true,
               "reduce": 0.5
             }
@@ -492,7 +493,8 @@ TEST(StrategyParserTest, ParsesPerSideStopLossAndTakeProfit)
           ]
         },
         "pyramiding": {
-          "timing": "CURRENT_CLOSE",
+          "price": "MARKET_DATA.CLOSE",
+          "assetLookback": 0,
           "retrigger": "AFTER_FALSE",
           "cooldown": 3,
           "signal": false,
@@ -526,6 +528,9 @@ TEST(StrategyParserTest, ParsesPerSideStopLossAndTakeProfit)
   EXPECT_EQ(strategy.long_position().exits()[0].asset_lookback(), 0U);
   EXPECT_DOUBLE_EQ(strategy.long_position().exits()[0].reduce(), 0.25);
   EXPECT_FALSE(strategy.long_position().exits()[1].enabled());
+  EXPECT_NE(node_cast<OpenNode>(strategy.long_position().exits()[1].price()),
+            nullptr);
+  EXPECT_EQ(strategy.long_position().exits()[1].asset_lookback(), 1U);
   EXPECT_NE(node_cast<CloseNode>(strategy.long_position().pyramiding().price()),
             nullptr);
   EXPECT_EQ(strategy.long_position().pyramiding().asset_lookback(), 0U);
@@ -620,7 +625,6 @@ TEST(StrategyParserTest, StringifiesPositionObjectsWithPerSideLevels)
                .at(0)
                .contains("targetPrice"));
   const auto& entry = strategy_json.at("positions").at("long").at("entry");
-  EXPECT_FALSE(entry.contains("timing"));
   EXPECT_EQ(entry.at("price").at("method").as<std::string>(),
             "MARKET_DATA.CLOSE");
   EXPECT_EQ(entry.at("assetLookback").as<unsigned>(), 0U);
@@ -649,33 +653,13 @@ TEST(StrategyParserTest, StringifiesPositionObjectsWithPerSideLevels)
                     .at("reduce")
                     .as<double>(),
                    0.75);
-  EXPECT_FALSE(strategy_json.at("positions")
-                .at("long")
-                .at("exits")
-                .at("rules")
-                .at(0)
-                .contains("reduceRounding"));
-  EXPECT_FALSE(strategy_json.at("positions")
-                .at("long")
-                .at("stopLosses")
-                .at("rules")
-                .at(0)
-                .contains("reduceRounding"));
-  EXPECT_FALSE(strategy_json.at("positions")
-                .at("long")
-                .at("takeProfits")
-                .at("rules")
-                .at(0)
-                .contains("reduceRounding"));
   const auto& exit =
    strategy_json.at("positions").at("long").at("exits").at("rules").at(0);
-  EXPECT_FALSE(exit.contains("timing"));
   EXPECT_EQ(exit.at("price").at("method").as<std::string>(),
             "MARKET_DATA.CLOSE");
   EXPECT_EQ(exit.at("assetLookback").as<unsigned>(), 0U);
   const auto& pyramid =
    strategy_json.at("positions").at("long").at("pyramiding");
-  EXPECT_FALSE(pyramid.contains("timing"));
   EXPECT_EQ(pyramid.at("price").at("method").as<std::string>(),
             "MARKET_DATA.CLOSE");
   EXPECT_EQ(pyramid.at("assetLookback").as<unsigned>(), 0U);
@@ -761,8 +745,7 @@ TEST(StrategyParserTest, DefaultStopLossAndEmptyExitCollections)
 
 TEST(StrategyParserTest, MinimalDocumentUsesFreshStrategyDefaultsAndIgnoresUnknownKeys)
 {
-  const auto parsed = parse_strategy(
-   "Minimal", R"({"version":1,"executionPath":"legacy","unknown":42})");
+  const auto parsed = parse_strategy("Minimal", R"({"version":1,"unknown":42})");
   auto expected = Strategy{};
   expected.name("Minimal");
   EXPECT_EQ(parsed, expected);
@@ -775,22 +758,6 @@ TEST(StrategyParserTest, CommentsRemainSupportedAndTrailingCommasAreRejected)
   EXPECT_EQ(parse_strategy("Commented", "{/* comment */\"version\":1}"),
             expected);
   EXPECT_THROW(parse_strategy("Trailing", R"({"version":1,})"), std::exception);
-}
-
-TEST(StrategyParserTest, AcceptsLegacyIntrabarPathAndOmitsItFromExports)
-{
-  auto legacy_json = serialize_strategy_config_json(Strategy{});
-  legacy_json["execution"] = jsoncons::ojson::object();
-  legacy_json["execution"]["intrabarPath"] = "HIGH_FIRST";
-
-  const auto strategy = parse_strategy_config_json("Legacy", legacy_json);
-  auto expected = Strategy{};
-  expected.name("Legacy");
-  EXPECT_EQ(strategy, expected);
-
-  const auto saved = jsoncons::ojson::parse(stringify_strategy(strategy));
-  EXPECT_EQ(saved.at("version").as<int>(), 1);
-  EXPECT_FALSE(saved.contains("execution"));
 }
 
 TEST(StrategyParserTest, RequiresCanonicalMethodAndLosslessIntegralValues)
@@ -819,34 +786,6 @@ TEST(StrategyParserTest, RequiresCanonicalMethodAndLosslessIntegralValues)
   }
 }
 
-TEST(StrategyParserTest, MigratesLegacyNextOpenToCanonicalSignalOrders)
-{
-  const auto strategy = parse_strategy("Legacy", R"({
-    "version": 1,
-    "positions": {"long": {
-      "entry": {"timing": "NEXT_OPEN"},
-      "exits": {"rules": [{"timing": "NEXT_OPEN"}]},
-      "pyramiding": {"timing": "NEXT_OPEN"}
-    }, "short": {}}
-  })");
-  const auto saved = serialize_strategy_config_json(strategy);
-  const auto check_open = [](const jsoncons::ojson& order) {
-    EXPECT_FALSE(order.contains("timing"));
-    EXPECT_EQ(order.at("price").at("method").as<std::string>(),
-              "MARKET_DATA.OPEN");
-    EXPECT_EQ(order.at("assetLookback").as<unsigned>(), 1U);
-  };
-  for(const auto* side : {"long", "short"}) {
-    const auto& entry = saved.at("positions").at(side).at("entry");
-    check_open(entry);
-    EXPECT_EQ(entry.at("priceExitsStart").as<std::string>(), "CURRENT_BAR");
-  }
-  const auto& long_side = saved.at("positions").at("long");
-  check_open(long_side.at("exits").at("rules").at(0));
-  check_open(long_side.at("pyramiding"));
-  EXPECT_EQ(parse_strategy_config_json("Legacy", saved), strategy);
-}
-
 TEST(StrategyParserTest, RoundTripsCustomEntryPriceAndCollectsItsInputs)
 {
   const auto strategy = parse_strategy("Custom price", R"({
@@ -859,13 +798,12 @@ TEST(StrategyParserTest, RoundTripsCustomEntryPriceAndCollectsItsInputs)
           "label":"Entry price multiplier","value":0.95
         }}
       }},
-      "delay": 2,
+      "assetLookback": 2,
       "priceExitsStart": "NEXT_BAR"
     }}}
   })");
   const auto saved = serialize_strategy_config_json(strategy);
   const auto& entry = saved.at("positions").at("long").at("entry");
-  EXPECT_FALSE(entry.contains("timing"));
   EXPECT_EQ(entry.at("price").at("method").as<std::string>(),
             "OPERATOR.MULTIPLY");
   EXPECT_EQ(entry.at("assetLookback").as<unsigned>(), 2U);
@@ -889,7 +827,7 @@ TEST(StrategyParserTest, RoundTripsCustomSignalExitAndPyramidPrices)
         "price": {"method":"INPUT.NUMERIC","params":{
           "label":"Exit price","value":105
         }},
-        "delay": 2,
+        "assetLookback": 2,
         "reduce": 0.5
       }]},
       "pyramiding": {
@@ -897,7 +835,7 @@ TEST(StrategyParserTest, RoundTripsCustomSignalExitAndPyramidPrices)
         "price": {"method":"INPUT.NUMERIC","params":{
           "label":"Pyramid price","value":110
         }},
-        "delay": 3,
+        "assetLookback": 3,
         "maxLayers": 2
       }
     }}
@@ -906,8 +844,6 @@ TEST(StrategyParserTest, RoundTripsCustomSignalExitAndPyramidPrices)
   const auto& side = saved.at("positions").at("long");
   const auto& exit = side.at("exits").at("rules").at(0);
   const auto& pyramid = side.at("pyramiding");
-  EXPECT_FALSE(exit.contains("timing"));
-  EXPECT_FALSE(pyramid.contains("timing"));
   EXPECT_EQ(exit.at("price").at("method").as<std::string>(), "INPUT.NUMERIC");
   EXPECT_EQ(pyramid.at("price").at("method").as<std::string>(),
             "INPUT.NUMERIC");
@@ -921,12 +857,12 @@ TEST(StrategyParserTest, RoundTripsCustomSignalExitAndPyramidPrices)
   EXPECT_EQ(inputs[1].label(), "Pyramid price");
 }
 
-TEST(StrategyParserTest, RejectsInvalidEntryPriceDelayAndExitStart)
+TEST(StrategyParserTest, RejectsInvalidEntryPriceLookbackAndExitStart)
 {
-  for(const auto* settings : {R"("delay": -1)",
-                              R"("delay": 0.5)",
-                              R"("delay": 1e100)",
-                              R"("delay": "2")",
+  for(const auto* settings : {R"("assetLookback": -1)",
+                              R"("assetLookback": 0.5)",
+                              R"("assetLookback": 1e100)",
+                              R"("assetLookback": "2")",
                               R"("price": null)",
                               R"("price": true)",
                               R"("price": "MARKET_DATA.UNKNOWN")",
@@ -948,18 +884,18 @@ TEST(StrategyParserTest, MissingStopLossesPreserveDefaultsAndEmptyDisablesStops)
   const auto missing = parse_strategy(
    "Missing",
    std::string{
-    R"({"version":1,"execution":{"intrabarPath":"CANDLE_DIRECTION"},"positions":{"long":{)"} +
+    R"({"version":1,"positions":{"long":{)"} +
     risk_distance + R"(},"short":false}})");
   const auto empty = parse_strategy(
    "Empty",
    std::string{
-    R"({"version":1,"execution":{"intrabarPath":"CANDLE_DIRECTION"},"positions":{"long":{)"} +
+    R"({"version":1,"positions":{"long":{)"} +
     risk_distance +
     R"(,"stopLosses":{"activation":"SIMULTANEOUS","rules":[]}},"short":false}})");
   const auto partial = parse_strategy(
    "Partial",
    std::string{
-    R"({"version":1,"execution":{"intrabarPath":"CANDLE_DIRECTION"},"positions":{"long":{)"} +
+    R"({"version":1,"positions":{"long":{)"} +
     risk_distance +
     R"(,"stopLosses":{"activation":"AFTER_PREVIOUS"}},"short":false}})");
 
@@ -980,14 +916,14 @@ TEST(StrategyParserTest, RejectsInvalidStopLosses)
    parse_strategy(
     "Not Array",
     std::string{
-     R"({"version":1,"execution":{"intrabarPath":"CANDLE_DIRECTION"},"positions":{"long":{)"} +
+     R"({"version":1,"positions":{"long":{)"} +
      risk_distance + R"(,"stopLosses":{"rules":{}}},"short":false}})"),
    std::runtime_error);
   EXPECT_THROW(
    parse_strategy(
     "Bad Item",
     std::string{
-     R"({"version":1,"execution":{"intrabarPath":"CANDLE_DIRECTION"},"positions":{"long":{)"} +
+     R"({"version":1,"positions":{"long":{)"} +
      risk_distance +
      R"(,"stopLosses":{"activation":"SIMULTANEOUS","rules":[null]}},"short":false}})"),
    std::runtime_error);
@@ -1002,12 +938,12 @@ TEST(StrategyParserTest, DefaultsMissingAndRejectsInvalidRiskDistance)
   EXPECT_THROW(
    parse_strategy(
     "Numeric",
-    R"({"version":1,"execution":{"intrabarPath":"CANDLE_DIRECTION"},"positions":{"long":{"riskDistance":10},"short":false}})"),
+    R"({"version":1,"positions":{"long":{"riskDistance":10},"short":false}})"),
    std::runtime_error);
   EXPECT_THROW(
    parse_strategy(
     "WrongMethod",
-    R"({"version":1,"execution":{"intrabarPath":"CANDLE_DIRECTION"},"positions":{"long":{"riskDistance":{"method":"VALUE.CONSTANT","params":{"value":10}}},"short":false}})"),
+    R"({"version":1,"positions":{"long":{"riskDistance":{"method":"VALUE.CONSTANT","params":{"value":10}}},"short":false}})"),
    std::runtime_error);
 }
 
@@ -1074,6 +1010,16 @@ TEST(StrategyParserTest, LoadsEveryBundledStrategySample)
      }
    })");
   EXPECT_NO_THROW(compiled_schema.validate(operator_document));
+  const auto tick_document = jsoncons::ojson::parse(R"({
+    "version": 1,
+    "series": {
+      "down": {"method":"MARKET.ROUND_PRICE_DOWN_TO_TICK","params":{"price":499}},
+      "up": {"method":"MARKET.ROUND_PRICE_UP_TO_TICK","params":{"price":499}},
+      "nearest": {"method":"MARKET.ROUND_PRICE_TO_NEAREST_TICK","params":{"price":499}},
+      "moved": {"method":"MARKET.MOVE_PRICE_BY_TICKS","params":{"price":"MARKET_DATA.OPEN","ticks":2}}
+    }
+  })");
+  EXPECT_NO_THROW(compiled_schema.validate(tick_document));
   auto sample_count = std::size_t{0};
   for(const auto& entry :
       std::filesystem::directory_iterator{sample_directory}) {
@@ -1093,10 +1039,14 @@ TEST(StrategyParserTest, LoadsEveryBundledStrategySample)
 
   const auto r_multiple_strategy = jsoncons::ojson::parse(R"({
     "version": 1,
-    "execution": { "intrabarPath": "CANDLE_DIRECTION" },
     "positions": {
       "long": {
-        "entry": { "signal": true, "timing": "CURRENT_CLOSE" },
+        "entry": {
+          "signal": true,
+          "price": "MARKET_DATA.CLOSE",
+          "assetLookback": 0,
+          "priceExitsStart": "NEXT_BAR"
+        },
         "exits": {
           "activation": "SIMULTANEOUS",
           "rules": [{
@@ -1111,7 +1061,8 @@ TEST(StrategyParserTest, LoadsEveryBundledStrategySample)
                 "threshold": 2
               }
             },
-            "timing": "CURRENT_CLOSE",
+            "price": "MARKET_DATA.CLOSE",
+            "assetLookback": 0,
             "reduce": 1
           }]
         },
@@ -1139,46 +1090,5 @@ TEST(StrategyParserTest, LoadsEveryBundledStrategySample)
   EXPECT_NO_THROW(
    parse_strategy("Position R-Multiple", r_multiple_strategy.to_string()));
 
-  const auto legacy_signal_fields = jsoncons::ojson::parse(R"({
-    "version": 1,
-    "execution": { "intrabarPath": "CANDLE_DIRECTION" },
-    "positions": {
-      "long": {
-        "entry": {
-          "signal": true,
-          "timing": "NEXT_OPEN",
-          "signalDelay": 1,
-          "price": "MARKET_DATA.OPEN"
-        },
-        "riskDistance": {
-          "method": "RISK_DISTANCE.AMOUNT",
-          "params": { "amount": 10 }
-        }
-      },
-      "short": false
-    }
-  })");
-  const auto legacy_exit_array = jsoncons::ojson::parse(R"({
-    "version": 1,
-    "execution": { "intrabarPath": "CANDLE_DIRECTION" },
-    "positions": {
-      "long": {
-        "entry": { "signal": true, "timing": "CURRENT_CLOSE" },
-        "exits": [],
-        "riskDistance": {
-          "method": "RISK_DISTANCE.AMOUNT",
-          "params": { "amount": 10 }
-        }
-      },
-      "short": false
-    }
-  })");
-  EXPECT_NO_THROW(compiled_schema.validate(legacy_signal_fields));
-  const auto legacy_fields_strategy =
-   parse_strategy("Legacy fields", legacy_signal_fields.to_string());
-  const auto& legacy_entry = legacy_fields_strategy.long_position().entry();
-  EXPECT_NE(node_cast<OpenNode>(legacy_entry.price()), nullptr);
-  EXPECT_EQ(legacy_entry.asset_lookback(), 1U);
-  EXPECT_ANY_THROW(compiled_schema.validate(legacy_exit_array));
   EXPECT_GT(sample_count, 0);
 }

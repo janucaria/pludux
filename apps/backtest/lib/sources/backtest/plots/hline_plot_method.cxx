@@ -1,11 +1,10 @@
 module;
 
 #include <cstdint>
-#include <utility>
-#include <vector>
 
 export module pludux.backtest:plots.hline_plot_method;
 
+import :plots.plot_series;
 import :plots.plot_method_contextable;
 
 export namespace pludux::backtest {
@@ -28,7 +27,7 @@ public:
   void operator()(this const HLinePlotMethod& self,
                   PlotMethodContextable auto context)
   {
-    const auto data = std::vector<double>(context.results_size(), self.level_);
+    const auto data = PlotSeries{self.level_};
     context.render_plot_line(data, self.color_);
   }
 

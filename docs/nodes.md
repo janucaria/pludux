@@ -17,9 +17,9 @@ are defined by the parser; the GUI may seed a more useful initial expression.
   Portfolio currency. Percentage nodes use percentage points.
 - Nodes see state from the current execution phase. Open and intrabar
   comparators read the preceding completed candle. `REQUESTED_ORDER.PRICE`
-  gives the executable fill price. For a custom Price, a Signal with Asset
-  Lookback 0 can use the execution Asset's completed candle when modeling an
-  earlier touch. This applies to signal entries, signal exits, and pyramiding.
+  gives the executable fill price. An entry, exit, or pyramiding Signal with
+  Asset Lookback 0 can read the execution candle's completed data, including
+  when the fill is at the open or an intrabar touch.
   [Signal prices and Asset Lookback](execution.md#signal-prices-and-asset-lookback)
 - Indicators and lookbacks need history. Before sufficient history exists they
   can produce a non-finite value. Arithmetic generally propagates non-finite
@@ -34,6 +34,7 @@ are defined by the parser; the GUI may seed a more useful initial expression.
 | Family | Strategy | Comparator | Entry Filter |
 | --- | --- | --- | --- |
 | Market data, lookback, scalar arithmetic | Yes | Yes | No |
+| Market tick prices | Yes | No | No |
 | External Asset fields | Yes | No | No |
 | Call signals and row values | Yes | No | No |
 | Constant | Yes | Yes | Yes |
@@ -59,6 +60,11 @@ the execution contract.
 | `MARKET_DATA.CLOSE` | Current visible close | Strategy, comparator |
 | `MARKET_DATA.VOLUME` | Current visible volume | Strategy, comparator |
 | `MARKET_DATA.FIELD` | Named imported numeric field; required `field` string | Strategy, comparator |
+| `MARKET_DATA.PRICE_IN_RANGE` | First price the visible candle reaches in the inclusive range between `first` and `second` | Strategy |
+| `MARKET.ROUND_PRICE_DOWN_TO_TICK` | Greatest valid price at or below `price` | Strategy |
+| `MARKET.ROUND_PRICE_UP_TO_TICK` | Smallest valid price at or above `price` | Strategy |
+| `MARKET.ROUND_PRICE_TO_NEAREST_TICK` | Closest valid price to `price`. Ties round up. | Strategy |
+| `MARKET.MOVE_PRICE_BY_TICKS` | Moves `price` by a signed whole number of `ticks`. Positive values move up and negative values move down. | Strategy |
 | `EXTERN.FIELD` | Field from an Asset bound by the System. Requires `reference` and `field` strings. | Strategy |
 | `PORTFOLIO.EQUITY` | Current Portfolio equity | Strategy, Entry Filter |
 | `PORTFOLIO.EQUITY_PERCENT` | Equity relative to initial capital, percent | Strategy, Entry Filter |
@@ -80,6 +86,33 @@ exact method-ID string as shorthand.
 When `MARKET_DATA.OPEN` or `MARKET_DATA.CLOSE` is the Price method itself,
 it selects the execution candle's corresponding event. Inside a larger
 Price expression, it supplies a numeric value to that expression.
+
+**Price In Range** accepts two numeric expressions, `first` and `second`, in
+either order. It returns the open when the open lies inside the range, including
+either boundary. Otherwise, it returns the boundary closest to the open if the
+candle reaches it. If one bound evaluates to `NaN`, the other bound supplies
+a single price level. It returns `NaN` if the candle never reaches the range
+or single price, both bounds evaluate to `NaN`, or a bound is infinite.
+[Signal prices and Asset Lookback](execution.md#signal-prices-and-asset-lookback)
+
+### Market tick prices
+
+These methods use the Portfolio's [Market tick grid](risk-market-broker.md#market-tick-grid)
+for actual and hypothetical trades. At an off-grid starting price, the first
+valid price in the requested direction counts as one tick. With IDX-style
+bands, moving up one tick from Rp498 gives Rp500. Moving down one tick from
+Rp500 gives Rp498. Rounding Rp499 down gives Rp498 and rounding up gives Rp500.
+
+Zero ticks leave the price unchanged. A method starting in a zero-size band
+also returns the input price. If a move would enter a zero-size band, it stops
+at the last reachable price. Directional rounding returns `NaN` when it cannot
+reach a valid price before a zero-size band.
+
+When one of these methods wraps **Open** or **Close** in a Price expression,
+the result is a custom price. For example, if the candle opens at Rp500,
+moving **Open** up one tick sets a custom price of Rp505 that the candle must
+reach under the existing fill rules.
+[Signal prices and Asset Lookback](execution.md#signal-prices-and-asset-lookback)
 
 ## External Asset fields
 
@@ -194,6 +227,11 @@ Period-like parameters are numeric expressions, commonly unsigned
 | `COMPARISON.CROSSUNDER` | Value crosses from at/above to below reference | Requires previous values |
 | `LOGIC.ALL_OF` | All child conditions | Variable-length list |
 | `LOGIC.ANY_OF` | Any child condition | Variable-length list |
+| `LOGIC.NONE_OF` | True when zero child conditions are true | Variable-length list, including an empty list |
+| `LOGIC.AT_LEAST_N_OF` | True when at least `n` child conditions are true | Variable-length `items` list, `n` defaults to 1 |
+| `LOGIC.AT_MOST_N_OF` | True when at most `n` child conditions are true | Variable-length `items` list, `n` defaults to 1 |
+| `LOGIC.EXACTLY_N_OF` | True when exactly `n` child conditions are true | Variable-length `items` list, `n` defaults to 1 |
+| `LOGIC.ONE_OF` | True when exactly one child condition is true | Alias for `LOGIC.EXACTLY_N_OF` with `n` fixed at 1. Takes only the `items` list |
 | `LOGIC.NOT` | Logical negation | One condition |
 | `LOGIC.AND` | Both conditions | Two conditions |
 | `LOGIC.OR` | Either condition | Two conditions |
@@ -206,6 +244,17 @@ operand and include equality at the threshold. A positive gap requires the
 target to be strictly above or below the reference, respectively. Each comparison
 returns `false` if an operand or the threshold is non-finite, including during
 indicator warm-up.
+
+For `LOGIC.AT_LEAST_N_OF`, `LOGIC.AT_MOST_N_OF`, and `LOGIC.EXACTLY_N_OF`, `n`
+is an integer from 0 through 4,294,967,295. `LOGIC.AT_LEAST_N_OF` always returns
+`true` when `n` is 0 and always returns `false` when `n` exceeds the number of
+items.
+`LOGIC.AT_MOST_N_OF` behaves like `LOGIC.NONE_OF` when `n` is 0 and always
+returns `true` when `n` is at least the number of items, including for an empty
+list.
+`LOGIC.EXACTLY_N_OF` behaves like `LOGIC.NONE_OF` when `n` is 0, returning `true`
+for an empty list in that case. It always returns `false` when `n` exceeds the
+number of items.
 
 All conditions are available to Strategy signals. Entry Filters accept the six
 basic numeric comparisons listed first and `LOGIC.AND`, `LOGIC.OR`, `LOGIC.XOR`,

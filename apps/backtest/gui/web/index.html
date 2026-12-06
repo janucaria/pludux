@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport"
-    content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no" />
+    content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, interactive-widget=resizes-content" />
   <meta name="application-name" content="Pludux">
   <meta name="description" content="Application for backtesting trading strategies">
   <meta name="author" content="Januar Andaria">
@@ -38,6 +38,20 @@
       image-rendering: crisp-edges;
       image-rendering: pixelated;
       -ms-interpolation-mode: nearest-neighbor;
+    }
+
+    #show-touch-keyboard {
+      position: fixed;
+      right: 12px;
+      bottom: max(12px, env(safe-area-inset-bottom));
+      z-index: 3;
+      min-height: 44px;
+      padding: 8px 14px;
+      border: 1px solid #454e60;
+      border-radius: 6px;
+      background: #202631;
+      color: #eef1f7;
+      font: inherit;
     }
 
     #loading-overlay {

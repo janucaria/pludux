@@ -1,6 +1,7 @@
 module;
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -24,6 +25,8 @@ import :drawdown_node;
 import :equity_node;
 import :extern_field_node;
 import :position_node;
+import :price_in_range_node;
+import :price_tick_node;
 import :pyramiding_layer_node;
 import :requested_order_node;
 import :risk_distance_node;
@@ -849,6 +852,46 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
       strict_param_as<std::string>(params.at("field"))};
    });
 
+  parser.register_node_parser(
+   "MARKET_DATA.PRICE_IN_RANGE",
+   [](const Parser& parser, const Node& node) -> jsoncons::ojson {
+     const auto* range = node_cast<PriceInRangeNode>(node);
+     if(!range)
+       return jsoncons::ojson::null();
+     return jsoncons::ojson::object{
+      {"first", parser.serialize_node(range->first)},
+      {"second", parser.serialize_node(range->second)}};
+   },
+   [](typename Parser::Parser parser, const jsoncons::ojson& params) -> Node {
+     return PriceInRangeNode{parser.parse_node(params.at("first")),
+                             parser.parse_node(params.at("second"))};
+   });
+
+  if constexpr(std::same_as<TContext, BacktestMethodContext>) {
+    for(const auto operation : price_tick_operations) {
+      parser.register_node_parser(
+       price_tick_node_id(operation),
+       [operation](const Parser& parser, const Node& node) -> jsoncons::ojson {
+         const auto* tick = node_cast<PriceTickNode>(node);
+         if(!tick || tick->operation != operation)
+           return jsoncons::ojson::null();
+         auto result = jsoncons::ojson{jsoncons::ojson::object{
+          {"price", parser.serialize_node(tick->price)}}};
+         if(operation == PriceTickOperation::Move)
+           result["ticks"] = parser.serialize_node(tick->ticks);
+         return result;
+       },
+       [operation](typename Parser::Parser parser,
+                   const jsoncons::ojson& params) -> Node {
+         auto node =
+          PriceTickNode{operation, parser.parse_node(params.at("price"))};
+         if(operation == PriceTickOperation::Move)
+           node.ticks = parser.parse_node(params.at("ticks"));
+         return node;
+       });
+    }
+  }
+
   const auto register_parameterless = [&]<typename TNode>(const char* name) {
     parser.register_node_parser(
      name,
@@ -1357,7 +1400,10 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
      return LogicalNotNode<TContext>{parser.parse_node(params.at("condition"))};
    });
 
-  const auto register_collection = [&]<typename TNode>(const char* name) {
+  const auto
+   register_collection = [&]<typename TNode, auto Threshold = nullptr>(
+    const char* name)
+  {
     parser.register_node_parser(
      name,
      [](const Parser& parser, const Node& node) -> jsoncons::ojson {
@@ -1369,7 +1415,12 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
        for(const auto& item : value->conditions()) {
          items.push_back(parser.serialize_node(item));
        }
-       return jsoncons::ojson::object{{"items", std::move(items)}};
+       jsoncons::ojson params =
+        jsoncons::ojson::object{{"items", std::move(items)}};
+       if constexpr(!std::is_same_v<decltype(Threshold), std::nullptr_t>) {
+         params["n"] = Threshold(*value);
+       }
+       return params;
      },
      [](typename Parser::Parser parser, const jsoncons::ojson& params) -> Node {
        const auto items = params.contains("items")
@@ -1383,11 +1434,32 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
        for(const auto& item : items.array_range()) {
          conditions.push_back(parser.parse_node(item));
        }
-       return TNode{std::move(conditions)};
+       if constexpr(!std::is_same_v<decltype(Threshold), std::nullptr_t>) {
+         const auto threshold =
+          get_param_or<std::uint32_t>(params, "n", Threshold(TNode{}));
+         return TNode{threshold, std::move(conditions)};
+       } else {
+         return TNode{std::move(conditions)};
+       }
      });
   };
   register_collection.template operator()<AllOfNode<TContext>>("LOGIC.ALL_OF");
   register_collection.template operator()<AnyOfNode<TContext>>("LOGIC.ANY_OF");
+  register_collection.template operator()<NoneOfNode<TContext>>("LOGIC.NONE_OF");
+  register_collection.template operator()<OneOfNode<TContext>>("LOGIC.ONE_OF");
+  // Emscripten Clang rejects explicit-object member pointers in this template.
+  register_collection
+   .template operator()<AtLeastNOfNode<TContext>, [](const auto& node) {
+     return node.minimum();
+   }>("LOGIC.AT_LEAST_N_OF");
+  register_collection
+   .template operator()<AtMostNOfNode<TContext>, [](const auto& node) {
+     return node.maximum();
+   }>("LOGIC.AT_MOST_N_OF");
+  register_collection
+   .template operator()<ExactlyNOfNode<TContext>, [](const auto& node) {
+     return node.count();
+   }>("LOGIC.EXACTLY_N_OF");
 
   parser.register_node_parser(
    "POSITION.R_MULTIPLE",

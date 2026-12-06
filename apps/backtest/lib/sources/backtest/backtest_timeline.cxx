@@ -2,8 +2,6 @@ module;
 
 #include <algorithm>
 #include <ctime>
-#include <limits>
-#include <numeric>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -38,20 +36,14 @@ public:
 
   struct Row {
     double market_timestamp{};
-    double market_price{};
-    std::size_t market_lookback{};
     std::vector<TradeEvent> trade_events{};
     std::vector<ClosedTrade> closed_trades{};
     std::optional<OpenPositionSnapshot> open_position{};
-    std::vector<EntryFilterDecision> entry_filter_decisions{};
     std::vector<PositionSizingDecision> position_sizing_decisions{};
     std::vector<StrategyTimelineState> strategy_states{};
 
     double capital{};
     double equity{};
-    double peak_equity{};
-    double drawdown{};
-    double max_drawdown{};
 
     std::time_t cumulative_duration{};
     double cumulative_investment{};
@@ -85,19 +77,13 @@ public:
   void clear(this BacktestTimeline& self) noexcept
   {
     self.market_timestamps_.clear();
-    self.market_prices_.clear();
-    self.market_lookbacks_.clear();
     self.trade_events_.clear();
     self.closed_trades_.clear();
     self.open_positions_.clear();
-    self.entry_filter_decisions_.clear();
     self.position_sizing_decisions_.clear();
     self.strategy_states_.clear();
     self.capitals_.clear();
     self.equities_.clear();
-    self.peak_equities_.clear();
-    self.drawdowns_.clear();
-    self.max_drawdowns_.clear();
     self.sum_of_durations_.clear();
     self.cumulative_investments_.clear();
     self.profit_counts_.clear();
@@ -118,19 +104,13 @@ public:
   void reserve(this BacktestTimeline& self, std::size_t size)
   {
     self.market_timestamps_.reserve(size);
-    self.market_prices_.reserve(size);
-    self.market_lookbacks_.reserve(size);
     self.trade_events_.reserve(size);
     self.closed_trades_.reserve(size);
     self.open_positions_.reserve(size);
-    self.entry_filter_decisions_.reserve(size);
     self.position_sizing_decisions_.reserve(size);
     self.strategy_states_.reserve(size);
     self.capitals_.reserve(size);
     self.equities_.reserve(size);
-    self.peak_equities_.reserve(size);
-    self.drawdowns_.reserve(size);
-    self.max_drawdowns_.reserve(size);
     self.sum_of_durations_.reserve(size);
     self.cumulative_investments_.reserve(size);
     self.profit_counts_.reserve(size);
@@ -148,21 +128,14 @@ public:
   {
     self.update_streaks(row.closed_trades);
     self.market_timestamps_.push_back(row.market_timestamp);
-    self.market_prices_.push_back(row.market_price);
-    self.market_lookbacks_.push_back(row.market_lookback);
     self.trade_events_.push_back(std::move(row.trade_events));
     self.closed_trades_.push_back(std::move(row.closed_trades));
     self.open_positions_.push_back(std::move(row.open_position));
-    self.entry_filter_decisions_.push_back(
-     std::move(row.entry_filter_decisions));
     self.position_sizing_decisions_.push_back(
      std::move(row.position_sizing_decisions));
     self.strategy_states_.push_back(std::move(row.strategy_states));
     self.capitals_.push_back(row.capital);
     self.equities_.push_back(row.equity);
-    self.peak_equities_.push_back(row.peak_equity);
-    self.drawdowns_.push_back(row.drawdown);
-    self.max_drawdowns_.push_back(row.max_drawdown);
     self.sum_of_durations_.push_back(row.cumulative_duration);
     self.cumulative_investments_.push_back(row.cumulative_investment);
     self.profit_counts_.push_back(row.profit_count);
@@ -180,18 +153,6 @@ public:
                         std::size_t index) noexcept -> double
   {
     return self.market_timestamps_[index];
-  }
-
-  auto market_price(this const BacktestTimeline& self,
-                    std::size_t index) noexcept -> double
-  {
-    return self.market_prices_[index];
-  }
-
-  auto market_lookback(this const BacktestTimeline& self,
-                       std::size_t index) noexcept -> std::size_t
-  {
-    return self.market_lookbacks_[index];
   }
 
   auto trade_events(this const BacktestTimeline& self,
@@ -215,24 +176,11 @@ public:
     return self.open_positions_[index];
   }
 
-  auto entry_filter_decisions(this const BacktestTimeline& self,
-                              std::size_t index) noexcept
-   -> const std::vector<EntryFilterDecision>&
-  {
-    return self.entry_filter_decisions_[index];
-  }
-
   auto strategy_state(this const BacktestTimeline& self,
                       std::size_t timeline_index,
                       std::size_t strategy_index) -> const StrategyTimelineState&
   {
     return self.strategy_states_.at(timeline_index).at(strategy_index);
-  }
-
-  auto strategy_count(this const BacktestTimeline& self,
-                      std::size_t timeline_index) -> std::size_t
-  {
-    return self.strategy_states_.at(timeline_index).size();
   }
 
   auto position_sizing_decisions(this const BacktestTimeline& self,
@@ -248,30 +196,10 @@ public:
     return self.capitals_[index];
   }
 
-  auto peak_equity(this const BacktestTimeline& self,
-                   std::size_t index) noexcept -> double
-  {
-    return self.peak_equities_[index];
-  }
-
-  auto max_drawdown(this const BacktestTimeline& self,
-                    std::size_t index) noexcept -> double
-  {
-    return self.max_drawdowns_[index];
-  }
-
   auto cumulative_investments(this const BacktestTimeline& self,
                               std::size_t index) noexcept -> double
   {
     return self.cumulative_investments_[index];
-  }
-
-  auto average_investment(this const BacktestTimeline& self,
-                          std::size_t index) noexcept -> double
-  {
-    return self.trade_count(index)
-            ? self.cumulative_investments(index) / self.trade_count(index)
-            : 0.0;
   }
 
   auto trade_count(this const BacktestTimeline& self,
@@ -299,50 +227,10 @@ public:
     return self.sum_of_durations_[index];
   }
 
-  auto average_duration(this const BacktestTimeline& self,
-                        std::size_t index) noexcept -> std::time_t
-  {
-    return self.trade_count(index)
-            ? self.cumulative_durations(index) / self.trade_count(index)
-            : 0;
-  }
-
-  auto average_pnl(this const BacktestTimeline& self,
-                   std::size_t index) noexcept -> double
-  {
-    return self.trade_count(index)
-            ? self.cumulative_pnls(index) / self.trade_count(index)
-            : 0.0;
-  }
-
-  auto expected_value(this const BacktestTimeline& self,
-                      std::size_t index) noexcept -> double
-  {
-    return self.profit_rate(index) * self.average_profit(index) +
-           self.loss_rate(index) * self.average_loss(index);
-  }
-
-  auto expected_return(this const BacktestTimeline& self,
-                       std::size_t index) noexcept -> double
-  {
-    return self.average_investment(index)
-            ? self.expected_value(index) / self.average_investment(index) * 100
-            : 0.0;
-  }
-
   auto profit_count(this const BacktestTimeline& self,
                     std::size_t index) noexcept -> std::size_t
   {
     return self.profit_counts_[index];
-  }
-
-  auto profit_rate(this const BacktestTimeline& self,
-                   std::size_t index) noexcept -> double
-  {
-    return self.trade_count(index)
-            ? static_cast<double>(self.profit_count(index)) /
-               self.trade_count(index)
-            : 0.0;
   }
 
   auto cumulative_profits(this const BacktestTimeline& self,
@@ -351,36 +239,10 @@ public:
     return self.cumulative_profits_[index];
   }
 
-  auto cumulative_profit_percent(this const BacktestTimeline& self,
-                                 std::size_t index) noexcept -> double
-  {
-    return self.cumulative_investments(index)
-            ? self.cumulative_profits(index) /
-               self.cumulative_investments(index) * 100.0
-            : 0.0;
-  }
-
-  auto average_profit(this const BacktestTimeline& self,
-                      std::size_t index) noexcept -> double
-  {
-    return self.profit_count(index)
-            ? self.cumulative_profits(index) / self.profit_count(index)
-            : 0.0;
-  }
-
   auto loss_count(this const BacktestTimeline& self, std::size_t index) noexcept
    -> std::size_t
   {
     return self.loss_counts_[index];
-  }
-
-  auto loss_rate(this const BacktestTimeline& self, std::size_t index) noexcept
-   -> double
-  {
-    return self.trade_count(index)
-            ? static_cast<double>(self.loss_count(index)) /
-               self.trade_count(index)
-            : 0.0;
   }
 
   auto cumulative_losses(this const BacktestTimeline& self,
@@ -389,36 +251,10 @@ public:
     return self.cumulative_losses_[index];
   }
 
-  auto cumulative_loss_percent(this const BacktestTimeline& self,
-                               std::size_t index) noexcept -> double
-  {
-    return self.cumulative_investments(index)
-            ? self.cumulative_losses(index) /
-               self.cumulative_investments(index) * 100.0
-            : 0.0;
-  }
-
-  auto average_loss(this const BacktestTimeline& self,
-                    std::size_t index) noexcept -> double
-  {
-    return self.loss_count(index)
-            ? self.cumulative_losses(index) / self.loss_count(index)
-            : 0.0;
-  }
-
   auto break_even_count(this const BacktestTimeline& self,
                         std::size_t index) noexcept -> std::size_t
   {
     return self.break_even_counts_[index];
-  }
-
-  auto break_even_rate(this const BacktestTimeline& self,
-                       std::size_t index) noexcept -> double
-  {
-    return self.trade_count(index)
-            ? static_cast<double>(self.break_even_count(index)) /
-               self.trade_count(index)
-            : 0.0;
   }
 
   auto current_winning_streak(this const BacktestTimeline& self) noexcept
@@ -443,15 +279,6 @@ public:
    -> std::size_t
   {
     return self.maximum_losing_streak_;
-  }
-
-  auto profit_factor(this const BacktestTimeline& self,
-                     std::size_t index) noexcept -> double
-  {
-    if(self.cumulative_losses(index) == 0.0) {
-      return std::numeric_limits<double>::infinity();
-    }
-    return self.cumulative_profits(index) / -self.cumulative_losses(index);
   }
 
   auto unrealized_pnl(this const BacktestTimeline& self,
@@ -484,12 +311,6 @@ public:
     return self.capital(index) - self.cumulative_pnls(index);
   }
 
-  auto drawdown(this const BacktestTimeline& self, std::size_t index) noexcept
-   -> double
-  {
-    return self.drawdowns_[index];
-  }
-
 private:
   void update_streaks(this BacktestTimeline& self,
                       const std::vector<ClosedTrade>& closed_trades) noexcept
@@ -514,20 +335,14 @@ private:
   }
 
   std::vector<double> market_timestamps_;
-  std::vector<double> market_prices_;
-  std::vector<std::size_t> market_lookbacks_;
   std::vector<std::vector<TradeEvent>> trade_events_;
   std::vector<std::vector<ClosedTrade>> closed_trades_;
   std::vector<std::optional<OpenPositionSnapshot>> open_positions_;
-  std::vector<std::vector<EntryFilterDecision>> entry_filter_decisions_;
   std::vector<std::vector<PositionSizingDecision>> position_sizing_decisions_;
   std::vector<std::vector<StrategyTimelineState>> strategy_states_;
 
   std::vector<double> capitals_;
   std::vector<double> equities_;
-  std::vector<double> peak_equities_;
-  std::vector<double> drawdowns_;
-  std::vector<double> max_drawdowns_;
 
   std::vector<std::time_t> sum_of_durations_;
   std::vector<double> cumulative_investments_;

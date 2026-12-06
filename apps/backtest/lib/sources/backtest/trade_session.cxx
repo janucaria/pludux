@@ -24,26 +24,10 @@ export namespace pludux::backtest {
 
 class TradeSession {
 public:
-  TradeSession()
-  : TradeSession{0, NAN, 0}
-  {
-  }
-
-  TradeSession(std::time_t market_timestamp,
-               double market_price,
-               std::size_t market_lookback)
-  : TradeSession{market_timestamp, market_price, market_lookback, std::nullopt}
-  {
-  }
-
-  TradeSession(std::time_t market_timestamp,
-               double market_price,
-               std::size_t market_lookback,
-               std::optional<TradePosition> open_position)
+  TradeSession(std::time_t market_timestamp = 0, double market_price = NAN)
   : market_timestamp_{market_timestamp}
   , market_price_{market_price}
-  , market_lookback_{market_lookback}
-  , open_position_{std::move(open_position)}
+  , open_position_{}
   , trade_events_{}
   , closed_trades_{}
   , realized_exits_{}
@@ -59,19 +43,9 @@ public:
     return self.market_timestamp_;
   }
 
-  auto market_price(this const TradeSession& self) noexcept -> double
-  {
-    return self.market_price_;
-  }
-
   void market_price(this TradeSession& self, double price) noexcept
   {
     self.market_price_ = price;
-  }
-
-  auto market_lookback(this const TradeSession& self) noexcept -> std::size_t
-  {
-    return self.market_lookback_;
   }
 
   auto open_position(this const TradeSession& self) noexcept
@@ -111,12 +85,10 @@ public:
 
   void begin_market_bar(this TradeSession& self,
                         std::time_t timestamp,
-                        double price,
-                        std::size_t lookback) noexcept
+                        double price) noexcept
   {
     self.market_timestamp_ = timestamp;
     self.market_price_ = price;
-    self.market_lookback_ = lookback;
     self.trade_events_.clear();
     self.closed_trades_.clear();
     self.realized_exits_.clear();
@@ -440,7 +412,6 @@ public:
 private:
   std::time_t market_timestamp_;
   double market_price_;
-  std::size_t market_lookback_;
 
   std::optional<TradePosition> open_position_;
   std::vector<TradeEvent> trade_events_;

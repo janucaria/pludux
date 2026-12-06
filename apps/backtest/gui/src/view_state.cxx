@@ -28,13 +28,15 @@ public:
   {
   }
 
-  auto operator==(const ViewState& other) const -> bool
+  auto operator==(this const ViewState& self, const ViewState& other) -> bool
   {
-    return imgui_ini_settings_ == other.imgui_ini_settings_ &&
-           selected_portfolio_handle_ == other.selected_portfolio_handle_ &&
-             portfolio_strategy_selections_ == other.portfolio_strategy_selections_ &&
-              selected_system_handle_ == other.selected_system_handle_ &&
-           selected_strategy_handle_ == other.selected_strategy_handle_;
+    return self.imgui_ini_settings_ == other.imgui_ini_settings_ &&
+           self.selected_portfolio_handle_ ==
+            other.selected_portfolio_handle_ &&
+           self.portfolio_strategy_selections_ ==
+            other.portfolio_strategy_selections_ &&
+           self.selected_system_handle_ == other.selected_system_handle_ &&
+           self.selected_strategy_handle_ == other.selected_strategy_handle_;
   }
 
   auto imgui_ini_settings(this const ViewState& self) noexcept

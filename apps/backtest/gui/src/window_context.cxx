@@ -1,11 +1,15 @@
 module;
 
+#include <format>
 #include <functional>
 #include <list>
 #include <memory>
 #include <optional>
 #include <queue>
+#include <set>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -13,6 +17,7 @@ module;
 
 export module pludux.apps.backtest:window_context;
 
+import pludux.backtest;
 import pludux.apps.backtest.application_state;
 import :actions;
 import :backtest_execution_status;
@@ -81,6 +86,62 @@ public:
   void alert(this WindowContext& self, std::string alert_message)
   {
     self.alert_messages_.push_back(std::move(alert_message));
+  }
+
+  static auto select_asset(const char* id,
+                           const char* preview,
+                           const ApplicationState& state)
+   -> backtest::AssetStoreHandle
+  {
+    auto selected = backtest::AssetStoreHandle{};
+    if(ImGui::BeginCombo(id, preview)) {
+      const auto duplicates =
+       state.duplicate_resource_names<backtest::AssetStoreHandle>();
+      for(const auto handle : state.get_asset_handles()) {
+        const auto* asset = state.get_asset_if_present(handle);
+        if(!asset)
+          continue;
+        auto label = std::string{asset->name()};
+        if(duplicates.contains(backtest::Workspace::resource_name_key(label)))
+          label += std::format(" (Asset {})", handle.slot_index());
+        ImGui::PushID(static_cast<int>(handle.slot_index()));
+        ImGui::PushID(static_cast<int>(handle.generation()));
+        if(ImGui::Selectable(label.c_str()))
+          selected = handle;
+        ImGui::PopID();
+        ImGui::PopID();
+      }
+      ImGui::EndCombo();
+    }
+    return selected;
+  }
+
+  template<typename Handle, typename Resource>
+  bool prepare_resource_name(this WindowContext& self,
+                             Resource& resource,
+                             std::optional<Handle> current = std::nullopt)
+  {
+    try {
+      resource.name(self.app_state_.checked_resource_name<Handle>(
+       resource.name(), current.value_or(Handle{})));
+      return true;
+    } catch(const std::invalid_argument& error) {
+      self.alert(error.what());
+      return false;
+    }
+  }
+
+  static auto
+  resource_label(std::string_view name,
+                 const std::set<std::string, std::less<>>& duplicates)
+   -> std::string
+  {
+    const auto key = backtest::Workspace::resource_name_key(name);
+    auto label = std::string{name.empty() ? key : name};
+    if(duplicates.contains(key)) {
+      label += " (Duplicate name)";
+    }
+    return label;
   }
 
   void push_undo(this WindowContext& self)

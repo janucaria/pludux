@@ -18,6 +18,15 @@ export module pludux.apps.backtest:ui.widgets;
 
 namespace pludux::apps::ui {
 
+namespace {
+bool touch_input_enabled{};
+}
+
+export void set_touch_input_enabled(bool enabled)
+{
+  touch_input_enabled = enabled;
+}
+
 export auto input_uint32(const char* label,
                          std::uint32_t& value,
                          std::uint32_t minimum = 0) -> bool
@@ -369,48 +378,124 @@ export struct ComboEntry {
 //
 // Returns the id of the newly selected entry, or std::nullopt if the
 // selection did not change this frame.
+
 export auto searchable_combo(const char* combo_label,
                              const std::string& current_id,
                              const std::string& current_title,
-                             const std::vector<ComboEntry>& entries)
+                             const std::vector<ComboEntry>& entries,
+                             bool node_picker = false)
  -> std::optional<std::string>
 {
-  static auto filters = std::unordered_map<ImGuiID, ImGuiTextFilter>{};
+  struct PickerState {
+    ImGuiTextFilter filter;
+  };
+  static auto states = std::unordered_map<ImGuiID, PickerState>{};
+
+  const auto touch_picker = node_picker && touch_input_enabled;
+  const auto picker_id = ImGui::GetID(combo_label);
+  auto open = false;
+  if(touch_picker) {
+    ImGui::PushID(combo_label);
+    const auto label =
+     current_title + "  " PLUDUX_ICON_CHEVRON_DOWN "###node_picker_button";
+    ImGui::PushStyleVar(ImGuiStyleVar_ButtonTextAlign, ImVec2{0.0f, 0.5f});
+    if(ImGui::Button(label.c_str(), ImVec2{-FLT_MIN, 0.0f})) {
+      ImGui::OpenPopup("##node_picker");
+    }
+    ImGui::PopStyleVar();
+
+    // Keep the picker within the visible viewport when the keyboard opens,
+    // even if the button that opened it is scrolled out of view.
+    if(ImGui::IsPopupOpen("##node_picker")) {
+      const auto* viewport = ImGui::GetMainViewport();
+      ImGui::SetNextWindowPos(
+       viewport->GetWorkCenter(), ImGuiCond_Always, ImVec2{0.5f, 0.5f});
+      ImGui::SetNextWindowSize(
+       ImVec2{std::clamp(viewport->WorkSize.x - 24.0f, 1.0f, 420.0f),
+              std::clamp(viewport->WorkSize.y - 24.0f, 1.0f, 340.0f)});
+      open = ImGui::BeginPopup("##node_picker", ImGuiWindowFlags_NoScrollbar);
+    }
+  } else {
+    open = ImGui::BeginCombo(combo_label, current_title.c_str());
+  }
 
   auto selected_id = std::optional<std::string>{};
-
-  if(ImGui::BeginCombo(combo_label, current_title.c_str())) {
-    auto& filter = filters[ImGui::GetID(combo_label)];
+  if(open) {
+    auto& state = states[picker_id];
+    auto& filter = state.filter;
 
     if(ImGui::IsWindowAppearing()) {
-      ImGui::SetKeyboardFocusHere();
+      if(!touch_picker) {
+        ImGui::SetKeyboardFocusHere();
+      }
       filter.Clear();
     }
 
-    filter.Draw("##filter", -FLT_MIN);
+    if(node_picker) {
+      ImGui::SetNextItemWidth(-FLT_MIN);
+      if(ImGui::InputTextWithHint("##filter",
+                                  "Search nodes",
+                                  filter.InputBuf,
+                                  sizeof(filter.InputBuf))) {
+        filter.Build();
+      }
+    } else {
+      filter.Draw("##filter", -FLT_MIN);
+    }
+
+    if(touch_picker) {
+      const auto height = std::max(1.0f,
+                                   ImGui::GetContentRegionAvail().y -
+                                    ImGui::GetFrameHeightWithSpacing());
+      ImGui::BeginChild("node_results", ImVec2{0.0f, height});
+    }
 
     auto last_category = std::string{};
+    auto tapped_result = false;
     for(const auto& entry : entries) {
       if(!filter.PassFilter(entry.title.c_str())) {
         continue;
       }
-
       if(entry.category != last_category) {
-        ImGui::SeparatorText(entry.category.c_str());
+        if(!entry.category.empty()) {
+          ImGui::SeparatorText(entry.category.c_str());
+        }
         last_category = entry.category;
       }
 
       const auto is_selected = entry.id == current_id;
-      if(ImGui::Selectable(entry.title.c_str(), is_selected)) {
-        selected_id = entry.id;
+      if(node_picker) {
+        ImGui::PushID(entry.id.c_str());
       }
-
-      if(is_selected) {
+      const auto flags = touch_picker ? ImGuiSelectableFlags_NoAutoClosePopups
+                                      : ImGuiSelectableFlags_None;
+      const auto size =
+       ImVec2{0.0f, touch_picker ? ImGui::GetFrameHeight() : 0.0f};
+      if(ImGui::Selectable(entry.title.c_str(), is_selected, flags, size)) {
+        tapped_result = true;
+        if(!node_picker || !is_selected) {
+          selected_id = entry.id;
+        }
+      }
+      if(is_selected && !touch_picker) {
         ImGui::SetItemDefaultFocus();
       }
+      if(node_picker) {
+        ImGui::PopID();
+      }
     }
-
-    ImGui::EndCombo();
+    if(touch_picker) {
+      ImGui::EndChild();
+      if(ImGui::Button("Close", ImVec2{-FLT_MIN, 0.0f}) || tapped_result) {
+        ImGui::CloseCurrentPopup();
+      }
+      ImGui::EndPopup();
+    } else {
+      ImGui::EndCombo();
+    }
+  }
+  if(touch_picker) {
+    ImGui::PopID();
   }
 
   return selected_id;

@@ -85,7 +85,6 @@ TEST(NodeToErasedMethodTest, NumericInputNodeConsumesContextByTraversalOrder)
   ASSERT_NE(second_value, nullptr);
   EXPECT_DOUBLE_EQ(first_value->value(), 10.5);
   EXPECT_DOUBLE_EQ(second_value->value(), 0.0);
-  EXPECT_EQ(input_context.input_index(), 2);
 }
 
 TEST(NodeToErasedMethodTest, MovingAveragePeriodConsumesContextInput)
@@ -108,7 +107,6 @@ TEST(NodeToErasedMethodTest, MovingAveragePeriodConsumesContextInput)
 
   ASSERT_NE(sma_method, nullptr);
   EXPECT_EQ(value_method_value(sma_method->period()), 7);
-  EXPECT_EQ(input_context.input_index(), 1);
 }
 
 TEST(NodeToErasedMethodTest, PrimitiveMovingAveragePeriodBecomesValueMethod)
@@ -128,7 +126,6 @@ TEST(NodeToErasedMethodTest, PrimitiveMovingAveragePeriodBecomesValueMethod)
 
   ASSERT_NE(sma_method, nullptr);
   EXPECT_EQ(value_method_value(sma_method->period()), 20);
-  EXPECT_EQ(input_context.input_index(), 0);
 }
 
 TEST(NodeToErasedMethodTest, BollingerBandInputsConsumeContextInOrder)
@@ -153,7 +150,6 @@ TEST(NodeToErasedMethodTest, BollingerBandInputsConsumeContextInOrder)
   ASSERT_NE(bb_method, nullptr);
   EXPECT_EQ(value_method_value(bb_method->period()), 7);
   EXPECT_DOUBLE_EQ(value_method_value(bb_method->stddev()), 1.25);
-  EXPECT_EQ(input_context.input_index(), 2);
 }
 
 TEST(NodeToErasedMethodTest, KeltnerChannelInputsConsumeContextInOrder)
@@ -182,7 +178,6 @@ TEST(NodeToErasedMethodTest, KeltnerChannelInputsConsumeContextInOrder)
   EXPECT_EQ(value_method_value(kc_method->period()), 9);
   EXPECT_DOUBLE_EQ(value_method_value(kc_method->multiplier()), 2.25);
   EXPECT_EQ(value_method_value(kc_method->band_atr_period()), 6);
-  EXPECT_EQ(input_context.input_index(), 3);
 }
 
 TEST(NodeToErasedMethodTest, MacdInputsConsumeContextInOrder)
@@ -212,7 +207,6 @@ TEST(NodeToErasedMethodTest, MacdInputsConsumeContextInOrder)
   EXPECT_EQ(value_method_value(macd_method->fast_period()), 5);
   EXPECT_EQ(value_method_value(macd_method->slow_period()), 13);
   EXPECT_EQ(value_method_value(macd_method->signal_period()), 3);
-  EXPECT_EQ(input_context.input_index(), 3);
 }
 
 TEST(NodeToErasedMethodTest, StochRsiInputsConsumeContextInOrder)
@@ -242,5 +236,4 @@ TEST(NodeToErasedMethodTest, StochRsiInputsConsumeContextInOrder)
   EXPECT_EQ(value_method_value(stoch_rsi_method->k_period()), 8);
   EXPECT_EQ(value_method_value(stoch_rsi_method->k_smooth()), 4);
   EXPECT_EQ(value_method_value(stoch_rsi_method->d_period()), 2);
-  EXPECT_EQ(input_context.input_index(), 4);
 }

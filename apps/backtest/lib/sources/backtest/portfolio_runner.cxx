@@ -364,37 +364,16 @@ public:
     const auto drawdown = self.account_.drawdown();
     self.max_drawdown_ = std::max(self.max_drawdown_, drawdown);
     const auto reserved = self.reserved_notional();
-    const auto net = self.net_exposure();
-    auto fresh_count = std::size_t{};
-    auto stale_count = std::size_t{};
-    auto unavailable_count = std::size_t{};
-    for(const auto& backtest : results.backtests()) {
-      if(backtest.timeline().empty()) {
-        ++unavailable_count;
-      } else if(backtest.timeline().market_timestamp(
-                 backtest.timeline().size() - 1) == next_timestamp) {
-        ++fresh_count;
-      } else {
-        ++stale_count;
-      }
-    }
     results.timeline().append(PortfolioTimeline::Row{
      .timestamp = next_timestamp,
      .capital = self.account_.capital(),
-     .available_capital = std::max(self.account_.capital() - reserved, 0.0),
      .equity = self.account_.equity(),
      .peak_equity = self.account_.peak_equity(),
      .drawdown = drawdown,
      .max_drawdown = self.max_drawdown_,
      .realized_pnl = self.account_.capital() - self.initial_capital_,
      .unrealized_pnl = self.account_.unrealized_pnl(),
-     .reserved_notional = reserved,
-     .gross_exposure = reserved,
-     .net_exposure = net,
-     .open_position_count = self.open_position_count(),
-     .fresh_backtest_count = fresh_count,
-     .stale_backtest_count = stale_count,
-     .unavailable_backtest_count = unavailable_count});
+     .reserved_notional = reserved});
     results.append_events(events);
   }
 
@@ -605,15 +584,6 @@ private:
     auto result = 0.0;
     for(const auto& backtest : self.backtests_) {
       result += backtest.runner().reserved_notional();
-    }
-    return result;
-  }
-
-  auto net_exposure(this const PortfolioRunner& self) noexcept -> double
-  {
-    auto result = 0.0;
-    for(const auto& backtest : self.backtests_) {
-      result += backtest.runner().net_exposure();
     }
     return result;
   }

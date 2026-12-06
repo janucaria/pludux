@@ -67,6 +67,8 @@ private:
   {
     const auto& app_state = context.app_state();
     const auto& broker_handles = app_state.get_broker_handles();
+    const auto duplicates =
+     app_state.duplicate_resource_names<backtest::BrokerStoreHandle>();
     const auto portfolio_ptr = app_state.selected_portfolio_if_present();
 
     ImGui::BeginGroup();
@@ -95,8 +97,11 @@ private:
         const auto has_draft =
          self.selected_broker_handle_opt_ == broker_handle &&
          self.editing_broker_ptr_ && *self.editing_broker_ptr_ != broker;
-        const auto display_name =
-         has_draft ? broker.name() + " (Unsaved)" : broker.name();
+        auto display_name =
+         WindowContext::resource_label(broker.name(), duplicates);
+        if(has_draft) {
+          display_name += " (Unsaved)";
+        }
         const auto action = ui::resource_row(
          display_name.c_str(), selected, i, broker_handles.size());
         if(action == ui::ResourceRowAction::Edit) {
@@ -112,7 +117,9 @@ private:
            "Duplicate Broker", [broker_handle](ApplicationState& app_state) {
              const auto& value = app_state.get_broker(broker_handle);
              auto copy = value;
-             copy.name(value.name() + " Copy");
+             copy.name(
+              app_state.copy_resource_name<backtest::BrokerStoreHandle>(
+               value.name()));
              app_state.add_broker(std::move(copy));
            });
         } else if(action == ui::ResourceRowAction::MoveUp) {
@@ -159,8 +166,9 @@ private:
 
     ImGui::EndChild();
     if(ImGui::Button("Create Broker")) {
-      self.submit_broker_changes(context);
-      self.reset();
+      if(self.submit_broker_changes(context)) {
+        self.reset();
+      }
     }
 
     ImGui::SameLine();
@@ -191,10 +199,9 @@ private:
     const auto same_broker = selected_broker == *(self.editing_broker_ptr_);
 
     if(ImGui::Button("OK")) {
-      if(!same_broker) {
-        self.submit_broker_changes(context);
+      if(!(!same_broker) || self.submit_broker_changes(context)) {
+        self.reset();
       }
-      self.reset();
     }
 
     ImGui::SameLine();
@@ -395,16 +402,16 @@ private:
     }
   }
 
-  void submit_broker_changes(this auto& self, WindowContext& context)
+  bool submit_broker_changes(this auto& self, WindowContext& context)
   {
+    if(!context.prepare_resource_name<backtest::BrokerStoreHandle>(
+        *self.editing_broker_ptr_, self.selected_broker_handle_opt_)) {
+      return false;
+    }
     context.push_edit(
      self.selected_broker_handle_opt_ ? "Edit Broker" : "Add Broker",
      [broker_handle_opt = self.selected_broker_handle_opt_,
       edit_broker_ptr = self.editing_broker_ptr_](ApplicationState& app_state) {
-       if(edit_broker_ptr->name().empty()) {
-         edit_broker_ptr->name("Unnamed");
-       }
-
        if(!broker_handle_opt) {
          app_state.add_broker(*edit_broker_ptr);
          return;
@@ -412,6 +419,7 @@ private:
 
        app_state.update_broker(broker_handle_opt.value(), *edit_broker_ptr);
      });
+    return true;
   }
 
   void reset(this BrokersWindow& self) noexcept

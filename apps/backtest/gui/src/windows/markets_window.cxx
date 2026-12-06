@@ -65,6 +65,8 @@ private:
   {
     const auto& app_state = context.app_state();
     const auto& market_handles = app_state.get_market_handles();
+    const auto duplicates =
+     app_state.duplicate_resource_names<backtest::MarketStoreHandle>();
     const auto portfolio_ptr = app_state.selected_portfolio_if_present();
 
     ImGui::BeginGroup();
@@ -94,8 +96,11 @@ private:
         const auto has_draft =
          self.selected_market_handle_opt_ == market_handle &&
          self.editing_market_ptr_ && *self.editing_market_ptr_ != market;
-        const auto display_name =
-         has_draft ? market.name() + " (Unsaved)" : market.name();
+        auto display_name =
+         WindowContext::resource_label(market.name(), duplicates);
+        if(has_draft) {
+          display_name += " (Unsaved)";
+        }
         const auto action = ui::resource_row(
          display_name.c_str(), selected, i, market_handles.size());
         if(action == ui::ResourceRowAction::Edit) {
@@ -111,7 +116,9 @@ private:
            "Duplicate Market", [market_handle](ApplicationState& app_state) {
              const auto& value = app_state.get_market(market_handle);
              auto copy = value;
-             copy.name(value.name() + " Copy");
+             copy.name(
+              app_state.copy_resource_name<backtest::MarketStoreHandle>(
+               value.name()));
              app_state.add_market(std::move(copy));
            });
         } else if(action == ui::ResourceRowAction::MoveUp) {
@@ -158,8 +165,9 @@ private:
 
     ImGui::EndChild();
     if(ImGui::Button("Create Market")) {
-      self.submit_market_changes(context);
-      self.reset();
+      if(self.submit_market_changes(context)) {
+        self.reset();
+      }
     }
 
     ImGui::SameLine();
@@ -191,10 +199,9 @@ private:
     const auto same_market = selected_market == *(self.editing_market_ptr_);
 
     if(ImGui::Button("OK")) {
-      if(!same_market) {
-        self.submit_market_changes(context);
+      if(!(!same_market) || self.submit_market_changes(context)) {
+        self.reset();
       }
-      self.reset();
     }
 
     ImGui::SameLine();
@@ -244,18 +251,71 @@ private:
       ImGui::InputDouble("##quantity_step", &quantity_step, 0.01, 1.0, "%.8f");
       self.editing_market_ptr_->quantity_step(quantity_step);
     }
+
+    ui::form_section("Price Ticks",
+                     "Strategy tick methods use these increments on the "
+                     "asset's price scale. A size of zero leaves the price "
+                     "unchanged.");
+    auto& market = *self.editing_market_ptr_;
+    auto base = market.base_tick_size();
+    ui::field_label("Base Tick Size");
+    if(ImGui::InputDouble("##base_tick_size", &base, 0.0, 0.0, "%.15g"))
+      market.base_tick_size(base);
+
+    auto bands = market.price_tick_bands();
+    auto changed = false;
+    if(!bands.empty() && ImGui::BeginTable("Price Tick Bands", 3)) {
+      ImGui::TableSetupColumn("Threshold");
+      ImGui::TableSetupColumn("Tick Size");
+      ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthFixed);
+      ImGui::TableHeadersRow();
+      for(std::size_t index = 0; index < bands.size(); ++index) {
+        auto& band = bands[index];
+        ImGui::PushID(static_cast<int>(index));
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::SetNextItemWidth(-1);
+        changed |=
+         ImGui::InputDouble("##threshold", &band.threshold, 0.0, 0.0, "%.15g");
+        ImGui::TableNextColumn();
+        ImGui::SetNextItemWidth(-1);
+        changed |=
+         ImGui::InputDouble("##tick_size", &band.tick_size, 0.0, 0.0, "%.15g");
+        ImGui::TableNextColumn();
+        const auto remove = ImGui::SmallButton("Remove");
+        ImGui::PopID();
+        if(remove) {
+          bands.erase(std::next(bands.begin(), index));
+          changed = true;
+          break;
+        }
+      }
+      ImGui::EndTable();
+    }
+    if(ImGui::Button("Add Price Band")) {
+      bands.emplace_back();
+      changed = true;
+    }
+    if(changed)
+      market.price_tick_bands(std::move(bands));
+    if(!market.tick_rules_valid()) {
+      ImGui::TextWrapped("Use unique, finite thresholds and finite, "
+                         "nonnegative tick sizes.");
+    }
   }
 
-  void submit_market_changes(this auto& self, WindowContext& context)
+  bool submit_market_changes(this auto& self, WindowContext& context)
   {
+    if(!self.editing_market_ptr_->tick_rules_valid())
+      return false;
+    if(!context.prepare_resource_name<backtest::MarketStoreHandle>(
+        *self.editing_market_ptr_, self.selected_market_handle_opt_)) {
+      return false;
+    }
     context.push_edit(
      self.selected_market_handle_opt_ ? "Edit Market" : "Add Market",
      [market_handle_opt = self.selected_market_handle_opt_,
       edit_market_ptr = self.editing_market_ptr_](ApplicationState& app_state) {
-       if(edit_market_ptr->name().empty()) {
-         edit_market_ptr->name("Unnamed");
-       }
-
        if(!market_handle_opt) {
          app_state.add_market(*edit_market_ptr);
          return;
@@ -263,6 +323,7 @@ private:
 
        app_state.update_market(market_handle_opt.value(), *edit_market_ptr);
      });
+    return true;
   }
 
   void reset(this MarketsWindow& self) noexcept

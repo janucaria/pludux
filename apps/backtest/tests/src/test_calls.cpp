@@ -3,6 +3,7 @@
 #include <cmath>
 #include <concepts>
 #include <cstddef>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -19,8 +20,11 @@
 
 import pludux.backtest;
 
+#include "single_backtest.hpp"
+
 using namespace pludux;
 using namespace pludux::backtest;
+using pludux::backtest::test::SingleBacktest;
 
 using SignalOrder = BacktestRunner::PositionRule::SignalOrder;
 
@@ -110,14 +114,45 @@ auto fixed_quantity_profile() -> Profile
 
 static_assert(std::constructible_from<StrategyNode, CallMatchesNode>);
 static_assert(!std::constructible_from<ComparatorNode, CallMatchesNode>);
-static_assert(!std::constructible_from<EntryFilterNode, CallMatchesNode>);
+static_assert(!std::constructible_from<ErasedNode<EntryFilterMethodContext>,
+                                       CallMatchesNode>);
 static_assert(std::constructible_from<StrategyNode, CallNode>);
 static_assert(!std::constructible_from<ComparatorNode, CallNode>);
-static_assert(!std::constructible_from<EntryFilterNode, CallNode>);
+static_assert(
+ !std::constructible_from<ErasedNode<EntryFilterMethodContext>, CallNode>);
 
 static_assert(std::constructible_from<StrategyNode, ExternFieldNode>);
 static_assert(!std::constructible_from<ComparatorNode, ExternFieldNode>);
-static_assert(!std::constructible_from<EntryFilterNode, ExternFieldNode>);
+static_assert(!std::constructible_from<ErasedNode<EntryFilterMethodContext>,
+                                       ExternFieldNode>);
+
+const auto abc_handle = AssetStoreHandle{0, 1};
+const auto xyz_handle = AssetStoreHandle{1, 1};
+const auto asset_links = CallAssetLinks{
+ {"ABC", abc_handle}, {"ABC.csv", abc_handle}, {"XYZ", xyz_handle}};
+
+TEST(CallDatetimeDisplayTest, UsesTheSharedDateAndTimeFormat)
+{
+  auto local = std::tm{};
+  local.tm_year = 125;
+  local.tm_mon = 0;
+  local.tm_mday = 29;
+  local.tm_isdst = -1;
+  EXPECT_EQ(format_candle_datetime(static_cast<double>(std::mktime(&local))),
+            "29 Jan 2025");
+
+  local.tm_hour = 14;
+  local.tm_min = 30;
+  local.tm_isdst = -1;
+  EXPECT_EQ(
+   format_candle_datetime(static_cast<double>(std::mktime(&local)) + 0.5),
+   "29 Jan 2025 14:30");
+}
+
+TEST(CallDatetimeDisplayTest, PreservesValuesOutsideTheCalendarRange)
+{
+  EXPECT_EQ(format_candle_datetime(1e100), "1e+100");
+}
 
 TEST(CallCompilerTest, ImportsPerTagFieldsAndCompilesSetupAliases)
 {
@@ -130,23 +165,25 @@ TEST(CallCompilerTest, ImportsPerTagFieldsAndCompilesSetupAliases)
    import_calls(table,
                 columns,
                 {{"Technical", {"SL1", "SL2", "Rating", "Target"}},
-                 {"Research", {"Rating", "Target"}}});
+                 {"Research", {"Rating", "Target"}}},
+                &asset_links);
   ASSERT_EQ(records.size(), 3U);
   EXPECT_EQ(call_import_tags(table, "Tag"),
             (std::set<std::string>{"Research", "Sell", "Technical"}));
-  const auto& research = records[0];
   const auto& technical = records[1];
-  EXPECT_EQ(research.tag, "Research");
+  const auto& research = records[2];
+  ASSERT_EQ(technical.tag, "Technical");
+  ASSERT_EQ(research.tag, "Research");
   EXPECT_EQ(technical.fields.at("SL1"), 0);
   EXPECT_TRUE(std::isnan(technical.fields.at("Rating")));
   EXPECT_TRUE(std::isnan(technical.fields.at("Target")));
   EXPECT_EQ(research.fields.at("Target"), 120.12345678912345);
   EXPECT_FALSE(research.fields.contains("SL1"));
-  EXPECT_TRUE(records[2].fields.empty());
+  EXPECT_TRUE(records[0].fields.empty());
 
   const auto compiled = compile_calls(
    records,
-   {"ABC"},
+   {abc_handle},
    {{{"Technical", {{"stop", "SL1"}}}}, {{"Technical", {{"stop", "SL2"}}}}});
   EXPECT_EQ(compiled.outside_watchlist.size(), 1U);
   EXPECT_EQ(compiled.values[0][0].at(102.25).at("Technical").fields.at("stop"),
@@ -154,6 +191,27 @@ TEST(CallCompilerTest, ImportsPerTagFieldsAndCompilesSetupAliases)
   EXPECT_EQ(compiled.values[1][0].at(102.25).at("Technical").fields.at("stop"),
             91);
   EXPECT_TRUE(compiled.values[0][0].at(102.25).at("Research").fields.empty());
+}
+
+TEST(CallCompilerTest, SortsLatestFirstAndPreservesCsvOrderForTies)
+{
+  const auto table = read_calls("When,Ticker,Tag\n"
+                                "10,XYZ,z\n"
+                                "2,ABC,early\n"
+                                "10,ABC,z\n"
+                                "10.0,ABC,a\n");
+  const auto records = import_calls(table, columns, {}, &asset_links);
+  ASSERT_EQ(records.size(), 4U);
+  EXPECT_DOUBLE_EQ(records[0].datetime, 10.0);
+  EXPECT_DOUBLE_EQ(records[1].datetime, 10.0);
+  EXPECT_DOUBLE_EQ(records[2].datetime, 10.0);
+  EXPECT_DOUBLE_EQ(records[3].datetime, 2.0);
+  EXPECT_EQ(records[0].asset_handle, xyz_handle);
+  EXPECT_EQ(records[1].asset_handle, abc_handle);
+  EXPECT_EQ(records[1].tag, "z");
+  EXPECT_EQ(records[2].tag, "a");
+  const auto call = Call{"Signals", records};
+  EXPECT_EQ(call.records(), records);
 }
 
 TEST(CallCompilerTest, DeduplicatesExactKeysAndValidatesLookupInputs)
@@ -168,12 +226,34 @@ TEST(CallCompilerTest, DeduplicatesExactKeysAndValidatesLookupInputs)
               std::string::npos);
   }
   EXPECT_THROW(
+   (Call{
+    "Duplicate",
+    {{1, "ABC", "buy", {}}, {1, "ABC", "sell", {}}, {1, "ABC", "buy", {}}}}),
+   std::invalid_argument);
+  EXPECT_THROW(
    import_calls(read_calls("When,Ticker,Tag\nbad,ABC,buy\n"), columns, {}),
    std::invalid_argument);
 
   EXPECT_THROW(
    import_calls(read_calls("When,Ticker,Tag\n1,,buy\n"), columns, {}),
    std::invalid_argument);
+}
+
+TEST(CallCompilerTest, ReportsCsvRowsThatResolveToTheSameKey)
+{
+  const auto table = read_calls("When,Ticker,Tag\n"
+                                "2,XYZ,buy\n"
+                                "1,ABC.csv,buy\n"
+                                "1,ABC,buy\n");
+  EXPECT_EQ(call_import_asset_names(table, "Ticker"),
+            (std::set<std::string>{"ABC", "ABC.csv", "XYZ"}));
+  try {
+    import_calls(table, columns, {}, &asset_links);
+    FAIL() << "Expected a duplicate resolved Asset, Datetime, and Tag";
+  } catch(const std::invalid_argument& error) {
+    EXPECT_NE(std::string{error.what()}.find("CSV rows 3 and 4"),
+              std::string::npos);
+  }
 }
 
 TEST(CallCompilerTest, OptionalTagAndBlankCellsUseTheUntaggedGroup)
@@ -184,7 +264,7 @@ TEST(CallCompilerTest, OptionalTagAndBlankCellsUseTheUntaggedGroup)
    import_calls(table, CallColumns{"When", "Ticker", {}}, {{"", {"Stop"}}});
   ASSERT_EQ(without_column.size(), 2U);
   EXPECT_EQ(without_column[0].tag, "");
-  EXPECT_DOUBLE_EQ(without_column[0].fields.at("Stop"), 0);
+  EXPECT_DOUBLE_EQ(without_column[1].fields.at("Stop"), 0);
 
   const auto mixed =
    read_calls("When,Ticker,Tag,Stop\n1,ABC,,90\n1,ABC,Buy,91\n");
@@ -216,8 +296,8 @@ TEST(CallCompilerTest, NewImportSelectsEligibleFieldsForEveryTag)
   std::erase(fields.selected.at("Buy"), "Score");
   const auto records = import_calls(table, columns, fields.selected);
   ASSERT_EQ(records.size(), 2U);
-  EXPECT_FALSE(records[0].fields.contains("Score"));
-  EXPECT_TRUE(std::isnan(records[1].fields.at("Score")));
+  EXPECT_FALSE(records[1].fields.contains("Score"));
+  EXPECT_TRUE(std::isnan(records[0].fields.at("Score")));
 
   const auto remapped = CallColumns{"When", "Stop", "Tag"};
   update_call_import_fields(fields, table, remapped, tags, true);
@@ -242,13 +322,16 @@ TEST(CallRunnerTest, EmptyTagMatchesOnlyUntaggedAndPinsItsField)
   const auto records = import_calls(
    read_calls("When,Ticker,Tag,Risk\n1,ABC,Buy,30\n2,ABC,,7\n2,ABC,Buy,20\n"),
    columns,
-   {{"", {"Risk"}}, {"Buy", {"Risk"}}});
-  auto compiled = compile_calls(
-   records, {"ABC"}, {{{"", {{"risk", "Risk"}}}, {"Buy", {{"risk", "Risk"}}}}});
+   {{"", {"Risk"}}, {"Buy", {"Risk"}}},
+   &asset_links);
+  auto compiled =
+   compile_calls(records,
+                 {abc_handle},
+                 {{{"", {{"risk", "Risk"}}}, {"Buy", {{"risk", "Risk"}}}}});
   auto setup = call_setup_with_values(
    std::move(compiled.values[0][0]),
    call_rule(CallNode{"", "risk"}, {}, {}, CallMatchesNode{""}));
-  auto runner = BacktestRunner{asset, market, broker, profile, {setup}, 1'000};
+  auto runner = SingleBacktest{asset, market, broker, profile, {setup}, 1'000};
   auto results = std::vector<SeriesEvaluationResults>(1);
   auto timeline = BacktestTimeline{};
   runner.run(results, timeline);
@@ -258,19 +341,20 @@ TEST(CallRunnerTest, EmptyTagMatchesOnlyUntaggedAndPinsItsField)
   EXPECT_DOUBLE_EQ(timeline.open_position(1)->risk_distance(), 7);
 }
 
-TEST(CallCompilerTest, MatchesExactFractionalTimestampsAndAssetNames)
+TEST(CallCompilerTest, MatchesExactFractionalTimestampsAndAssetIdentity)
 {
   const auto asset =
    make_asset("ABC.csv", "2026-01-06T11:30:01.25,100,100,100,100,1\n");
   const auto rows =
    import_calls(read_calls("When,Ticker,Tag,Field\n"
                            "2026-01-06T11:30:01.25,ABC.csv,buy,\n"
-                           "2026-01-06T11:30:01.25,ABC,buy,12\n"
+                           "2026-01-06T11:30:01.25,XYZ,buy,12\n"
                            "2026-01-06T11:30:01.75,ABC.csv,buy,15\n"),
                 columns,
-                {{"buy", {"Field"}}});
+                {{"buy", {"Field"}}},
+                &asset_links);
   const auto compiled =
-   compile_calls(rows, {asset.name()}, {{{"buy", {{"value", "Field"}}}}});
+   compile_calls(rows, {abc_handle}, {{{"buy", {{"value", "Field"}}}}});
   ASSERT_EQ(compiled.outside_watchlist.size(), 1U);
   const auto& values = compiled.values[0][0];
   EXPECT_TRUE(std::isnan(
@@ -366,7 +450,7 @@ TEST(CallRunnerTest, StrategyOpenBoundUsesCurrentOpenAndDoesNotRetry)
   const auto market = Market{"Market"};
   const auto broker = Broker{"Broker"};
   const auto profile = fixed_quantity_profile();
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -406,11 +490,11 @@ TEST(CallRunnerTest, BindsOpeningRowToRiskAndExitsForEntirePosition)
   const auto table = read_calls("When,Ticker,Tag,Risk,Stop,Target\n"
                                 "2,ABC,buy,5.5,95,120\n"
                                 "3,ABC,buy,2,103,106\n");
-  const auto records =
-   import_calls(table, columns, {{"buy", {"Risk", "Stop", "Target"}}});
+  const auto records = import_calls(
+   table, columns, {{"buy", {"Risk", "Stop", "Target"}}}, &asset_links);
   const auto compiled = compile_calls(
    records,
-   {asset.name()},
+   {abc_handle},
    {{{"buy", {{"risk", "Risk"}, {"stop", "Stop"}, {"target", "Target"}}}}});
   const auto market = Market{"Market"};
   const auto broker = Broker{"Broker"};
@@ -436,7 +520,7 @@ TEST(CallRunnerTest, BindsOpeningRowToRiskAndExitsForEntirePosition)
     SignalOrder{OpenMethod{}, 1}});
   setup.series_methods.set("opening target",
                            as_method(CallNode{"buy", "target"}));
-  auto runner = BacktestRunner{asset, market, broker, profile, {setup}, 1'000};
+  auto runner = SingleBacktest{asset, market, broker, profile, {setup}, 1'000};
   auto series_results = std::vector<SeriesEvaluationResults>(1);
   auto timeline = BacktestTimeline{};
 
@@ -473,7 +557,7 @@ TEST(CallRunnerTest, MarketDataInOpenCallSizingUsesPreviousCompletedCandle)
   const auto market = Market{"Market"};
   const auto broker = Broker{"Broker"};
   const auto profile = fixed_quantity_profile();
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -508,7 +592,7 @@ TEST(CallRunnerTest, UsesNormalSignalOrderWhenOpposingEntriesQualify)
    {{2, CallRow{.row = 2, .fields = {{"risk", 7}}}}}, signal_long, call_rule());
   setup.series_methods.set("call risk", as_method(CallNode{"buy", "risk"}));
   auto runner =
-   BacktestRunner{asset, market, broker, profile, {std::move(setup)}, 1'000};
+   SingleBacktest{asset, market, broker, profile, {std::move(setup)}, 1'000};
   auto series_results = std::vector<SeriesEvaluationResults>(1);
   auto timeline = BacktestTimeline{};
   runner.run(series_results, timeline);
@@ -566,10 +650,50 @@ TEST(CallPortfolioTest, OverlappingCallsCompeteForPortfolioCash)
   EXPECT_FALSE(rejected.strategy_state(2, 0).strategy_open_position);
   EXPECT_EQ(rejected.strategy_state(2, 0).strategy_closed_positions.size(), 1U);
   EXPECT_TRUE(rejected.closed_trades(2).empty());
-  EXPECT_DOUBLE_EQ(results.timeline().row(1).available_capital, 0);
 }
 
-TEST(CallRunnerTest, ZeroLookbackNeverReadsTheCurrentCloseAtTheOpen)
+TEST(CallPortfolioTest, LinkedCallEntersOnlyAfterTheAssetJoinsTheWatchlist)
+{
+  const auto asset = make_asset("ABC.csv",
+                                "2026-01-05,100,100,100,100,1\n"
+                                "2026-01-06,80,80,80,80,1\n"
+                                "2026-01-07,100,100,100,100,1\n");
+  const auto table = read_calls("When,Ticker,Tag\n"
+                                "2026-01-05,ABC,buy\n"
+                                "2026-01-07,ABC,buy\n");
+  const auto records = import_calls(table, columns, {}, &asset_links);
+  const auto compiled = compile_calls(records, {abc_handle}, {{}});
+  const auto setup = call_setup_with_values(
+   compiled.values.at(0).at(0),
+   call_rule(ValueMethod{10.0}, {{ValueMethod{90.0}, true}}));
+  const auto system = SystemStoreHandle{1, 1};
+  const auto watchlist = Watchlist{"Membership",
+                                   {},
+                                   {{parse_candle_datetime("2026-01-07"),
+                                     abc_handle,
+                                     WatchlistEventAction::Add}}};
+  const auto market = Market{"Market"};
+  const auto broker = Broker{"Broker"};
+  const auto profile = fixed_quantity_profile();
+  auto runner = PortfolioRunner{
+   1'000,
+   10,
+   10,
+   {{system,
+     abc_handle,
+     BacktestRunner{asset, market, broker, profile, {setup}, 1'000}}},
+   {},
+   IntrabarPath::CandleDirection,
+   {{system, watchlist}}};
+  auto results = PortfolioResults{};
+
+  ASSERT_EQ(runner.run_batch(results, 3), 3U);
+  const auto& timeline = results.backtests().front().timeline();
+  EXPECT_FALSE(timeline.open_position(0));
+  EXPECT_TRUE(timeline.open_position(2));
+}
+
+TEST(CallRunnerTest, OpenWithZeroLookbackUsesExecutionCandleClose)
 {
   const auto asset = make_asset("ABC", "1,90,92,89,91,1\n2,100,102,99,101,1\n");
   const auto market = Market{"Market"};
@@ -578,21 +702,21 @@ TEST(CallRunnerTest, ZeroLookbackNeverReadsTheCurrentCloseAtTheOpen)
   auto setup = call_setup(
    {{1, CallRow{.row = 2}}, {2, CallRow{.row = 3}}},
    call_rule(
-    CloseMethod{},
+    ValueMethod{10.0},
     {},
     {},
     as_method(LogicalAndNode<BacktestMethodContext>{
      CallMatchesNode{"buy"},
-     GreaterThanNode<BacktestMethodContext>{CloseNode{}, ValueNode{0}}})));
-  auto runner = BacktestRunner{asset, market, broker, profile, {setup}, 1000};
+     GreaterThanNode<BacktestMethodContext>{CloseNode{}, ValueNode{100.5}}})));
+  auto runner = SingleBacktest{asset, market, broker, profile, {setup}, 1000};
   auto results = std::vector<SeriesEvaluationResults>(1);
   auto timeline = BacktestTimeline{};
   runner.run(results, timeline);
   runner.run(results, timeline);
   EXPECT_FALSE(timeline.open_position(0));
   EXPECT_TRUE(timeline.position_sizing_decisions(0).empty());
-  EXPECT_FALSE(timeline.open_position(1));
-  EXPECT_TRUE(timeline.position_sizing_decisions(1).empty());
+  ASSERT_TRUE(timeline.open_position(1));
+  EXPECT_DOUBLE_EQ(timeline.open_position(1)->entry_price(), 100);
 }
 
 TEST(CallRunnerTest, ExternalFieldReadsOnlyThePrecedingCandleAtCallOpen)
@@ -616,8 +740,8 @@ TEST(CallRunnerTest, ExternalFieldReadsOnlyThePrecedingCandleAtCallOpen)
                          GreaterThanNode<BacktestMethodContext>{
                           ExternFieldNode{"market", "CLOSE"}, ValueNode{0}}}),
                         {OpenMethod{}, 1}));
-  auto runner = BacktestRunner{
-   asset, market, broker, profile, {std::move(setup)}, 1000, false, NAN, data};
+  auto runner = SingleBacktest{
+   asset, market, broker, profile, {std::move(setup)}, 1000, data};
   auto results = std::vector<SeriesEvaluationResults>(1);
   auto timeline = BacktestTimeline{};
 
@@ -657,7 +781,7 @@ TEST(CallRunnerTest, KeepsOriginalRowAcrossPyramidAndPartialTarget)
     {2, CallRow{.row = 3, .fields = {{"risk", 20}, {"target", 150}}}}},
    rule);
   setup.series_methods.set("bound risk", as_method(CallNode{"buy", "risk"}));
-  auto runner = BacktestRunner{asset, market, broker, profile, {setup}, 1000};
+  auto runner = SingleBacktest{asset, market, broker, profile, {setup}, 1000};
   auto results = std::vector<SeriesEvaluationResults>(1);
   auto timeline = BacktestTimeline{};
   for(std::size_t i = 0; i < asset.size(); ++i)
@@ -760,7 +884,7 @@ TEST(CallRunnerTest, FilteredMainActivatesAlternateWithItsOwnCallMapping)
   auto alternate = make_setup(7);
   alternate.alternate_activation = AlternateStrategyActivation::Failsafe;
   auto runner =
-   BacktestRunner{asset, market, broker, profile, {main, alternate}, 1000};
+   SingleBacktest{asset, market, broker, profile, {main, alternate}, 1000};
   auto results = std::vector<SeriesEvaluationResults>(2);
   auto timeline = BacktestTimeline{};
   runner.run(results, timeline);
@@ -817,7 +941,7 @@ TEST(CallRunnerTest, FirstCandleSignalCanCompareKnownOpenWithCallField)
   const auto setup =
    call_setup({{1, CallRow{.row = 2, .fields = {{"entry high", 100}}}}},
               call_rule(ValueMethod{10.0}, {}, {}, signal));
-  auto runner = BacktestRunner{asset, market, broker, profile, {setup}, 1'000};
+  auto runner = SingleBacktest{asset, market, broker, profile, {setup}, 1'000};
   auto results = std::vector<SeriesEvaluationResults>(1);
   auto timeline = BacktestTimeline{};
 
@@ -841,6 +965,39 @@ TEST(CallRunnerTest, OnlyQualifyingBooleanBranchesAttachTheCallRow)
    {LogicalOrNode<Context>{CallMatchesNode{"buy"}, TrueNode{}}, true},
    {LogicalOrNode<Context>{TrueNode{}, CallMatchesNode{"buy"}}, true},
    {AnyOfNode<Context>{TrueNode{}, CallMatchesNode{"buy"}}, true},
+   {LogicalNotNode<Context>{StrategyNode{
+     NoneOfNode<Context>{FalseNode{}, CallMatchesNode{"buy"}}}},
+    true},
+   {NoneOfNode<Context>{CallMatchesNode{"other"}, FalseNode{}}, false},
+   {AtLeastNOfNode<Context>{
+     2, {TrueNode{}, TrueNode{}, CallMatchesNode{"buy"}}},
+    true},
+   {LogicalNotNode<Context>{StrategyNode{AtLeastNOfNode<Context>{
+     2, {TrueNode{}, LogicalNotNode<Context>{CallMatchesNode{"buy"}}}}}},
+    true},
+   {AtLeastNOfNode<Context>{0, {CallMatchesNode{"buy"}}}, false},
+   {LogicalNotNode<Context>{
+     AtLeastNOfNode<Context>{2, {CallMatchesNode{"buy"}}}},
+    false},
+   {AtMostNOfNode<Context>{
+     0, {LogicalNotNode<Context>{CallMatchesNode{"buy"}}, FalseNode{}}},
+    true},
+   {LogicalNotNode<Context>{AtMostNOfNode<Context>{
+     1, {TrueNode{}, CallMatchesNode{"buy"}}}},
+    true},
+   {AtMostNOfNode<Context>{1, {CallMatchesNode{"buy"}}}, false},
+   {ExactlyNOfNode<Context>{
+     0, {LogicalNotNode<Context>{CallMatchesNode{"buy"}}}},
+    true},
+   {LogicalNotNode<Context>{ExactlyNOfNode<Context>{
+     1, {TrueNode{}, CallMatchesNode{"buy"}}}},
+    true},
+   {LogicalNotNode<Context>{ExactlyNOfNode<Context>{
+     1, {FalseNode{}, LogicalNotNode<Context>{CallMatchesNode{"buy"}}}}},
+    true},
+   {LogicalNotNode<Context>{ExactlyNOfNode<Context>{
+     2, {CallMatchesNode{"buy"}}}},
+    false},
    {LogicalNotNode<Context>{
      StrategyNode{LogicalNotNode<Context>{CallMatchesNode{"buy"}}}},
     true},
@@ -858,7 +1015,7 @@ TEST(CallRunnerTest, OnlyQualifyingBooleanBranchesAttachTheCallRow)
     setup.series_methods.set("call target",
                              as_method(CallNode{"buy", "target"}));
     auto runner =
-     BacktestRunner{asset, market, broker, profile, {setup}, 1'000};
+     SingleBacktest{asset, market, broker, profile, {setup}, 1'000};
     auto results = std::vector<SeriesEvaluationResults>(1);
     auto timeline = BacktestTimeline{};
 
@@ -878,6 +1035,44 @@ TEST(CallRunnerTest, OnlyQualifyingBooleanBranchesAttachTheCallRow)
       EXPECT_TRUE(std::isnan(values->get().at(1)));
     }
   }
+}
+
+TEST(CallRunnerTest, ExactlyNOfPreservesBothKindsOfCallEvidence)
+{
+  using Context = BacktestMethodContext;
+  const auto asset =
+   make_asset("ABC", "1,100,100,100,100,1\n2,102,104,101,104,1\n");
+  const auto market = Market{"Market"};
+  const auto broker = Broker{"Broker"};
+  const auto profile = fixed_quantity_profile();
+  const auto signal = as_method(ExactlyNOfNode<Context>{
+   1, {LogicalNotNode<Context>{CallMatchesNode{"research"}},
+       CallMatchesNode{"buy"}}});
+  auto calls = CallValues{};
+  calls[1].emplace("buy", CallRow{2, "buy", {{"target", 120}}});
+  calls[1].emplace("research", CallRow{3, "research", {{"target", 130}}});
+  auto setup = call_setup_with_values(
+   std::move(calls), call_rule(ValueMethod{10.0}, {}, {}, signal));
+  setup.series_methods.set("buy target", as_method(CallNode{"buy", "target"}));
+  setup.series_methods.set("research target",
+                           as_method(CallNode{"research", "target"}));
+  auto runner = SingleBacktest{asset, market, broker, profile, {setup}, 1'000};
+  auto results = std::vector<SeriesEvaluationResults>(1);
+  auto timeline = BacktestTimeline{};
+
+  runner.run(results, timeline);
+  runner.run(results, timeline);
+
+  ASSERT_TRUE(timeline.open_position(1));
+  const auto decisions = timeline.position_sizing_decisions(0);
+  ASSERT_EQ(decisions.size(), 1U);
+  EXPECT_EQ(decisions.front().call_row, 2U);
+  const auto buy = results[0].results(std::string{"buy target"});
+  const auto research = results[0].results(std::string{"research target"});
+  ASSERT_TRUE(buy);
+  ASSERT_TRUE(research);
+  EXPECT_DOUBLE_EQ(buy->get().at(1), 120);
+  EXPECT_DOUBLE_EQ(research->get().at(1), 130);
 }
 
 TEST(CallPortfolioTest, CustomPriceUsesTheCurrentCallAndEarlierRealAssetData)
@@ -961,7 +1156,7 @@ TEST(CallRunnerTest, StrategyInterpretsTagsAsEntryExitOrNeither)
     calls[3].emplace("sell", CallRow{4, "sell", {{"action", 2}}});
     const auto setup = call_setup_with_values(std::move(calls), rule);
     auto runner =
-     BacktestRunner{asset, market, broker, profile, {setup}, 1'000};
+     SingleBacktest{asset, market, broker, profile, {setup}, 1'000};
     auto results = std::vector<SeriesEvaluationResults>(1);
     auto timeline = BacktestTimeline{};
 

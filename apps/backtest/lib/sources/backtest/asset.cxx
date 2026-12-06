@@ -36,9 +36,9 @@ public:
   {
   }
 
-  auto operator==(const Asset& other) const noexcept -> bool
+  auto operator==(this const Asset& self, const Asset& other) noexcept -> bool
   {
-    return name_ == other.name_ && equivalent_rules(other);
+    return self.name_ == other.name_ && self.equivalent_rules(other);
   }
 
   auto name(this const Asset& self) noexcept -> const std::string&

@@ -20,10 +20,6 @@ static_assert(
  std::same_as<ComparatorNode, ErasedNode<RequestedOrderMethodContext>>);
 static_assert(
  std::same_as<ComparatorMethod, ErasedSeriesMethod<RequestedOrderMethodContext>>);
-static_assert(
- std::same_as<EntryFilterNode, ErasedNode<EntryFilterMethodContext>>);
-static_assert(
- std::same_as<EntryFilterMethod, ErasedSeriesMethod<EntryFilterMethodContext>>);
 
 static_assert(std::constructible_from<ComparatorNode, ValueNode>);
 static_assert(!std::constructible_from<ComparatorNode, TrueNode>);

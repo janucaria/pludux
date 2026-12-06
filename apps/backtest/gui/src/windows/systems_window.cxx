@@ -20,7 +20,7 @@ export module pludux.apps.backtest:windows.systems_window;
 
 import pludux.backtest;
 import :window_context;
-import :condition_node_editor;
+import :ui.node_editor;
 import pludux;
 import :ui.widgets;
 
@@ -54,6 +54,8 @@ private:
   {
     const auto& state = context.app_state();
     const auto& handles = state.get_system_handles();
+    const auto duplicates =
+     state.duplicate_resource_names<backtest::SystemStoreHandle>();
     if(ImGui::Button(PLUDUX_ICON_ADD " New System")) {
       self.editing_handle_.reset();
       self.editing_ = std::make_shared<backtest::System>();
@@ -70,8 +72,10 @@ private:
         continue;
       ++visible;
       ImGui::PushID(static_cast<int>(index));
+      const auto label =
+       WindowContext::resource_label(system.name(), duplicates);
       const auto action =
-       ui::resource_row(system.name().c_str(),
+       ui::resource_row(label.c_str(),
                         state.selected_system_handle() == handle,
                         index,
                         handles.size());
@@ -87,7 +91,10 @@ private:
         context.push_edit("Duplicate System",
                           [handle](ApplicationState& candidate) {
                             auto copy = candidate.get_system(handle);
-                            copy.name(copy.name() + " Copy");
+                            copy.name(
+                             candidate
+                              .copy_resource_name<backtest::SystemStoreHandle>(
+                               copy.name()));
                             candidate.add_system(std::move(copy));
                           });
       } else if(action == ui::ResourceRowAction::MoveUp) {
@@ -208,6 +215,10 @@ private:
 
     try {
       const auto calls = state.compiled_calls(system);
+      if(calls && !calls->dangling_assets.empty())
+        ImGui::TextDisabled(
+         "Dangling Assets in Call (%zu records). Resolve in Calls.",
+         calls->dangling_assets.size());
       if(calls && !calls->outside_watchlist.empty() &&
          ImGui::TreeNode("Outside Watchlist",
                          "Outside Watchlist (%zu)",
@@ -465,7 +476,7 @@ private:
                      "Decide whether a fresh initial Requested Order may enter "
                      "Portfolio ranking.");
     auto entry_filter = setup.entry_filter();
-    if(backtest::gui::entry_filter_node_editor(entry_filter))
+    if(ui::render_node(entry_filter))
       setup.entry_filter(std::move(entry_filter));
   }
 
@@ -595,8 +606,11 @@ private:
     auto value = *self.editing_;
     if(!context.app_state().is_system_ready(value))
       return;
-    if(value.name().empty())
-      value.name("Unnamed");
+    if(!context.prepare_resource_name<backtest::SystemStoreHandle>(
+        value, self.editing_handle_)) {
+      return;
+    }
+    self.editing_->name(value.name());
     context.push_edit(
      self.editing_handle_ ? "Edit System" : "Add System",
      [handle = self.editing_handle_,

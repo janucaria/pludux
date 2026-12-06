@@ -7,23 +7,23 @@ module;
 #include <utility>
 #include <vector>
 
-export module pludux.apps.backtest.document_state;
+export module pludux.backtest:document_state;
 
-import pludux.backtest;
+import :store_handle;
 
-export namespace pludux::apps {
+export namespace pludux::backtest {
 
 class DocumentState {
-  auto other_handles() const noexcept
+  auto other_handles(this const DocumentState& self) noexcept
   {
-    return std::tie(portfolio_handles_,
-                    system_handles_,
-                    asset_handles_,
-                    watchlist_handles_,
-                    strategy_handles_,
-                    market_handles_,
-                    broker_handles_,
-                    profile_handles_);
+    return std::tie(self.portfolio_handles_,
+                    self.system_handles_,
+                    self.asset_handles_,
+                    self.watchlist_handles_,
+                    self.strategy_handles_,
+                    self.market_handles_,
+                    self.broker_handles_,
+                    self.profile_handles_);
   }
 
 public:
@@ -52,9 +52,10 @@ public:
 
   bool operator==(const DocumentState&) const noexcept = default;
 
-  bool same_other_handles(const DocumentState& other) const noexcept
+  bool same_other_handles(this const DocumentState& self,
+                          const DocumentState& other) noexcept
   {
-    return other_handles() == other.other_handles();
+    return self.other_handles() == other.other_handles();
   }
 
 #define PLUDUX_DOCUMENT_STATE_HANDLES(Resource, resource)                     \
@@ -123,4 +124,4 @@ private:
   std::vector<backtest::CallStoreHandle> call_handles_;
 };
 
-} // namespace pludux::apps
+} // namespace pludux::backtest

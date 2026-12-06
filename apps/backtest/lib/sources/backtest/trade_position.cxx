@@ -466,38 +466,6 @@ public:
     }
   }
 
-  auto is_stop_loss_triggered(this const TradePosition& self,
-                              std::size_t index,
-                              double high,
-                              double low) noexcept -> bool
-  {
-    if(self.is_closed() || index >= self.stop_loss_levels_.size()) {
-      return false;
-    }
-    const auto& level = self.stop_loss_levels_[index];
-    if(!level.active()) {
-      return false;
-    }
-    return self.is_long_direction() ? low <= level.effective_price()
-                                    : high >= level.effective_price();
-  }
-
-  auto is_take_profit_triggered(this const TradePosition& self,
-                                std::size_t index,
-                                double high,
-                                double low) noexcept -> bool
-  {
-    if(self.is_closed() || index >= self.take_profit_levels_.size()) {
-      return false;
-    }
-    const auto& level = self.take_profit_levels_[index];
-    if(!level.active()) {
-      return false;
-    }
-    return self.is_long_direction() ? level.price() < high
-                                    : level.price() > low;
-  }
-
 private:
   std::size_t trade_id_;
   std::size_t strategy_index_;

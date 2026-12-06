@@ -70,7 +70,8 @@ private:
 namespace std {
 template<>
 struct hash<pludux::MethodKey> {
-  auto operator()(const pludux::MethodKey& method) const noexcept -> size_t
+  auto operator()(this const hash&, const pludux::MethodKey& method) noexcept
+   -> size_t
   {
     return method.hash_method_(method.impl_);
   }

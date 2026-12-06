@@ -20,9 +20,8 @@ optional.
 }
 ```
 
-Version 1 files with the legacy `execution.intrabarPath` field still import.
-Backtests use the Portfolio's Intrabar Path, and current Strategy exports omit
-the legacy field. [Intrabar Path](execution.md#intrabar-path)
+Set the Intrabar Path on the Portfolio that runs the Strategy.
+[Intrabar Path](execution.md#intrabar-path)
 
 An omitted field uses the value from a freshly constructed `Strategy` or nested
 rule type. This applies to position sections and rule properties, collections,
@@ -91,6 +90,7 @@ defaults under `positions.long.entry`.
 This fragment uses the previous candle's Asset data in the Signal, calculates
 95% of the execution candle's closing price, and starts price exits at the
 next real open. The execution candle must touch the computed price to fill.
+[Signal prices and Asset Lookback](execution.md#signal-prices-and-asset-lookback)
 
 ```json
 {
@@ -105,18 +105,6 @@ next real open. The execution candle must touch the computed price to fill.
   "priceExitsStart": "NEXT_BAR"
 }
 ```
-
-Pludux reads the older `delay` field as `assetLookback`. Exports write
-`assetLookback`. Older results can change when a Signal combines Asset data
-with Calls, position state, or account state.
-
-Existing `timing` values still import for entries, signal exits, and
-pyramiding. `NEXT_OPEN` maps to `MARKET_DATA.OPEN` and Asset Lookback 1.
-`CURRENT_CLOSE` maps to `MARKET_DATA.CLOSE` and Asset Lookback 0. A migrated
-entry uses `CURRENT_BAR` for `NEXT_OPEN` or `NEXT_BAR` for `CURRENT_CLOSE`.
-When a legacy entry omits the lookback and `priceExitsStart`, its `timing`
-continues to determine the fill even if the file contains an old `price`
-field. [Signal prices and Asset Lookback](execution.md#signal-prices-and-asset-lookback)
 
 ## Method objects
 
@@ -154,8 +142,7 @@ that tag while it is open.
 
 Every method object that is present must include its canonical `method`
 discriminator. Operands and payloads remain required when the concrete node has
-no valid default. Export always writes the full canonical representation and
-never emits legacy aliases.
+no valid default. Export writes the full canonical representation.
 
 ## Above By and Below By comparisons
 

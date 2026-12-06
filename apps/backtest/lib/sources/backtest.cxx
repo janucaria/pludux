@@ -25,6 +25,8 @@ export import :store_data_resolver;
 export import :store_descriptor;
 export import :store_arena;
 export import :store;
+export import :document_state;
+export import :workspace;
 export import :calls;
 export import :call_csv_import;
 export import :table_field_parsing;
@@ -78,6 +80,8 @@ export import :risk_distance_node;
 export import :position_method;
 export import :position_node;
 export import :call_node;
+export import :price_in_range_node;
+export import :price_tick_node;
 export import :extern_field_node;
 export import :pyramiding_layer_method;
 export import :pyramiding_layer_node;
@@ -214,6 +218,8 @@ auto format_datetime(std::time_t timestamp) -> std::string
   using namespace std::chrono;
 
   const auto tm_ptr = std::localtime(&timestamp);
+  if(!tm_ptr)
+    return {};
   const auto& tm = *tm_ptr;
 
   // Example: "29 Jan 2025 14:30:00"
@@ -229,6 +235,17 @@ auto format_datetime(std::time_t timestamp) -> std::string
   }
 
   return formated_datetime;
+}
+
+auto format_candle_datetime(double datetime) -> std::string
+{
+  if(datetime >= static_cast<double>(std::numeric_limits<std::time_t>::min()) &&
+     datetime < static_cast<double>(std::numeric_limits<std::time_t>::max())) {
+    auto formatted = format_datetime(static_cast<std::time_t>(datetime));
+    if(!formatted.empty())
+      return formatted;
+  }
+  return std::format("{:.17g}", datetime);
 }
 
 auto format_currency(double value) -> std::string

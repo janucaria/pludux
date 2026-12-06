@@ -60,14 +60,21 @@ public:
     self.render_about_popup();
   }
 
+  auto uses_single_pane(this const DockspaceWindow& self) -> bool
+  {
+    return self.single_pane_;
+  }
+
 private:
   bool open_about_popup_{false};
-  bool desktop_layout_initialized_{false};
+  bool layout_initialized_{false};
+  bool single_pane_{false};
 
   static auto toolbar_label(const char* icon, const char* text, const char* id)
    -> std::string
   {
-    return std::format("{} {}##{}", icon, text, id);
+    return *text ? std::format("{} {}##{}", icon, text, id)
+                 : std::format("{}##{}", icon, id);
   }
 
   void render_toolbar(this DockspaceWindow& self, WindowContext& context)
@@ -87,23 +94,37 @@ private:
      ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding,
      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(PLUDUX_ICON_CATEGORY_PRICE_VOLUME
-                           "  Pludux Backtest");
-    ImGui::SameLine(0.0f, 18.0f);
+    const auto compact = ImGui::GetContentRegionAvail().x < 520.0f;
+    if(!compact) {
+      ImGui::AlignTextToFramePadding();
+      ImGui::TextUnformatted(PLUDUX_ICON_CATEGORY_PRICE_VOLUME
+                             "  Pludux Backtest");
+      ImGui::SameLine(0.0f, 18.0f);
+    }
 
     if(ImGui::Button(
-        toolbar_label(PLUDUX_ICON_IMPORT, "Open", "open").c_str())) {
+        toolbar_label(PLUDUX_ICON_IMPORT, compact ? "" : "Open", "open")
+         .c_str())) {
       self.open_application(context);
     }
+    if(compact) {
+      ImGui::SetItemTooltip("Open");
+    }
     ImGui::SameLine();
-    if(ImGui::Button(toolbar_label(PLUDUX_ICON_SAVE, "Save", "save").c_str())) {
+    if(ImGui::Button(
+        toolbar_label(PLUDUX_ICON_SAVE, compact ? "" : "Save", "save")
+         .c_str())) {
       self.save_application(context);
+    }
+    if(compact) {
+      ImGui::SetItemTooltip("Save");
     }
 
     ImGui::SameLine(0.0f, 18.0f);
     ImGui::BeginDisabled(!context.has_undo());
-    if(ImGui::Button(toolbar_label(PLUDUX_ICON_UNDO, "Undo", "undo").c_str())) {
+    if(ImGui::Button(
+        toolbar_label(PLUDUX_ICON_UNDO, compact ? "" : "Undo", "undo")
+         .c_str())) {
       context.push_undo();
     }
     if(ImGui::IsItemHovered() && context.undo_label()) {
@@ -113,7 +134,9 @@ private:
 
     ImGui::SameLine();
     ImGui::BeginDisabled(!context.has_redo());
-    if(ImGui::Button(toolbar_label(PLUDUX_ICON_REDO, "Redo", "redo").c_str())) {
+    if(ImGui::Button(
+        toolbar_label(PLUDUX_ICON_REDO, compact ? "" : "Redo", "redo")
+         .c_str())) {
       context.push_redo();
     }
     if(ImGui::IsItemHovered() && context.redo_label()) {
@@ -121,15 +144,20 @@ private:
     }
     ImGui::EndDisabled();
 
-    const auto about_label = PLUDUX_ICON_INFO " About";
-    const auto about_width = ImGui::CalcTextSize(about_label).x +
-                             (2.0f * ImGui::GetStyle().FramePadding.x);
+    const auto about_label =
+     toolbar_label(PLUDUX_ICON_INFO, compact ? "" : "About", "about");
+    const auto about_width =
+     ImGui::CalcTextSize(about_label.c_str(), nullptr, true).x +
+     (2.0f * ImGui::GetStyle().FramePadding.x);
     ImGui::SameLine();
     const auto about_x =
      ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - about_width;
     ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), about_x));
-    if(ImGui::Button(about_label)) {
+    if(ImGui::Button(about_label.c_str())) {
       self.open_about_popup_ = true;
+    }
+    if(compact) {
+      ImGui::SetItemTooltip("About");
     }
 
     ImGui::EndChild();
@@ -143,27 +171,33 @@ private:
     const auto dockspace_id = ImGui::GetID("MainDockSpace");
     ImGui::DockSpace(dockspace_id, size, dockspace_flags);
 
-    if(self.desktop_layout_initialized_) {
+    if(self.layout_initialized_) {
       return;
     }
-    self.desktop_layout_initialized_ = true;
+    self.layout_initialized_ = true;
+    self.single_pane_ = size.x < 640.0f;
     ImGui::DockBuilderRemoveNode(dockspace_id);
     ImGui::DockBuilderAddNode(dockspace_id,
                               dockspace_flags | ImGuiDockNodeFlags_DockSpace);
     ImGui::DockBuilderSetNodeSize(dockspace_id, size);
 
-    auto dock_left_id = dockspace_id;
-    auto dock_right_id = ImGui::DockBuilderSplitNode(
-     dock_left_id, ImGuiDir_Right, 0.3f, nullptr, &dock_left_id);
-    auto dock_left_down_id = ImGui::DockBuilderSplitNode(
-     dock_left_id, ImGuiDir_Down, 0.3f, nullptr, &dock_left_id);
-    auto dock_right_down_id = ImGui::DockBuilderSplitNode(
-     dock_right_id, ImGuiDir_Down, 0.5f, nullptr, &dock_right_id);
+    auto chart_dock = dockspace_id;
+    auto overview_dock = dockspace_id;
+    auto trades_dock = dockspace_id;
+    auto resources_dock = dockspace_id;
+    if(!self.single_pane_) {
+      overview_dock = ImGui::DockBuilderSplitNode(
+       chart_dock, ImGuiDir_Right, 0.3f, nullptr, &chart_dock);
+      trades_dock = ImGui::DockBuilderSplitNode(
+       chart_dock, ImGuiDir_Down, 0.3f, nullptr, &chart_dock);
+      resources_dock = ImGui::DockBuilderSplitNode(
+       overview_dock, ImGuiDir_Down, 0.5f, nullptr, &overview_dock);
+    }
 
-    ImGui::DockBuilderDockWindow("Chart", dock_left_id);
-    ImGui::DockBuilderDockWindow("Trades", dock_left_down_id);
-    ImGui::DockBuilderDockWindow("Events", dock_left_down_id);
-    ImGui::DockBuilderDockWindow("Overview", dock_right_id);
+    ImGui::DockBuilderDockWindow("Chart", chart_dock);
+    ImGui::DockBuilderDockWindow("Trades", trades_dock);
+    ImGui::DockBuilderDockWindow("Events", trades_dock);
+    ImGui::DockBuilderDockWindow("Overview", overview_dock);
     for(const auto* window : {"Portfolios",
                               "Markets",
                               "Brokers",
@@ -173,7 +207,7 @@ private:
                               "Watchlists",
                               "Calls",
                               "Assets"}) {
-      ImGui::DockBuilderDockWindow(window, dock_right_down_id);
+      ImGui::DockBuilderDockWindow(window, resources_dock);
     }
     ImGui::DockBuilderFinish(dockspace_id);
   }
@@ -219,9 +253,11 @@ private:
 #endif
   }
 
-  void save_application(this DockspaceWindow&, WindowContext& context)
+  void save_application(this DockspaceWindow& self, WindowContext& context)
   {
-    context.update_imgui_ini_settings();
+    if(!self.single_pane_) {
+      context.update_imgui_ini_settings();
+    }
     auto out_stream = std::ostringstream{};
     save_application_state_json(out_stream, context.app_state());
     const auto content = out_stream.str();

@@ -1,6 +1,5 @@
 #include <gtest/gtest.h>
 
-#include <memory>
 #include <random>
 #include <string>
 #include <vector>
@@ -115,7 +114,7 @@ TEST(MyersDiffTest, IdenticalStringProducesCopyOnly)
   EXPECT_EQ(patch.deleted_count(), 0u);
   EXPECT_EQ(patch.inserted_count(), 0u);
 
-  ASSERT_EQ(patch.operation_count(), 1u);
+  ASSERT_EQ(patch.operations().size(), 1u);
   ASSERT_EQ(collect_copy_counts(patch).size(), 1u);
   EXPECT_EQ(collect_copy_counts(patch)[0], 5u);
 }
@@ -130,7 +129,7 @@ TEST(MyersDiffTest, EmptyToEmpty)
 
   EXPECT_EQ(rebuilt, new_text);
   EXPECT_TRUE(patch.empty());
-  EXPECT_EQ(patch.operation_count(), 0u);
+  EXPECT_EQ(patch.operations().size(), 0u);
   EXPECT_EQ(patch.copied_count(), 0u);
   EXPECT_EQ(patch.deleted_count(), 0u);
   EXPECT_EQ(patch.inserted_count(), 0u);
@@ -149,7 +148,7 @@ TEST(MyersDiffTest, EmptyOldMeansInsertAll)
   EXPECT_EQ(patch.deleted_count(), 0u);
   EXPECT_EQ(patch.inserted_count(), 5u);
 
-  ASSERT_EQ(patch.operation_count(), 1u);
+  ASSERT_EQ(patch.operations().size(), 1u);
   EXPECT_EQ(collect_inserted_values(patch),
             std::vector<char>({'W', 'O', 'R', 'L', 'D'}));
 }
@@ -167,7 +166,7 @@ TEST(MyersDiffTest, EmptyNewMeansDeleteAll)
   EXPECT_EQ(patch.deleted_count(), 5u);
   EXPECT_EQ(patch.inserted_count(), 0u);
 
-  ASSERT_EQ(patch.operation_count(), 1u);
+  ASSERT_EQ(patch.operations().size(), 1u);
   ASSERT_EQ(collect_delete_counts(patch).size(), 1u);
   EXPECT_EQ(collect_delete_counts(patch)[0], 5u);
 }
@@ -223,150 +222,6 @@ TEST(MyersDiffTest, PatchOperationsAreCoalesced)
   EXPECT_EQ(copy_counts, (std::vector<std::size_t>{2u, 1u}));
   EXPECT_EQ(delete_counts, (std::vector<std::size_t>{2u}));
   EXPECT_EQ(inserted_values, (std::vector<int>{8, 9}));
-}
-
-struct Item {
-  int id{};
-  int payload{};
-
-  bool operator==(const Item&) const = default;
-};
-
-TEST(MyersDiffTest, ProjectionCanComparePointeeValue)
-{
-  std::vector<std::shared_ptr<Item>> old_seq{
-   std::make_shared<Item>(Item{1, 100}),
-   std::make_shared<Item>(Item{2, 200}),
-   std::make_shared<Item>(Item{3, 300})};
-
-  std::vector<std::shared_ptr<Item>> new_seq{
-   std::make_shared<Item>(Item{1, 100}),
-   std::make_shared<Item>(Item{3, 300}),
-   std::make_shared<Item>(Item{4, 400})};
-
-  const auto patch =
-   diff(old_seq, new_seq, [](const auto& p) -> const Item& { return *p; });
-
-  const auto rebuilt = patch.apply(old_seq);
-
-  ASSERT_EQ(rebuilt.size(), 3u);
-  EXPECT_EQ(rebuilt[0]->id, 1);
-  EXPECT_EQ(rebuilt[1]->id, 3);
-  EXPECT_EQ(rebuilt[2]->id, 4);
-}
-
-TEST(MyersDiffTest, ProjectionCanCompareByIdOnly)
-{
-  std::vector<std::shared_ptr<Item>> old_seq{
-   std::make_shared<Item>(Item{1, 10}),
-   std::make_shared<Item>(Item{2, 20}),
-   std::make_shared<Item>(Item{3, 30})};
-
-  std::vector<std::shared_ptr<Item>> new_seq{
-   std::make_shared<Item>(Item{1, 999}),
-   std::make_shared<Item>(Item{3, 777}),
-   std::make_shared<Item>(Item{4, 888})};
-
-  const auto patch = diff(
-   old_seq, new_seq, std::equal_to<>{}, [](const auto& p) { return p->id; });
-
-  const auto rebuilt = patch.apply(old_seq);
-
-  ASSERT_EQ(rebuilt.size(), 3u);
-  EXPECT_EQ(rebuilt[0]->id, 1);
-  EXPECT_EQ(rebuilt[1]->id, 3);
-  EXPECT_EQ(rebuilt[2]->id, 4);
-}
-
-TEST(MyersDiffTest, CustomEqualityCaseInsensitiveChars)
-{
-  const std::string old_text = "AbCdE";
-  const std::string new_text = "aBcDe";
-
-  const auto case_insensitive_equal = [](char lhs, char rhs) {
-    auto to_lower = [](unsigned char c) -> unsigned char {
-      if(c >= 'A' && c <= 'Z') {
-        return static_cast<unsigned char>(c - 'A' + 'a');
-      }
-      return c;
-    };
-    return to_lower(static_cast<unsigned char>(lhs)) ==
-           to_lower(static_cast<unsigned char>(rhs));
-  };
-
-  const auto patch = diff(old_text, new_text, case_insensitive_equal);
-  const auto rebuilt = patch.apply(old_text);
-
-  // Since equality is case-insensitive, all characters can be copied from
-  // old_text.
-  EXPECT_EQ(rebuilt, old_text);
-  EXPECT_NE(rebuilt, new_text);
-
-  EXPECT_EQ(patch.copied_count(), old_text.size());
-  EXPECT_EQ(patch.deleted_count(), 0u);
-  EXPECT_EQ(patch.inserted_count(), 0u);
-}
-
-TEST(MyersDiffTest, ApplyAsDifferentResultSequenceType)
-{
-  const std::vector<char> old_seq{'a', 'b', 'c', 'd'};
-  const std::string new_seq = "acXd";
-
-  const auto patch = diff(old_seq, new_seq);
-  const auto rebuilt = patch.apply_as<std::string>(old_seq);
-
-  EXPECT_EQ(rebuilt, new_seq);
-}
-
-TEST(MyersDiffTest, DifferentOldAndNewSequenceTypes)
-{
-  const std::vector<char> old_seq{'x', 'y', 'z'};
-  const std::string new_seq = "xQzR";
-
-  const auto patch = diff(old_seq, new_seq);
-  const auto rebuilt = patch.apply_as<std::string>(old_seq);
-
-  EXPECT_EQ(rebuilt, new_seq);
-}
-
-TEST(MyersDiffTest, SingleProjectionOverloadWorks)
-{
-  std::vector<std::shared_ptr<Item>> old_seq{
-   std::make_shared<Item>(Item{1, 10}), std::make_shared<Item>(Item{2, 20})};
-
-  std::vector<std::shared_ptr<Item>> new_seq{
-   std::make_shared<Item>(Item{1, 100}), std::make_shared<Item>(Item{3, 300})};
-
-  const auto patch =
-   diff(old_seq, new_seq, [](const auto& p) { return p->id; });
-
-  const auto rebuilt = patch.apply(old_seq);
-
-  ASSERT_EQ(rebuilt.size(), 2u);
-  EXPECT_EQ(rebuilt[0]->id, 1);
-  EXPECT_EQ(rebuilt[1]->id, 3);
-}
-
-TEST(MyersDiffTest, EqualityAndSharedProjectionOverloadWorks)
-{
-  const std::vector<int> old_seq{1, 2, 3};
-  const std::vector<int> new_seq{11, 12, 23};
-
-  const auto mod10_equal = [](int lhs, int rhs) {
-    return (lhs % 10) == (rhs % 10);
-  };
-
-  const auto identity_proj = [](int x) { return x; };
-
-  const auto patch = diff(old_seq, new_seq, mod10_equal, identity_proj);
-  const auto rebuilt = patch.apply(old_seq);
-
-  // According to mod-10 equality:
-  // 1 == 11, 2 == 12, 3 == 23, so everything can be copied.
-  EXPECT_EQ(rebuilt, old_seq);
-  EXPECT_EQ(patch.copied_count(), 3u);
-  EXPECT_EQ(patch.deleted_count(), 0u);
-  EXPECT_EQ(patch.inserted_count(), 0u);
 }
 
 TEST(MyersDiffTest, RepeatedElementsStillApplyCorrectly)
@@ -501,23 +356,6 @@ TEST(MyersDiffEdgeTest, PrefixSuffixOnlyChangeMiddle)
 
   auto patch = diff(old_seq, new_seq);
   check_basic_invariants(old_seq, new_seq, patch);
-}
-
-TEST(MyersDiffEdgeTest, AllEqualUnderProjection)
-{
-  std::vector<int> old_seq{1, 2, 3, 4};
-  std::vector<int> new_seq{5, 6, 7, 8};
-
-  auto patch = diff(old_seq, new_seq, [](int) { return 0; } // everything equal
-  );
-
-  auto rebuilt = patch.apply(old_seq);
-
-  // Should copy everything (no insert/delete)
-  EXPECT_EQ(rebuilt, old_seq);
-  EXPECT_EQ(patch.deleted_count(), 0u);
-  EXPECT_EQ(patch.inserted_count(), 0u);
-  EXPECT_EQ(patch.copied_count(), old_seq.size());
 }
 
 TEST(MyersDiffEdgeTest, RandomStressSmall)

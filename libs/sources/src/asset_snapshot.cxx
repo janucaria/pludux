@@ -2,7 +2,6 @@ module;
 
 #include <cstddef>
 #include <ctime>
-#include <limits>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -82,17 +81,6 @@ public:
     return AssetSnapshot{total, self.asset_history_, self.field_resolver_};
   }
 
-  auto at_open(this AssetSnapshot self) noexcept -> AssetSnapshot
-  {
-    self.open_only_ = true;
-    return self;
-  }
-
-  bool open_only() const noexcept
-  {
-    return open_only_;
-  }
-
   auto lookback(this AssetSnapshot self) noexcept -> std::size_t
   {
     return self.lookback_;
@@ -132,32 +120,24 @@ public:
 
   auto high(this AssetSnapshot self) noexcept -> double
   {
-    if(self.open_only_)
-      return std::numeric_limits<double>::quiet_NaN();
     return self.field_resolver_.get_highs(
      self.asset_history_)[self.data_index_()];
   }
 
   auto low(this AssetSnapshot self) noexcept -> double
   {
-    if(self.open_only_)
-      return std::numeric_limits<double>::quiet_NaN();
     return self.field_resolver_.get_lows(
      self.asset_history_)[self.data_index_()];
   }
 
   auto close(this AssetSnapshot self) noexcept -> double
   {
-    if(self.open_only_)
-      return std::numeric_limits<double>::quiet_NaN();
     return self.field_resolver_.get_closes(
      self.asset_history_)[self.data_index_()];
   }
 
   auto volume(this AssetSnapshot self) noexcept -> double
   {
-    if(self.open_only_)
-      return std::numeric_limits<double>::quiet_NaN();
     return self.field_resolver_.get_volumes(
      self.asset_history_)[self.data_index_()];
   }
@@ -165,14 +145,11 @@ public:
   auto data(this AssetSnapshot self, const std::string& field) noexcept
    -> double
   {
-    if(self.open_only_)
-      return std::numeric_limits<double>::quiet_NaN();
     return self.asset_history_[field][self.data_index_()];
   }
 
 private:
   std::size_t lookback_;
-  bool open_only_{};
   const AssetHistory& asset_history_;
   const AssetQuoteFieldResolver& field_resolver_;
 

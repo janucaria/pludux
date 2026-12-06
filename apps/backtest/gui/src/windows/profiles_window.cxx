@@ -67,6 +67,8 @@ private:
   {
     const auto& app_state = context.app_state();
     const auto& profile_handles = app_state.get_profile_handles();
+    const auto duplicates =
+     app_state.duplicate_resource_names<backtest::ProfileStoreHandle>();
     const auto system_ptr = app_state.selected_system_if_present();
 
     ImGui::BeginGroup();
@@ -97,8 +99,11 @@ private:
         const auto has_draft =
          self.selected_profile_handle_opt_ == profile_handle &&
          self.editing_profile_ptr_ && *self.editing_profile_ptr_ != profile;
-        const auto display_name =
-         has_draft ? profile.name() + " (Unsaved)" : profile.name();
+        auto display_name =
+         WindowContext::resource_label(profile.name(), duplicates);
+        if(has_draft) {
+          display_name += " (Unsaved)";
+        }
         const auto action = ui::resource_row(
          display_name.c_str(), selected, i, profile_handles.size());
         if(action == ui::ResourceRowAction::Edit) {
@@ -114,7 +119,9 @@ private:
            "Duplicate Profile", [profile_handle](ApplicationState& app_state) {
              const auto& value = app_state.get_profile(profile_handle);
              auto copy = value;
-             copy.name(value.name() + " Copy");
+             copy.name(
+              app_state.copy_resource_name<backtest::ProfileStoreHandle>(
+               value.name()));
              app_state.add_profile(std::move(copy));
            });
         } else if(action == ui::ResourceRowAction::MoveUp) {
@@ -161,8 +168,9 @@ private:
 
     ImGui::EndChild();
     if(ImGui::Button("Create Profile")) {
-      self.submit_profile_changes(context);
-      self.reset();
+      if(self.submit_profile_changes(context)) {
+        self.reset();
+      }
     }
 
     ImGui::SameLine();
@@ -193,10 +201,9 @@ private:
     const auto same_profile = selected_profile == *(self.editing_profile_ptr_);
 
     if(ImGui::Button("OK")) {
-      if(!same_profile) {
-        self.submit_profile_changes(context);
+      if(!(!same_profile) || self.submit_profile_changes(context)) {
+        self.reset();
       }
-      self.reset();
     }
 
     ImGui::SameLine();
@@ -538,17 +545,17 @@ private:
     }
   }
 
-  void submit_profile_changes(this auto& self, WindowContext& context)
+  bool submit_profile_changes(this auto& self, WindowContext& context)
   {
+    if(!context.prepare_resource_name<backtest::ProfileStoreHandle>(
+        *self.editing_profile_ptr_, self.selected_profile_handle_opt_)) {
+      return false;
+    }
     context.push_edit(
      self.selected_profile_handle_opt_ ? "Edit Profile" : "Add Profile",
      [profile_handle_opt = self.selected_profile_handle_opt_,
       edit_profile_ptr =
        self.editing_profile_ptr_](ApplicationState& app_state) {
-       if(edit_profile_ptr->name().empty()) {
-         edit_profile_ptr->name("Unnamed");
-       }
-
        if(!profile_handle_opt.has_value()) {
          app_state.add_profile(*edit_profile_ptr);
          return;
@@ -556,6 +563,7 @@ private:
 
        app_state.update_profile(profile_handle_opt.value(), *edit_profile_ptr);
      });
+    return true;
   }
 
   void reset(this ProfilesWindow& self) noexcept

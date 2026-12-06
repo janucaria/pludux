@@ -10,8 +10,11 @@
 
 import pludux.backtest;
 
+#include "single_backtest.hpp"
+
 using namespace pludux;
 using namespace pludux::backtest;
+using pludux::backtest::test::SingleBacktest;
 
 using SignalOrder = BacktestRunner::PositionRule::SignalOrder;
 
@@ -87,6 +90,40 @@ TEST(IntrabarPathTest, DojiVisitsNearestExtremeAndBreaksTieLowFirst)
             (IntrabarPrices{100.0, 80.0, 120.0, 100.0}));
 }
 
+TEST(PriceInRangeTest, SelectsOpenOrFirstReachableBoundary)
+{
+  const auto asset = make_single_bar_asset_with_range(100, 120, 80, 110);
+  const auto candle = asset.get_snapshot(0);
+  const auto series = StrategyMethodRegistry{};
+  auto results = SeriesEvaluationResults{};
+  const auto context =
+   BacktestMethodContext{series, results, 0, BacktestAccountState{}, 0};
+  const auto evaluate = [&](double first, double second, AssetSnapshot view) {
+    return evaluate_series_method(
+     PriceInRangeMethod{ValueMethod{first}, ValueMethod{second}},
+     view,
+     context);
+  };
+
+  EXPECT_DOUBLE_EQ(evaluate(90, 110, candle), 100);
+  EXPECT_DOUBLE_EQ(evaluate(110, 100, candle), 100);
+  EXPECT_DOUBLE_EQ(evaluate(115, 105, candle), 105);
+  EXPECT_DOUBLE_EQ(evaluate(85, 95, candle), 95);
+  EXPECT_DOUBLE_EQ(evaluate(120, 125, candle), 120);
+  EXPECT_DOUBLE_EQ(evaluate(80, 80, candle), 80);
+  EXPECT_TRUE(std::isnan(evaluate(121, 125, candle)));
+  EXPECT_TRUE(std::isnan(evaluate(70, 79, candle)));
+  constexpr auto missing = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_DOUBLE_EQ(evaluate(missing, 100, candle), 100);
+  EXPECT_DOUBLE_EQ(evaluate(105, missing, candle), 105);
+  EXPECT_DOUBLE_EQ(evaluate(missing, 95, candle), 95);
+  EXPECT_TRUE(std::isnan(evaluate(missing, 121, candle)));
+  EXPECT_TRUE(std::isnan(evaluate(79, missing, candle)));
+  EXPECT_TRUE(std::isnan(evaluate(missing, missing, candle)));
+  EXPECT_TRUE(
+   std::isnan(evaluate(95, std::numeric_limits<double>::infinity(), candle)));
+}
+
 auto make_position_rule(
  ErasedSeriesMethod<BacktestMethodContext> entry_method,
  ErasedSeriesMethod<BacktestMethodContext> exit_method,
@@ -116,6 +153,119 @@ auto make_position_rule(
   PyramidingRetrigger::EveryEvaluation,
  std::size_t pyramiding_cooldown = 0) -> BacktestRunner::PositionRule;
 
+TEST(PriceInRangeTest, FillsCustomEntryAtOpenOrBoundaryAndSkipsMisses)
+{
+  const auto asset = make_single_bar_asset_with_range(100, 120, 80, 110);
+  const auto market = Market{"Test", 0.0, 0.0};
+  const auto broker = Broker{"Test"};
+  const auto profile =
+   Profile{"Test", PositionSizingNode{FixedQuantityPositionSizing{1.0}}};
+  struct Scenario {
+    double first;
+    double second;
+    double fill;
+  };
+  constexpr auto missing = std::numeric_limits<double>::quiet_NaN();
+  const auto scenarios = std::array{Scenario{90, 110, 100},
+                                    Scenario{105, 115, 105},
+                                    Scenario{85, 95, 95},
+                                    Scenario{121, 125, 0},
+                                    Scenario{missing, 105, 105},
+                                    Scenario{95, missing, 95},
+                                    Scenario{missing, 125, 0},
+                                    Scenario{missing, missing, 0}};
+  for(auto path : {IntrabarPath::LowFirst, IntrabarPath::HighFirst}) {
+    for(const auto& [first, second, fill] : scenarios) {
+      auto results = SeriesEvaluationResults{};
+      auto timeline = BacktestTimeline{};
+      auto node_context = NodeToErasedMethodContext{};
+      const auto price = node_to_erased_method<BacktestMethodContext>(
+       PriceInRangeNode{ValueNode{first}, ValueNode{second}}, node_context);
+      auto runner =
+       SingleBacktest{asset,
+                      market,
+                      broker,
+                      profile,
+                      {},
+                      BacktestRunner::PositionRule{BooleanMethod<true>{},
+                                                   {},
+                                                   BooleanMethod<false>{},
+                                                   1,
+                                                   0,
+                                                   ValueMethod{10.0},
+                                                   {},
+                                                   SignalOrder{price, 0}},
+                      BacktestRunner::PositionRule{},
+                      1000.0,
+                      path};
+      runner.run(results, timeline);
+
+      ASSERT_EQ(timeline.size(), 1);
+      const auto& events = timeline.trade_events(0);
+      if(fill == 0) {
+        EXPECT_TRUE(events.empty());
+      } else {
+        ASSERT_EQ(events.size(), 1);
+        EXPECT_EQ(events.front().type(), TradeEvent::Type::entry);
+        EXPECT_DOUBLE_EQ(events.front().price(), fill);
+      }
+    }
+  }
+}
+
+TEST(PriceTickTest, WrappedOpenAndCloseNeedACustomPriceTouch)
+{
+  auto market = Market{"IDX"};
+  market.base_tick_size(1.0);
+  market.price_tick_bands({{500.0, 5.0}, {200.0, 2.0}});
+  const auto broker = Broker{"Test"};
+  const auto profile =
+   Profile{"Test", PositionSizingNode{FixedQuantityPositionSizing{1.0}}};
+
+  const auto check_price = [&](StrategyNode quote) {
+    auto node_context = NodeToErasedMethodContext{};
+    const auto price = node_to_erased_method<BacktestMethodContext>(
+     PriceTickNode{PriceTickOperation::Move, std::move(quote), ValueNode{1.0}},
+     node_context);
+    for(const auto high : {504.0, 505.0}) {
+      const auto asset = make_single_bar_asset_with_range(500, high, 498, 500);
+      auto runner =
+       SingleBacktest{asset,
+                      market,
+                      broker,
+                      profile,
+                      {},
+                      BacktestRunner::PositionRule{BooleanMethod<true>{},
+                                                   {},
+                                                   BooleanMethod<false>{},
+                                                   1,
+                                                   0,
+                                                   ValueMethod{10.0},
+                                                   {},
+                                                   SignalOrder{price, 0}},
+                      BacktestRunner::PositionRule{},
+                      1000.0};
+      auto results = SeriesEvaluationResults{};
+      auto timeline = BacktestTimeline{};
+      runner.run(results, timeline);
+
+      const auto touched = high == 505.0;
+      const auto& events = timeline.trade_events(0);
+      EXPECT_EQ(
+       timeline.strategy_state(0, 0).strategy_open_position.has_value(),
+       touched);
+      ASSERT_EQ(events.size(), touched ? 1u : 0u);
+      if(touched) {
+        EXPECT_EQ(events.front().type(), TradeEvent::Type::entry);
+        EXPECT_DOUBLE_EQ(events.front().price(), 505.0);
+      }
+    }
+  };
+
+  check_price(OpenNode{});
+  check_price(CloseNode{});
+}
+
 auto run_single_entry(
  PositionSizingNode position_sizing,
  double entry_price = 100.0,
@@ -131,7 +281,7 @@ auto run_single_entry(
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -146,12 +296,10 @@ auto run_single_entry(
                       false),
    BacktestRunner::PositionRule{},
    initial_capital,
-   0,
-   false,
-   peak_equity,
    IntrabarPath::CandleDirection,
    {},
-   BooleanMethod<true>{}};
+   BooleanMethod<true>{},
+   peak_equity};
 
   runner.run(series_results, timeline);
 
@@ -173,7 +321,7 @@ auto run_single_close_price_entry(
   auto timeline = BacktestTimeline{};
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -357,32 +505,19 @@ TEST(BacktestTimelineTest, AppendsRowsInIndexedColumns)
   auto timeline = BacktestTimeline{};
   timeline.append(
    BacktestTimeline::Row{.market_timestamp = 1,
-                         .market_price = 100.0,
-                         .market_lookback = 3,
                            .strategy_states = {StrategyTimelineState{}},
                          .capital = 1000.0,
-                         .equity = 1000.0,
-                         .peak_equity = 1000.0});
+                         .equity = 1000.0});
   timeline.append(BacktestTimeline::Row{.market_timestamp = 2,
-                                        .market_price = 125.0,
-                                        .market_lookback = 2,
                                         .capital = 1250.0,
-                                        .equity = 1250.0,
-                                        .peak_equity = 1250.0});
+                                        .equity = 1250.0});
 
   ASSERT_EQ(timeline.size(), 2);
   EXPECT_EQ(timeline.market_timestamp(0), 1);
   EXPECT_EQ(timeline.market_timestamp(1), 2);
-  EXPECT_DOUBLE_EQ(timeline.market_price(0), 100.0);
-  EXPECT_DOUBLE_EQ(timeline.market_price(1), 125.0);
-  EXPECT_EQ(timeline.market_lookback(0), 3);
-  EXPECT_EQ(timeline.market_lookback(1), 2);
-   EXPECT_EQ(timeline.strategy_count(0), 1U);
     EXPECT_TRUE(timeline.strategy_state(0, 0).strategy_intents.empty());
   EXPECT_DOUBLE_EQ(timeline.capital(0), 1000.0);
   EXPECT_DOUBLE_EQ(timeline.capital(1), 1250.0);
-  EXPECT_DOUBLE_EQ(timeline.peak_equity(0), 1000.0);
-  EXPECT_DOUBLE_EQ(timeline.peak_equity(1), 1250.0);
 }
 
 TEST(BacktestTimelineTest, CalculatesDerivedMetricsByIndex)
@@ -390,7 +525,6 @@ TEST(BacktestTimelineTest, CalculatesDerivedMetricsByIndex)
   auto timeline = BacktestTimeline{};
   timeline.append(BacktestTimeline::Row{.capital = 1040.0,
                                         .equity = 1040.0,
-                                        .peak_equity = 1040.0,
                                         .cumulative_investment = 400.0,
                                         .profit_count = 1,
                                         .cumulative_profit = 60.0,
@@ -400,9 +534,6 @@ TEST(BacktestTimelineTest, CalculatesDerivedMetricsByIndex)
 
   EXPECT_EQ(timeline.trade_count(0), 4);
   EXPECT_DOUBLE_EQ(timeline.cumulative_pnls(0), 40.0);
-  EXPECT_DOUBLE_EQ(timeline.average_investment(0), 100.0);
-  EXPECT_DOUBLE_EQ(timeline.average_pnl(0), 10.0);
-  EXPECT_DOUBLE_EQ(timeline.profit_factor(0), 3.0);
   EXPECT_DOUBLE_EQ(timeline.initial_capital(0), 1000.0);
 }
 
@@ -471,7 +602,7 @@ TEST(BacktestRunnerSetupTest, EntryFilteredMainFallsThroughToFirstAlternate)
    BooleanMethod<true>{},
     AlternateStrategyActivation::Failsafe);
   auto runner =
-   BacktestRunner{asset, market, broker, profile, std::move(setups), 1'000.0};
+   SingleBacktest{asset, market, broker, profile, std::move(setups), 1'000.0};
   auto setup_results = std::vector<SeriesEvaluationResults>(2);
   auto timeline = BacktestTimeline{};
 
@@ -489,7 +620,6 @@ TEST(BacktestRunnerSetupTest, EntryFilteredMainFallsThroughToFirstAlternate)
    EXPECT_EQ(timeline.position_sizing_decisions(0)[1].strategy_index, 1U);
   EXPECT_EQ(timeline.position_sizing_decisions(0)[1].outcome,
             PositionSizingDecisionOutcome::Executed);
-   EXPECT_EQ(timeline.strategy_count(0), 2U);
     EXPECT_TRUE(timeline.strategy_state(0, 0).strategy_open_position.has_value());
     EXPECT_TRUE(timeline.strategy_state(0, 1).strategy_open_position.has_value());
    EXPECT_TRUE(timeline.strategy_state(0, 0).entry_filtered_position);
@@ -559,7 +689,7 @@ TEST(BacktestRunnerSetupTest,
   strategies.emplace_back(compile_strategy(2.0));
   strategies.emplace_back(compile_strategy(7.0));
   auto runner =
-   BacktestRunner{asset, market, broker, profile, std::move(strategies), 1'000.0};
+   SingleBacktest{asset, market, broker, profile, std::move(strategies), 1'000.0};
   auto setup_results = std::vector<SeriesEvaluationResults>(2);
   auto timeline = BacktestTimeline{};
 
@@ -616,8 +746,8 @@ TEST(BacktestRunnerSetupTest, AlternateUsesSharedSystemProfileDrawdownAdjustment
     StrategyPerformanceConfig{},
    BooleanMethod<true>{},
     AlternateStrategyActivation::Failsafe);
-  auto runner = BacktestRunner{
-   asset, market, broker, profile, std::move(setups), 900.0, false, 1000.0};
+  auto runner = SingleBacktest{
+   asset, market, broker, profile, std::move(setups), 900.0, {}, 1000.0};
   auto setup_results = std::vector<SeriesEvaluationResults>(2);
   auto timeline = BacktestTimeline{};
 
@@ -668,7 +798,7 @@ TEST(BacktestRunnerSetupTest, AlternateUsesSharedSystemProfileCashPolicy)
    BooleanMethod<true>{},
     AlternateStrategyActivation::Failsafe);
   auto runner =
-   BacktestRunner{asset, market, broker, profile, std::move(setups), 1000.0};
+   SingleBacktest{asset, market, broker, profile, std::move(setups), 1000.0};
   auto setup_results = std::vector<SeriesEvaluationResults>(2);
   auto timeline = BacktestTimeline{};
 
@@ -734,7 +864,7 @@ TEST(BacktestRunnerSetupTest,
    BooleanMethod<true>{},
     AlternateStrategyActivation::Failsafe);
   auto runner =
-   BacktestRunner{asset, market, broker, profile, std::move(setups), 1'000.0};
+   SingleBacktest{asset, market, broker, profile, std::move(setups), 1'000.0};
   auto setup_results = std::vector<SeriesEvaluationResults>(2);
   auto timeline = BacktestTimeline{};
 
@@ -795,7 +925,7 @@ TEST(BacktestRunnerSetupTest,
    BooleanMethod<true>{},
     AlternateStrategyActivation::Failsafe);
   auto runner =
-   BacktestRunner{asset, market, broker, profile, std::move(setups), 1'000.0};
+   SingleBacktest{asset, market, broker, profile, std::move(setups), 1'000.0};
   auto setup_results = std::vector<SeriesEvaluationResults>(2);
   auto timeline = BacktestTimeline{};
 
@@ -846,7 +976,7 @@ TEST(BacktestRunnerSetupTest,
    BooleanMethod<true>{},
     AlternateStrategyActivation::Failsafe);
   auto runner =
-   BacktestRunner{asset, market, broker, profile, std::move(setups), 1'000.0};
+   SingleBacktest{asset, market, broker, profile, std::move(setups), 1'000.0};
   auto setup_results = std::vector<SeriesEvaluationResults>(2);
   auto timeline = BacktestTimeline{};
 
@@ -901,7 +1031,7 @@ TEST(BacktestRunnerSetupTest,
    BooleanMethod<true>{},
     AlternateStrategyActivation::Failsafe);
   auto runner =
-   BacktestRunner{asset, market, broker, profile, std::move(setups), 1'000.0};
+   SingleBacktest{asset, market, broker, profile, std::move(setups), 1'000.0};
   auto setup_results = std::vector<SeriesEvaluationResults>(3);
   auto timeline = BacktestTimeline{};
 
@@ -948,7 +1078,7 @@ TEST(BacktestRunnerSetupTest,
    BooleanMethod<true>{},
     AlternateStrategyActivation::Failsafe);
   auto runner =
-   BacktestRunner{asset, market, broker, profile, std::move(setups), 1'000.0};
+   SingleBacktest{asset, market, broker, profile, std::move(setups), 1'000.0};
   auto setup_results = std::vector<SeriesEvaluationResults>(2);
   auto timeline = BacktestTimeline{};
 
@@ -992,7 +1122,7 @@ TEST(BacktestRunnerSetupTest, MainWithoutSignalAllowsAlternateEntry)
    make_rule(true),
    BacktestRunner::PositionRule{});
   auto runner =
-   BacktestRunner{asset, market, broker, profile, std::move(setups), 1'000.0};
+   SingleBacktest{asset, market, broker, profile, std::move(setups), 1'000.0};
   auto setup_results = std::vector<SeriesEvaluationResults>(2);
   auto timeline = BacktestTimeline{};
 
@@ -1032,7 +1162,7 @@ TEST(BacktestRunnerSetupTest, AcceptedSizingRejectionStopsFallbackChain)
    entry_rule(),
    BacktestRunner::PositionRule{});
   auto runner =
-   BacktestRunner{asset, market, broker, profile, std::move(setups), 1'000.0};
+   SingleBacktest{asset, market, broker, profile, std::move(setups), 1'000.0};
   auto setup_results = std::vector<SeriesEvaluationResults>(2);
   auto timeline = BacktestTimeline{};
 
@@ -1080,14 +1210,13 @@ TEST(BacktestRunnerSetupTest, PreFilterSizingFailureStopsFallbackChain)
     ValueMethod{0.8}},
     AlternateStrategyActivation::Failsafe);
   auto runner =
-   BacktestRunner{asset, market, broker, profile, std::move(setups), 1'000.0};
+   SingleBacktest{asset, market, broker, profile, std::move(setups), 1'000.0};
   auto setup_results = std::vector<SeriesEvaluationResults>(2);
   auto timeline = BacktestTimeline{};
 
   runner.run(setup_results, timeline);
 
   EXPECT_TRUE(timeline.trade_events(0).empty());
-  EXPECT_TRUE(timeline.entry_filter_decisions(0).empty());
   ASSERT_EQ(timeline.position_sizing_decisions(0).size(), 2U);
   EXPECT_EQ(timeline.position_sizing_decisions(0)[0].outcome,
             PositionSizingDecisionOutcome::SizingLimitTooSmall);
@@ -1127,7 +1256,7 @@ TEST(BacktestRunnerSetupTest, OnlyOwningSetupCanExitSharedExecution)
    make_rule(false),
    BacktestRunner::PositionRule{});
   auto runner =
-   BacktestRunner{asset, market, broker, profile, std::move(setups), 1'000.0};
+   SingleBacktest{asset, market, broker, profile, std::move(setups), 1'000.0};
   auto setup_results = std::vector<SeriesEvaluationResults>(2);
   auto timeline = BacktestTimeline{};
 
@@ -1174,7 +1303,7 @@ TEST(BacktestRunnerSetupTest, OnlyOwningSetupCanPyramidSharedExecution)
    make_rule(),
    BacktestRunner::PositionRule{});
   auto runner =
-   BacktestRunner{asset, market, broker, profile, std::move(setups), 1'000.0};
+   SingleBacktest{asset, market, broker, profile, std::move(setups), 1'000.0};
   auto setup_results = std::vector<SeriesEvaluationResults>(2);
   auto timeline = BacktestTimeline{};
 
@@ -1209,7 +1338,7 @@ TEST(BacktestRunnerTest, RiskSizingUsesCurrentEquityAfterClosedTrade)
    LogicalOrMethod{EqualMethod{CloseMethod{}, ValueMethod{50.0}},
                    EqualMethod{CloseMethod{}, ValueMethod{110.0}}};
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -1266,7 +1395,7 @@ TEST(BacktestRunnerTest,
    OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>{};
   series_methods.set("pyramiding_layer", PyramidingLayerMethod{});
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -1325,7 +1454,7 @@ TEST(BacktestRunnerTest, CapToAvailableCashOpensLargestAffordableOrder)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -1341,9 +1470,6 @@ TEST(BacktestRunnerTest, CapToAvailableCashOpensLargestAffordableOrder)
                                                   OpenMethod{}),
                                BacktestRunner::PositionRule{},
                                1000.0,
-                               0,
-                               false,
-                               NAN,
                                IntrabarPath::CandleDirection,
                                {},
                                BooleanMethod<true>{}};
@@ -1376,7 +1502,7 @@ TEST(BacktestRunnerTest, CapToAvailableCashSkipsWhenBelowMarketMinimum)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -1392,9 +1518,6 @@ TEST(BacktestRunnerTest, CapToAvailableCashSkipsWhenBelowMarketMinimum)
                                                   OpenMethod{}),
                                BacktestRunner::PositionRule{},
                                1000.0,
-                               0,
-                               false,
-                               NAN,
                                IntrabarPath::CandleDirection,
                                {},
                                BooleanMethod<true>{}};
@@ -1424,7 +1547,7 @@ TEST(BacktestRunnerTest, RejectedPyramidingDoesNotChangePosition)
    OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>{};
   series_methods.set("pyramiding_layer", PyramidingLayerMethod{});
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -1487,7 +1610,7 @@ TEST(BacktestRunnerTest,
    OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>{};
   series_methods.set("pyramiding_layer", PyramidingLayerMethod{});
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -1531,7 +1654,7 @@ TEST(BacktestRunnerTest,
    OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>{};
   series_methods.set("pyramiding_layer", PyramidingLayerMethod{});
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -1583,7 +1706,7 @@ TEST(BacktestRunnerTest,
    OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>{};
   series_methods.set("pyramiding_layer", PyramidingLayerMethod{});
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -1642,7 +1765,7 @@ TEST(BacktestRunnerTest, AfterFalseRetriggerSuppressesHeldNextOpenSignal)
    OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>{};
   series_methods.set("pyramiding_layer", PyramidingLayerMethod{});
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -1705,7 +1828,7 @@ TEST(BacktestRunnerTest, AfterFalseRetriggerResetsWithClosedPosition)
    LogicalOrMethod{EqualMethod{CloseMethod{}, ValueMethod{100.0}},
                    EqualMethod{CloseMethod{}, ValueMethod{130.0}}};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -1765,7 +1888,7 @@ TEST(BacktestRunnerTest,
    OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>{};
   series_methods.set("pyramiding_layer", PyramidingLayerMethod{});
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -1832,7 +1955,7 @@ TEST(BacktestRunnerTest, OpenCooldownResumesAtFirstEligibleOpen)
    OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>{};
   series_methods.set("pyramiding_layer", PyramidingLayerMethod{});
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -1892,7 +2015,7 @@ TEST(BacktestRunnerTest, AfterFalseStateIsFrozenDuringCooldown)
    OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>{};
   series_methods.set("pyramiding_layer", PyramidingLayerMethod{});
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -1951,7 +2074,7 @@ TEST(BacktestRunnerTest, PartialExitPreservesPyramidingCooldown)
    OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>{};
   series_methods.set("pyramiding_layer", PyramidingLayerMethod{});
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -2019,7 +2142,7 @@ TEST(BacktestRunnerTest, EquitySignalUsesCurrentAccountState)
 
   const auto entry_signal = EqualMethod{EquityMethod{}, ValueMethod{1000.0}};
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -2078,7 +2201,7 @@ TEST(BacktestRunnerTest, EquityPercentUsesCurrentAccountState)
   const auto entry_signal =
    EqualMethod{EquityPercentMethod{}, ValueMethod{100.0}};
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -2149,7 +2272,7 @@ TEST(BacktestRunnerTest, DrawdownSignalUsesCurrentAccountState)
   const auto short_entry_signal =
    EqualMethod{DrawdownMethod{}, ValueMethod{1.0}};
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -2186,7 +2309,6 @@ TEST(BacktestRunnerTest, DrawdownSignalUsesCurrentAccountState)
   runner.run(series_results, timeline);
 
   ASSERT_EQ(timeline.size(), 3);
-  EXPECT_DOUBLE_EQ(timeline.drawdown(2), 1.0);
   EXPECT_EQ(timeline.open_trade_count(last_timeline_index(timeline)), 1);
   const auto last_results = series_results.results(std::string{"drawdown"});
   ASSERT_TRUE(last_results.has_value());
@@ -2411,7 +2533,7 @@ TEST(BacktestRunnerTest, DisabledTakeProfitKeepsTargetReferencePrice)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -2464,7 +2586,7 @@ TEST(BacktestRunnerTest, StopTargetAmountMethodsUseEntryDirection)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -2602,7 +2724,7 @@ TEST(BacktestRunnerTest, StopTargetPercentageMethodsUseEntryPrice)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -2654,7 +2776,7 @@ TEST(BacktestRunnerTest, StopTargetPercentageMethodsUseRawShadowAveragePrice)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -2722,7 +2844,7 @@ TEST(BacktestRunnerTest, AtrStopAndRMultipleTargetUseScopedContext)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -2771,7 +2893,7 @@ TEST(BacktestRunnerTest, PositionContextMethodsUseNormalLongEntryContext)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -2818,7 +2940,7 @@ TEST(BacktestRunnerTest, PositionContextMethodsUseNormalShortEntryContext)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -2866,7 +2988,7 @@ TEST(BacktestRunnerTest, PositionContextMethodsUsePyramidingPriceContext)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -2916,7 +3038,7 @@ TEST(BacktestRunnerTest, PositionContextMethodsUseConfiguredReferenceContext)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -2971,7 +3093,7 @@ TEST(BacktestRunnerTest, CustomStopTargetFormulasUseReferenceAndDirection)
              MultiplyMethod{PositionDirectionMethod{}, ValueMethod{20.0}}};
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -3075,7 +3197,7 @@ TEST(BacktestRunnerTest, RejectsInvalidExplicitRiskDistanceForEverySizingMode)
      Profile{"Test", PositionSizingNode{FixedQuantityPositionSizing{1.0}}};
     auto series_results = SeriesEvaluationResults{};
     auto timeline = BacktestTimeline{};
-    auto runner = BacktestRunner{
+    auto runner = SingleBacktest{
      asset,
      market,
      broker,
@@ -3107,7 +3229,7 @@ TEST(BacktestRunnerTest, ExecutesStopLossAtTwoR)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -3148,7 +3270,7 @@ TEST(BacktestRunnerTest, PyramidingReusesInitialExecutedUnitAndRiskDistance)
   auto timeline = BacktestTimeline{};
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -3212,7 +3334,7 @@ TEST(BacktestRunnerTest, CashCappedPyramidingKeepsInitialUnitForLaterLayers)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -3238,9 +3360,6 @@ TEST(BacktestRunnerTest, CashCappedPyramidingKeepsInitialUnitForLaterLayers)
     0.5),
    BacktestRunner::PositionRule{},
    1000.0,
-   0,
-   false,
-   NAN,
    IntrabarPath::CandleDirection,
    {},
    BooleanMethod<true>{}};
@@ -3283,7 +3402,7 @@ TEST(BacktestRunnerTest, FullClosureCapturesFreshUnitAndRiskDistance)
    LogicalOrMethod{EqualMethod{CloseMethod{}, ValueMethod{100.0}},
                    EqualMethod{CloseMethod{}, ValueMethod{200.0}}};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -3565,7 +3684,7 @@ TEST(BacktestRunnerTest, PositionRMultipleTriggersCurrentCloseSignalExit)
    GreaterEqualMethod{PositionRMultipleMethod{}, ValueMethod{2.0}};
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -3623,7 +3742,7 @@ TEST(BacktestRunnerTest, PositionRMultipleSchedulesNextOpenSignalExit)
    GreaterEqualMethod{PositionRMultipleMethod{}, ValueMethod{2.0}};
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -3672,7 +3791,7 @@ TEST(BacktestRunnerTest, PositionRMultipleDrivesCurrentClosePyramiding)
    GreaterEqualMethod{PositionRMultipleMethod{}, ValueMethod{2.0}};
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -3727,7 +3846,7 @@ TEST(BacktestRunnerTest, LongPyramidingUsesFrozenRThroughThreeLayers)
    GreaterEqualMethod{PositionRMultipleMethod{}, ValueMethod{1.0}};
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -3785,7 +3904,7 @@ TEST(BacktestRunnerTest, ShortPyramidingUsesFrozenRThroughThreeLayers)
    GreaterEqualMethod{PositionRMultipleMethod{}, ValueMethod{1.0}};
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -3839,7 +3958,7 @@ TEST(BacktestRunnerTest, PositionRMultipleIsCachedForNamedSeriesAndPlots)
   series_methods.set("current_r", PositionRMultipleMethod{});
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -3905,7 +4024,7 @@ TEST(BacktestRunnerTest, SeriesDelayedSignalUsesCompletedResultsOnly)
    EqualMethod{SeriesMethod{"close"}, ValueMethod{20.0}};
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -3966,7 +4085,7 @@ TEST(BacktestRunnerTest, SeriesDelayZeroSignalEvaluatesCurrentBar)
   const auto entry_signal =
    EqualMethod{SeriesMethod{"close"}, ValueMethod{125.0}};
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -4004,7 +4123,7 @@ TEST(BacktestRunnerTest,
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -4052,7 +4171,7 @@ TEST(BacktestRunnerTest, NextOpenEntryUsesPreviousSignalAndOpenPrice)
   const auto entry_signal = EqualMethod{CloseMethod{}, ValueMethod{75.0}};
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -4102,7 +4221,7 @@ TEST(BacktestRunnerTest, SignalDelayZeroEntryUsesCurrentSignal)
   auto timeline = BacktestTimeline{};
   const auto entry_signal = EqualMethod{CloseMethod{}, ValueMethod{75.0}};
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -4142,7 +4261,7 @@ TEST(BacktestRunnerTest, SignalDelayZeroCloseExitUsesCurrentSignalAndClosePrice)
   auto timeline = BacktestTimeline{};
   const auto exit_signal = EqualMethod{CloseMethod{}, ValueMethod{120.0}};
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -4182,7 +4301,7 @@ TEST(BacktestRunnerTest, SignalDelayZeroClosePyramidingUsesOwnTimingAndPrice)
   auto timeline = BacktestTimeline{};
   const auto pyramiding_signal = EqualMethod{CloseMethod{}, ValueMethod{120.0}};
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -4224,7 +4343,7 @@ TEST(BacktestRunnerTest,
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -4283,7 +4402,7 @@ TEST(BacktestRunnerTest,
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -4337,7 +4456,7 @@ TEST(BacktestRunnerTest,
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -4391,7 +4510,7 @@ TEST(BacktestRunnerTest,
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -4444,7 +4563,7 @@ TEST(BacktestRunnerTest, PyramidingCanUseLatestEntryReference)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -4498,7 +4617,7 @@ TEST(BacktestRunnerTest,
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -4551,7 +4670,7 @@ TEST(BacktestRunnerTest, PyramidingCanUseInitialEntryReference)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -4603,7 +4722,7 @@ TEST(BacktestRunnerTest, SameBarSameDirectionReentryIsBlockedAfterExit)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -4639,7 +4758,7 @@ TEST(BacktestRunnerTest, PyramidingIsSkippedOnExitBar)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -4678,7 +4797,7 @@ TEST(BacktestRunnerTest, SameBarOppositeDirectionReversalIsAllowedAfterExit)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -4724,7 +4843,7 @@ TEST(BacktestRunnerTest, StopLossExitIsDecidedByRunner)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -4764,7 +4883,7 @@ TEST(BacktestRunnerTest, TrailingStopMutationUsesTradePositionState)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -4778,9 +4897,6 @@ TEST(BacktestRunnerTest, TrailingStopMutationUsesTradePositionState)
                                                   true),
                                BacktestRunner::PositionRule{},
                                1000.0,
-                               0,
-                               false,
-                               NAN,
                                IntrabarPath::HighFirst};
 
   runner.run(series_results, timeline);
@@ -4819,7 +4935,7 @@ TEST(BacktestRunnerTest,
   stop_losses.emplace_back(ValueMethod{80.0}, true, false, 1.0);
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -4874,7 +4990,7 @@ TEST(BacktestRunnerTest, SimultaneousShortStopsUseGapThenPathPrices)
   stop_losses.emplace_back(ValueMethod{120.0}, true, false, 1.0);
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -4918,7 +5034,7 @@ TEST(BacktestRunnerTest, PyramidingPreservesConsumedStopLossLevels)
   stop_losses.emplace_back(ValueMethod{80.0}, true, false, 1.0);
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -4963,7 +5079,7 @@ TEST(BacktestRunnerTest, PyramidingNeverLoosensTrailingStopEffectivePrice)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -5015,7 +5131,7 @@ TEST(BacktestRunnerTest, PyramidingAcceptsSaferTrailingStopBasePrice)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{asset,
+  auto runner = SingleBacktest{asset,
                                market,
                                broker,
                                profile,
@@ -5051,7 +5167,7 @@ TEST(BacktestRunnerTest, TakeProfitExitIsDecidedByRunner)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -5113,7 +5229,7 @@ TEST(BacktestRunnerTest, SignalExitReducesRemainingPositionOnlyOnce)
   auto timeline = BacktestTimeline{};
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -5181,7 +5297,7 @@ TEST(BacktestRunnerTest, OrderedSignalExitsExecuteOnceAndResetAfterFullClosure)
   signal_exits.emplace_back(
    true, BooleanMethod<true>{}, SignalOrder{OpenMethod{}, 1}, 1.0);
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -5240,7 +5356,7 @@ TEST(BacktestRunnerTest, AfterPreviousSignalExitsAdvanceAtTheSameCurrentClose)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -5300,7 +5416,7 @@ TEST(BacktestRunnerTest, PyramidingPreservesConsumedSignalExitStates)
   signal_exits.emplace_back(
    true, BooleanMethod<false>{}, SignalOrder{OpenMethod{}, 1}, 1.0);
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -5351,7 +5467,7 @@ TEST(BacktestRunnerTest,
    true, BooleanMethod<true>{}, SignalOrder{OpenMethod{}, 1}, 0.5);
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -5407,7 +5523,7 @@ auto run_signal_reduction(double reduce,
   auto timeline = BacktestTimeline{};
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -5484,7 +5600,7 @@ TEST(BacktestRunnerTest, StopLossAndTakeProfitSupportIndependentReductions)
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -5551,7 +5667,7 @@ TEST(BacktestRunnerTest,
   take_profits.emplace_back(ValueMethod{130.0}, true, 0.5);
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -5622,7 +5738,7 @@ TEST(BacktestRunnerTest,
   take_profits.emplace_back(TpAmountMethod{30.0}, true, 0.5);
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -5680,7 +5796,7 @@ TEST(BacktestRunnerTest,
   auto series_results = SeriesEvaluationResults{};
   auto timeline = BacktestTimeline{};
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,
@@ -5703,9 +5819,6 @@ TEST(BacktestRunnerTest,
                                 ExitActivation::AfterPrevious},
    BacktestRunner::PositionRule{},
    5000.0,
-   0,
-   false,
-   NAN,
    IntrabarPath::LowFirst};
 
   runner.run(series_results, timeline);
@@ -5734,7 +5847,7 @@ TEST(BacktestRunnerTest, ReductionIsRaisedToMarketMinimum)
   auto timeline = BacktestTimeline{};
 
   auto runner =
-   BacktestRunner{asset,
+   SingleBacktest{asset,
                   market,
                   broker,
                   profile,
@@ -5785,7 +5898,7 @@ TEST(BacktestRunnerTest, PartialExitPreservesCampaignUnitAndLayersUsed)
    OrderedNamedRegistry<ErasedSeriesMethod<BacktestMethodContext>>{};
   series_methods.set("pyramiding_layer", PyramidingLayerMethod{});
 
-  auto runner = BacktestRunner{
+  auto runner = SingleBacktest{
    asset,
    market,
    broker,

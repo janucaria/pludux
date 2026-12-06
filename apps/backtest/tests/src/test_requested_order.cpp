@@ -191,7 +191,7 @@ TEST(RequestedOrderAction, OwnsStrategyPerformanceSnapshot)
 {
   auto performance = make_performance_snapshot();
   const auto action = BacktestRunner::RequestedOrderAction{
-   0, make_initial_order(), performance, 0, PositionSizingDecision{}, 0, 0};
+   0, make_initial_order(), performance, 0, PositionSizingDecision{}, 0};
   performance = StrategyPerformanceSnapshot{};
 
   EXPECT_EQ(action.strategy_performance().lifetime_count(), 7U);

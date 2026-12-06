@@ -14,14 +14,11 @@ export module pludux.apps.backtest.state_diff;
 
 import pludux.backtest;
 
-import pludux.apps.backtest.document_state;
-import pludux.apps.backtest.application_state;
-
 export namespace pludux::apps {
 
 class StateDiff {
 public:
-  StateDiff(DocumentState document_state,
+  StateDiff(backtest::DocumentState document_state,
             backtest::StoreDescriptor store_descriptor,
             Patch<backtest::System> system_patch,
             Patch<backtest::Portfolio> portfolio_patch,
@@ -49,32 +46,34 @@ public:
   }
 
   auto empty(this const StateDiff& self,
-             const ApplicationState& source_state) noexcept -> bool
+             const backtest::Workspace& source_state) noexcept -> bool
   {
     return self.document_state_ == source_state.document_state() &&
            !self.other_resources_changed() && !changed(self.call_patch_) &&
            !changed(self.portfolio_results_patch_);
   }
 
-  bool only_calls_changed(const ApplicationState& source) const noexcept
+  bool only_calls_changed(this const StateDiff& self,
+                          const backtest::Workspace& source) noexcept
   {
-    return document_state_.same_other_handles(source.document_state()) &&
-           !other_resources_changed() &&
-           (changed(call_patch_) || document_state_.call_handles() !=
-                                     source.document_state().call_handles());
+    return self.document_state_.same_other_handles(source.document_state()) &&
+           !self.other_resources_changed() &&
+           (changed(self.call_patch_) ||
+            self.document_state_.call_handles() !=
+             source.document_state().call_handles());
   }
 
-  auto apply_calls(ApplicationState& state) const
+  auto apply_calls(this const StateDiff& self, backtest::Workspace& state)
    -> std::vector<backtest::PortfolioStoreHandle>
   {
     return state.apply_call_resources(
-     document_state_.call_handles(),
-     store_descriptor_.call_resolver(),
-     call_patch_.apply(state.store().arena().calls()));
+     self.document_state_.call_handles(),
+     self.store_descriptor_.call_resolver(),
+     self.call_patch_.apply(state.store().arena().calls()));
   }
 
-  auto apply(this const StateDiff& self, const ApplicationState& old_state)
-   -> ApplicationState
+  auto apply(this const StateDiff& self, const backtest::Workspace& old_state)
+   -> backtest::Workspace
   {
     const auto& store = old_state.store();
 
@@ -90,7 +89,7 @@ public:
     auto portfolio_results =
      self.portfolio_results_patch_.apply(store_arena.portfolio_results());
 
-    return ApplicationState{
+    return backtest::Workspace{
      backtest::Store{
       self.store_descriptor_,
       backtest::StoreArena{std::move(systems),
@@ -103,8 +102,7 @@ public:
                            std::move(profiles),
                            std::move(portfolio_results),
                            self.call_patch_.apply(store_arena.calls())}},
-     self.document_state_,
-     old_state.view_state()};
+     self.document_state_};
   }
 
 private:
@@ -113,15 +111,15 @@ private:
     return patch.inserted_count() != 0 || patch.deleted_count() != 0;
   }
 
-  bool other_resources_changed() const noexcept
+  bool other_resources_changed(this const StateDiff& self) noexcept
   {
-    return changed(system_patch_) || changed(portfolio_patch_) ||
-           changed(asset_patch_) || changed(strategy_patch_) ||
-           changed(watchlist_patch_) || changed(market_patch_) ||
-           changed(broker_patch_) || changed(profile_patch_);
+    return changed(self.system_patch_) || changed(self.portfolio_patch_) ||
+           changed(self.asset_patch_) || changed(self.strategy_patch_) ||
+           changed(self.watchlist_patch_) || changed(self.market_patch_) ||
+           changed(self.broker_patch_) || changed(self.profile_patch_);
   }
 
-  DocumentState document_state_;
+  backtest::DocumentState document_state_;
   backtest::StoreDescriptor store_descriptor_;
 
   Patch<backtest::System> system_patch_;
@@ -136,8 +134,8 @@ private:
   Patch<backtest::Call> call_patch_;
 };
 
-auto create_state_diff(const ApplicationState& old_state,
-                       const ApplicationState& new_state) -> StateDiff
+auto create_state_diff(const backtest::Workspace& old_state,
+                       const backtest::Workspace& new_state) -> StateDiff
 {
   const auto& old_store = old_state.store();
   const auto& new_store = new_state.store();
@@ -145,7 +143,8 @@ auto create_state_diff(const ApplicationState& old_state,
   const auto& old_store_arena = old_store.arena();
   const auto& new_store_arena = new_store.arena();
 
-  auto system_patch = diff(old_store_arena.systems(), new_store_arena.systems());
+  auto system_patch =
+   diff(old_store_arena.systems(), new_store_arena.systems());
   auto portfolio_patch =
    diff(old_store_arena.portfolios(), new_store_arena.portfolios());
   auto asset_patch = diff(old_store_arena.assets(), new_store_arena.assets());

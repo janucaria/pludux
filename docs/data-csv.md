@@ -3,11 +3,12 @@
 Pludux imports market data into **Assets** and dated, tagged records into
 **Calls** from separate CSV files.
 
-Reimporting a CSV replaces the history of the first Asset with the same
-case-sensitive name in the Assets list. Its watchlist references and OHLCV
-mappings are preserved. Desktop and browser imports use the full filename,
-including its extension. To refresh an older Asset named `BTC` in place,
-rename it to `BTC.csv` before importing that file.
+Reimporting a CSV replaces the history of the matching Asset and preserves its
+Watchlist references and OHLCV mappings. Pludux trims the name and matches it
+case-sensitively. Both desktop and browser imports use the full filename,
+including its extension. For example, importing `BTC.csv` updates the Asset
+named `BTC.csv`. If several Assets match, the import reports a name conflict
+and leaves their histories intact.
 
 ## Verified behavior
 
@@ -59,12 +60,31 @@ row. To reimport, select the Call and choose **Replace Records**. Map
 **Datetime** and **Asset**. Optionally map a **Tag** column. Unmapped tags
 and blank Tag cells produce records with an empty Tag.
 
+Both import actions sort records by Datetime from latest to earliest. Rows
+with the same Datetime keep their order from the CSV, regardless of Asset or
+Tag. Replacing records restarts affected portfolios if the resulting record
+sequence differs from the saved Call.
+
+Review **Asset Resolution** for each distinct name in the Asset column.
+Pludux tries an exact workspace Asset name first, then a unique name that
+contains the CSV name. For example, `ABC` can resolve to `ABC.csv`. Use the
+Asset picker for missing or ambiguous matches. Each name needs a link before
+you save. If two rows resolve to the same Asset, Datetime, and Tag, Pludux
+reports both CSV row numbers.
+
 **Import New Call** starts with every named CSV column outside the Datetime,
-Asset, and Tag mappings selected for each tag, including **Untagged**. Uncheck
-any fields you want to omit. The CSV headers become field names. Use the same
-timestamp convention and Asset names as the market data. Select the resulting
-Call in the **Systems** editor.
+Asset, and Tag mappings selected for each tag, including the blank tag group.
+Uncheck any fields you want to omit. The CSV headers become field names. Use
+the same timestamp convention as the market data. Select the resulting Call in the
+**Systems** editor. A System uses the Asset links with its Watchlist membership
+on each date.
 [Calls resource and mapping rules](resources-and-workflows.md#calls)
+
+Records with a missing or deleted Asset link show **Dangling Asset**. They
+keep their original values and supply System signals once linked to an Asset.
+Choose **Resolve Assets** in Calls to link saved
+records without the CSV, or choose **Replace Records** to reimport and link
+the replacement records.
 
 ### Backtest calls with two stop alternatives
 

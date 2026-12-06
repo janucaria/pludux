@@ -122,9 +122,11 @@ public:
     self.aliases_.insert_or_assign(name, method_key);
   }
 
-  void put(const MethodKey& method_key, double value)
+  void put(this SeriesEvaluationResults& self,
+           const MethodKey& method_key,
+           double value)
   {
-    results_[method_key].emplace_back(value);
+    self.results_[method_key].emplace_back(value);
   }
 
   void clear(this SeriesEvaluationResults& self) noexcept

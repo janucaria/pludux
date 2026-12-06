@@ -49,7 +49,8 @@ public:
             timestamps.end();
   }
 
-  void add_field(const std::string& reference,
+  void add_field(this ExternalAssetData& self,
+                 const std::string& reference,
                  const std::string& field,
                  const Asset& asset)
   {
@@ -58,8 +59,8 @@ public:
     if(column == columns.end()) {
       throw std::invalid_argument{"Unknown external field '" + field + "'"};
     }
-    auto source = references_.find(reference);
-    if(source == references_.end()) {
+    auto source = self.references_.find(reference);
+    if(source == self.references_.end()) {
       if(!valid_timestamps(asset)) {
         throw std::invalid_argument{
          "External candles require finite, strictly increasing timestamps"};
@@ -67,18 +68,19 @@ public:
       const auto& datetime =
        columns.at(asset.field_resolver().datetime_field());
       source =
-       references_.try_emplace(reference, Reference{datetime, {}}).first;
+       self.references_.try_emplace(reference, Reference{datetime, {}}).first;
     }
     source->second.fields.try_emplace(field, column->second);
   }
 
-  auto value(const std::string& reference,
+  auto value(this const ExternalAssetData& self,
+             const std::string& reference,
              const std::string& field,
-             double timestamp) const noexcept -> double
+             double timestamp) noexcept -> double
   {
     constexpr auto missing = std::numeric_limits<double>::quiet_NaN();
-    const auto source = references_.find(reference);
-    if(source == references_.end() || !std::isfinite(timestamp))
+    const auto source = self.references_.find(reference);
+    if(source == self.references_.end() || !std::isfinite(timestamp))
       return missing;
     const auto& [datetime, fields] = source->second;
     const auto column = fields.find(field);

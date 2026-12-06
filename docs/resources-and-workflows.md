@@ -7,16 +7,27 @@ Pludux stores reusable resources. A Backtest records a System × Asset run.
 | Asset | Name, OHLCV mapping, timestamped numeric history | Watchlist and System references |
 | Call | Name and records containing Asset, Datetime, Tag, and numeric fields | Systems that select the Call |
 | Watchlist | Ordered Initial Assets and dated Add and Remove events | System |
-| Strategy | Inputs and defaults, series, long/short rules, execution path, plots | Main and alternate setups |
+| Strategy | Inputs and defaults, series, long/short rules, plots | Main and alternate setups |
 | Profile | Sizing, drawdown adjustment, insufficient-cash policy | System |
 | System | Watchlist, Profile, Main setup, ordered alternate setups, performance settings, Calls mappings, external Asset bindings | Portfolio |
 | Market | Minimum quantity and quantity step | Portfolio |
 | Broker | Fixed/percentage fee rules | Portfolio |
-| Portfolio | Capital, constraints, comparators, ordered Systems | Runner/results |
+| Portfolio | Capital, constraints, comparators, ordered Systems, Intrabar Path | Runner/results |
 
 Editing a Strategy changes its rules across all uses. Changing its inputs or
 Entry Filter in a System affects only that setup. Deleting a referenced
 resource leaves its owner incomplete until the reference is repaired.
+
+## Resource names
+
+Names are unique within each resource type in a workspace. A Strategy and a
+System can both be named `Breakout`. Pludux trims leading and trailing
+whitespace and matches names case-sensitively. A blank name on creation becomes
+`Unnamed`.
+
+If the name is already in use, Pludux asks you to choose a different name and
+keeps your draft open. Duplicating a resource picks the next available copy
+name, such as `Breakout Copy 2`.
 
 ## Recommended workflow
 
@@ -72,18 +83,19 @@ Watchlists. [External Asset fields](nodes.md#external-asset-fields)
 ## Calls
 
 The workspace can contain several named Calls. Each Call holds records with
-an Asset, a Datetime, an optional user-defined Tag, and numeric fields. Each
+an Asset link, a Datetime, an optional user-defined Tag, and numeric fields. Each
 Asset, Datetime, and Tag combination can appear once within a Call. Different
 tags, such as `Buy` and `Research`, can appear on the same candle. Two Calls
 can hold records with the same key.
 
-During CSV import, map **Asset** and **Datetime**. If the file supplies tags,
+During CSV import, map **Asset** and **Datetime**, then review the links to
+workspace Assets. If the file supplies tags,
 map **Tag** as well. A blank Tag cell or an unmapped Tag column gives the
 record an empty Tag. Choose which additional columns to keep for each group,
-including **Untagged**. Their headers become field names. Values are stored as
-double-precision numbers. Empty, invalid, non-finite, or out-of-range cells
-become `NaN`. Zero stays zero. A record can match with no selected fields or
-with `NaN` values.
+including the blank tag group. Their headers become field names. Values are
+stored as double-precision numbers. Empty, invalid, non-finite, or out-of-range
+cells become `NaN`. Zero stays zero. A record can match with no selected fields
+or with `NaN` values.
 
 In **Systems**, select the Call to use. Map logical `CALL.FIELD` names to
 fields of that Call by Tag in each Main or Alternate setup. For example, one
@@ -91,9 +103,10 @@ setup can map `Buy` / `Stop Loss` to `SL1` and another can map it to `SL2`.
 The Strategy decides how to act on a matching record.
 
 Pludux validates the CSV structure and keys before updating the selected
-Call. Duplicate keys report both CSV row numbers. A changed reimport replaces
-all records in the selected Call as one workspace edit. Each Portfolio with
-at least one System that selects that Call restarts once in full because its
+Call. Duplicate keys after Asset resolution report both CSV row numbers. A
+changed reimport replaces all records in the selected Call as one workspace
+edit. Each Portfolio with at least one System that selects that Call
+restarts once in full because its
 Systems share capital. Failed and identical imports leave runs in place.
 Two `NaN` values in the same field count as equal for this comparison.
 [Worked CSV import example](data-csv.md#backtest-calls-with-two-stop-alternatives)

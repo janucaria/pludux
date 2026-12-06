@@ -30,12 +30,6 @@ public:
     return fallback;
   }
 
-  auto input_index(this const NodeToErasedMethodContext& self) noexcept
-   -> std::size_t
-  {
-    return self.input_index_;
-  }
-
 private:
   std::span<const double> inputs_{};
   std::size_t input_index_{0};

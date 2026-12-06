@@ -94,25 +94,29 @@ public:
 
   auto operator==(const OffsetComparisonMethod&) const -> bool = default;
 
-  auto target() const noexcept -> const TMethod&
+  auto target(this const OffsetComparisonMethod& self) noexcept
+   -> const TMethod&
   {
-    return target_;
+    return self.target_;
   }
-  auto reference() const noexcept -> const TMethod&
+  auto reference(this const OffsetComparisonMethod& self) noexcept
+   -> const TMethod&
   {
-    return reference_;
+    return self.reference_;
   }
-  auto amount() const noexcept -> const TMethod&
+  auto amount(this const OffsetComparisonMethod& self) noexcept
+   -> const TMethod&
   {
-    return amount_;
+    return self.amount_;
   }
-  auto by_percent() const noexcept -> bool
+  auto by_percent(this const OffsetComparisonMethod& self) noexcept -> bool
   {
-    return by_percent_;
+    return self.by_percent_;
   }
-  auto direction() const noexcept -> ComparisonDirection
+  auto direction(this const OffsetComparisonMethod& self) noexcept
+   -> ComparisonDirection
   {
-    return direction_;
+    return self.direction_;
   }
 
 private:
@@ -122,8 +126,5 @@ private:
   bool by_percent_;
   ComparisonDirection direction_;
 };
-
-template<typename TMethod>
-using AboveByMethod = OffsetComparisonMethod<TMethod>;
 
 } // namespace pludux

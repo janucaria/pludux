@@ -156,12 +156,12 @@ target_sources(${PROJECT_NAME} PRIVATE
     FILES
 
     src/portfolio_strategy_selections.cxx
-    src/document_state.cxx
     src/view_state.cxx
     src/application_state.cxx
     src/backtest_execution_status.cxx
     src/state_diff.cxx
     src/built_in_strategies.cxx
+    src/watchlist_draft.cxx
 
     src/actions/load_strategy_json_action.cxx
     src/actions/load_asset_csv_action.cxx
@@ -173,8 +173,7 @@ target_sources(${PROJECT_NAME} PRIVATE
     src/ui/ui_theme.cxx
     src/ui/ui_widgets.cxx
     src/ui/summary_widgets.cxx
-    src/ui/condition_node_editor.cxx
-    src/ui/series_node_editor.cxx
+    src/ui/node_editor.cxx
 
     src/charts/backtest_chart_state.cxx
 
@@ -199,8 +198,6 @@ target_sources(${PROJECT_NAME} PRIVATE
 )
 
 target_compile_definitions(${PROJECT_NAME} PUBLIC
-  nssv_CONFIG_NO_EXCEPTIONS=1
-  
   PLUDUX_VERSION="${CMAKE_PROJECT_VERSION}"
   PLUDUX_SOURCE_CODE_URL="${CMAKE_PROJECT_HOMEPAGE_URL}"
 )
@@ -275,6 +272,45 @@ if(MSVC)
 endif()
 
 if(NOT EMSCRIPTEN AND BUILD_TESTING)
+  add_executable(pludux-backtest-test_node_editor
+    ${PLUDUX_IMGUI_CORE_SOURCES}
+    ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp
+  )
+  target_include_directories(pludux-backtest-test_node_editor
+    PRIVATE ${imgui_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/generated
+  )
+  target_compile_definitions(pludux-backtest-test_node_editor
+    PRIVATE IMGUI_ENABLE_TEST_ENGINE
+  )
+  if(MSVC)
+    target_compile_options(pludux-backtest-test_node_editor PRIVATE /bigobj)
+  endif()
+  target_sources(pludux-backtest-test_node_editor PRIVATE
+    FILE_SET CXX_MODULES
+    BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/tests
+    FILES
+      src/actions.cxx
+      src/actions/load_asset_csv_action.cxx
+      src/actions/load_strategy_json_action.cxx
+      src/application_state.cxx
+      src/backtest_execution_status.cxx
+      src/command_executor.cxx
+      src/portfolio_strategy_selections.cxx
+      src/state_diff.cxx
+      src/ui/node_editor.cxx
+      src/ui/ui_widgets.cxx
+      src/view_state.cxx
+      src/window_context.cxx
+      src/windows/portfolios_window.cxx
+      tests/test_node_editor.cpp
+  )
+  target_link_libraries(pludux-backtest-test_node_editor
+    PRIVATE GTest::gtest_main pludux::backtest-lib
+  )
+  add_test(NAME pludux-backtest-test_node_editor
+    COMMAND pludux-backtest-test_node_editor
+  )
+
   add_executable(pludux-backtest-test_portfolio_strategy_selection
     tests/test_portfolio_strategy_selections.cpp
     tests/test_chart_bar.cpp
@@ -312,12 +348,12 @@ if(NOT EMSCRIPTEN AND BUILD_TESTING)
       BASE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/src
       FILES
         src/portfolio_strategy_selections.cxx
-        src/document_state.cxx
         src/view_state.cxx
         src/application_state.cxx
         src/state_diff.cxx
         src/command_executor.cxx
         src/actions/load_asset_csv_action.cxx
+        src/watchlist_draft.cxx
         src/serialization.cxx
   )
   target_compile_definitions(pludux-backtest-test_command_history PRIVATE

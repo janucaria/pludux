@@ -27,14 +27,16 @@ export import :actions;
 export import :backtest_execution_status;
 export import pludux.apps.backtest.command_executor;
 import :ui.theme;
+import :ui.widgets;
 import :windows;
 
 export namespace std {
 
 template<>
 struct hash<pludux::backtest::PortfolioStoreHandle> {
-  auto operator()(const pludux::backtest::PortfolioStoreHandle& handle)
-   const noexcept -> size_t
+  auto operator()(this const hash&,
+                  const pludux::backtest::PortfolioStoreHandle& handle) noexcept
+   -> size_t
   {
     const auto slot_hash =
      std::hash<pludux::backtest::StoreIndex>{}(handle.slot_index());
@@ -111,17 +113,13 @@ public:
     }
   }
 
-  void on_after_main_loop(this Application& self)
-  {
-  }
-
   void set_window_size(this Application& self, int width, int height)
   {
     self.window_size_ =
      ImVec2{static_cast<float>(width), static_cast<float>(height)};
   }
 
-  void on_update(this Application& self)
+  void on_update(this Application& self, bool touch_input_enabled)
   {
     auto& app_state = self.app_state_;
     auto& store = app_state.store();
@@ -215,7 +213,8 @@ public:
       }
     }
 
-    ui::apply_dark_theme();
+    ui::apply_dark_theme(touch_input_enabled);
+    ui::set_touch_input_enabled(touch_input_enabled);
 
     auto window_context = WindowContext{
      app_state,
@@ -270,8 +269,15 @@ public:
     try {
       const auto effect = self.command_executor_.last_effect();
       if(effect == ExecutionEffect::ApplicationReplaced) {
-        const auto& settings = app_state.imgui_ini_settings();
-        ImGui::LoadIniSettingsFromMemory(settings.c_str(), settings.size());
+        if(!self.dockspace_window_.uses_single_pane()) {
+          const auto& settings = app_state.imgui_ini_settings();
+          ImGui::LoadIniSettingsFromMemory(settings.c_str(), settings.size());
+        }
+        if(app_state.has_duplicate_resource_names()) {
+          alert_messages.push_back(
+           "This workspace contains duplicate resource names. Look for "
+           "rows marked Duplicate name and rename them to resolve conflicts.");
+        }
       }
       if(effect == ExecutionEffect::CallsChanged) {
         const auto& affected =
@@ -324,208 +330,19 @@ public:
   }
 
 private:
-  auto make_backtest_runner(
-   this Application& self,
-   ApplicationState& app_state,
-   const backtest::System& system,
-   backtest::AssetStoreHandle asset_handle,
-   const backtest::Portfolio& portfolio,
-   const backtest::CompiledCalls* calls,
-   std::shared_ptr<const backtest::ExternalAssetData> external_data,
-   std::size_t asset_index) -> backtest::BacktestRunner
-  {
-    const auto* asset_ptr = app_state.get_asset_if_present(asset_handle);
-    const auto* market_ptr =
-     app_state.get_market_if_present(portfolio.market_handle());
-    const auto* broker_ptr =
-     app_state.get_broker_if_present(portfolio.broker_handle());
-
-    const auto* profile = app_state.get_profile_if_present(system.profile_handle());
-    if(!asset_ptr || !market_ptr || !broker_ptr || !profile) {
-      throw std::invalid_argument{"Incomplete Strategy in Portfolio"};
-    }
-
-    auto runner_setups = std::vector<backtest::BacktestRunner::CompiledStrategy>{};
-    runner_setups.reserve(system.strategy_count());
-    for(auto strategy_index = std::size_t{};
-        strategy_index < system.strategy_count(); ++strategy_index) {
-      const auto& setup = system.strategy_setup(strategy_index);
-      const auto* strategy_ptr = app_state.get_strategy_if_present(setup.strategy_handle());
-      if(!strategy_ptr) {
-        throw std::invalid_argument{"Incomplete Strategy setup in Portfolio"};
-      }
-
-      auto input_values = std::vector<double>{};
-      input_values.reserve(setup.inputs().size());
-      for(const auto& input : setup.inputs()) {
-        input_values.emplace_back(input.value());
-      }
-
-      auto input_context = NodeToErasedMethodContext{input_values};
-      auto series_methods =
-       OrderedNamedRegistry<ErasedSeriesMethod<backtest::BacktestMethodContext>>{};
-      for(const auto& [series_name, series_node] :
-           strategy_ptr->series_nodes()) {
-        series_methods.set(series_name,
-                           node_to_erased_method<backtest::BacktestMethodContext>(
-                            series_node, input_context));
-      }
-
-      const auto make_position_rule =
-       [&input_context](const backtest::Strategy::Position& position) {
-         const auto compile_order =
-          [&input_context](const backtest::Strategy::SignalOrder& order) {
-            return backtest::BacktestRunner::PositionRule::SignalOrder{
-             node_to_erased_method<backtest::BacktestMethodContext>(
-              order.price(), input_context),
-             order.asset_lookback()};
-          };
-         auto signal_exits =
-          std::vector<backtest::BacktestRunner::PositionRule::SignalExitRule>{};
-         signal_exits.reserve(position.exits().size());
-         for(const auto& exit : position.exits()) {
-           signal_exits.emplace_back(
-            exit.enabled(),
-            node_to_erased_method<backtest::BacktestMethodContext>(
-             exit.signal(), input_context),
-            compile_order(exit),
-            exit.reduce());
-         }
-         auto take_profits =
-          std::vector<backtest::BacktestRunner::PositionRule::TakeProfitRule>{};
-         take_profits.reserve(position.take_profits().size());
-         for(const auto& take_profit : position.take_profits()) {
-           take_profits.emplace_back(
-            node_to_erased_method<backtest::BacktestMethodContext>(
-             take_profit.target_price(), input_context),
-            take_profit.enabled(),
-            take_profit.reduce());
-         }
-         auto stop_losses =
-          std::vector<backtest::BacktestRunner::PositionRule::StopLossRule>{};
-         stop_losses.reserve(position.stop_losses().size());
-         for(const auto& stop_loss : position.stop_losses()) {
-           stop_losses.emplace_back(
-            node_to_erased_method<backtest::BacktestMethodContext>(
-             stop_loss.stop_price(), input_context),
-            stop_loss.enabled(),
-            stop_loss.trailing(),
-            stop_loss.reduce());
-         }
-         auto rule = backtest::BacktestRunner::PositionRule{
-          node_to_erased_method<backtest::BacktestMethodContext>(
-           position.entry().signal(), input_context),
-          std::move(signal_exits),
-          node_to_erased_method<backtest::BacktestMethodContext>(
-           position.pyramiding().signal(), input_context),
-          position.pyramiding().max_layers(),
-          position.pyramiding().cooldown(),
-          node_to_erased_method<backtest::BacktestMethodContext>(
-           position.risk_distance(), input_context),
-          std::move(stop_losses),
-          {},
-          compile_order(position.pyramiding()),
-          position.pyramiding().favorable_stop_target_reference(),
-          position.pyramiding().unfavorable_stop_target_reference(),
-          std::move(take_profits),
-          position.exits_activation(),
-          position.stop_losses_activation(),
-          position.take_profits_activation(),
-          position.pyramiding().retrigger()};
-         const auto& entry = position.entry();
-         auto order = compile_order(entry);
-         rule.configure_entry(std::move(order.price),
-                              order.asset_lookback,
-                              entry.price_exits_start());
-         return rule;
-       };
-
-      auto entry_filter_conversion_context = NodeToErasedMethodContext{};
-      auto entry_filter =
-       node_to_erased_method<backtest::EntryFilterMethodContext>(
-         setup.entry_filter(), entry_filter_conversion_context);
-      const auto alternate_activation =
-        strategy_index == 0
-         ? backtest::AlternateStrategyActivation::Always
-         : system.alternate_strategies()[strategy_index - 1].activation();
-      runner_setups.emplace_back(
-       std::move(series_methods),
-        make_position_rule(strategy_ptr->long_position()),
-        make_position_rule(strategy_ptr->short_position()),
-         system.strategy_performance(),
-       std::move(entry_filter),
-       alternate_activation);
-      runner_setups.back().asset_only_signals =
-       backtest::strategy_signal_has_only_asset_inputs(*strategy_ptr);
-      const auto& call_requirements =
-       app_state.call_requirements(setup.strategy_handle());
-      if(calls && !call_requirements.tags.empty()) {
-        runner_setups.back().calls =
-         calls->values.at(strategy_index).at(asset_index);
-        runner_setups.back().call_table_name =
-         app_state.get_call_if_present(system.call_handle())->name();
-      }
-    }
-
-    return backtest::BacktestRunner{*asset_ptr,
-                                    *market_ptr,
-                                    *broker_ptr,
-                                    *profile,
-                                    std::move(runner_setups),
-                                    portfolio.initial_capital(),
-                                    false,
-                                    NAN,
-                                    std::move(external_data)};
-  }
-
   void
   recreate_portfolio_runner(this Application& self,
                             ApplicationState& app_state,
                             backtest::PortfolioStoreHandle portfolio_handle)
   {
-    const auto* portfolio =
-     app_state.get_portfolio_if_present(portfolio_handle);
-    if(!portfolio || !app_state.is_portfolio_ready(*portfolio)) {
+    auto runner = app_state.workspace().make_portfolio_runner(portfolio_handle);
+    if(!runner) {
       self.portfolio_execution_statuses_.erase(portfolio_handle);
       return;
     }
-    auto backtests = std::vector<backtest::PortfolioRunner::BacktestRun>{};
-    auto watchlists = std::vector<backtest::PortfolioRunner::WatchlistBinding>{};
-    const auto runs = app_state.expanded_strategy_runs(*portfolio);
-    backtests.reserve(runs.size());
-    for(const auto system_handle : portfolio->system_handles()) {
-      const auto& system = app_state.get_system(system_handle);
-      const auto& watchlist = app_state.get_watchlist(system.watchlist_handle());
-      if(!watchlist.events().empty()) {
-        watchlists.push_back({system_handle, watchlist});
-      }
-      const auto calls = app_state.compiled_calls(system);
-      const auto external_data = app_state.compile_external_data(system);
-      const auto& assets = watchlist.all_asset_handles();
-      for(std::size_t i = 0; i < assets.size(); ++i) {
-        const auto asset_handle = assets[i];
-        backtests.emplace_back(system_handle,
-                               asset_handle,
-                               self.make_backtest_runner(app_state,
-                                                         system,
-                                                         asset_handle,
-                                                         *portfolio,
-                                                         calls.get(),
-                                                         external_data,
-                                                         i));
-      }
-    }
-    auto runner =
-     backtest::PortfolioRunner{portfolio->initial_capital(),
-                               portfolio->maximum_open_trades(),
-                               portfolio->maximum_combined_layers(),
-                               std::move(backtests),
-                               portfolio->entry_comparators(),
-                               portfolio->intrabar_path(),
-                               std::move(watchlists)};
-    const auto total = runner.total_timestamps();
+    const auto total = runner->total_timestamps();
     self.running_portfolios_.insert_or_assign(portfolio_handle,
-                                              std::move(runner));
+                                              std::move(*runner));
     self.portfolio_execution_statuses_.insert_or_assign(
      portfolio_handle,
      BacktestExecutionStatus{total == 0 ? BacktestExecutionPhase::Completed

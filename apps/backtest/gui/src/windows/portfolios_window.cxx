@@ -22,7 +22,7 @@ export module pludux.apps.backtest:windows.portfolios_window;
 
 import pludux.backtest;
 import pludux.apps.backtest.portfolio_strategy_selections;
-import :series_node_editor;
+import :ui.node_editor;
 import :ui.widgets;
 import :window_context;
 
@@ -32,11 +32,12 @@ class PortfoliosWindow {
 public:
   void render(this PortfoliosWindow& self, WindowContext& context)
   {
-    ImGui::Begin("Portfolios");
-    if(self.editor_open_) {
-      self.render_editor(context);
-    } else {
-      self.render_list(context);
+    if(ImGui::Begin("Portfolios")) {
+      if(self.editor_open_) {
+        self.render_editor(context);
+      } else {
+        self.render_list(context);
+      }
     }
     ImGui::End();
   }
@@ -53,14 +54,13 @@ private:
   std::shared_ptr<backtest::Portfolio> editing_;
   ImGuiTextFilter filter_;
   ImGuiTextFilter strategy_picker_filter_;
-  ui::SeriesNodeEditor series_node_editor_{
-   ui::SeriesNodeCatalog::PortfolioComparator};
   bool editor_open_{};
 
   struct StrategyRow {
     PortfolioStrategyKey key;
     std::string label;
     bool valid{};
+    bool removed{};
   };
 
   static auto make_editable_portfolio(backtest::Portfolio portfolio)
@@ -77,7 +77,11 @@ private:
     -> std::vector<StrategyRow>
   {
     auto rows = std::vector<StrategyRow>{};
-    for(const auto key : app_state.expanded_system_strategies(portfolio)) {
+    const auto strategies = app_state.expanded_system_strategies(portfolio);
+    rows.reserve(strategies.ordered.size());
+    for(auto index = std::size_t{}; index < strategies.ordered.size(); ++index) {
+      const auto key = strategies.ordered[index];
+      const auto removed = index >= strategies.first_removed_index;
       const auto* system = app_state.get_system_if_present(key.run.system_handle);
       if(!system) {
         rows.push_back({key, "Missing System", false});
@@ -97,13 +101,15 @@ private:
       const auto* profile = app_state.get_profile_if_present(system->profile_handle());
       rows.push_back(
        {key,
-        std::format("{} — {} — {}: {} / {}",
+        std::format("{} — {} — {}: {} / {}{}",
                      system->name().empty() ? "Unnamed" : system->name(),
                     asset ? asset->name() : "Missing Asset",
                      strategy_label,
                      strategy ? strategy->name() : "Missing Strategy",
-                    profile ? profile->name() : "Missing Profile"),
-         asset && strategy && profile});
+                    profile ? profile->name() : "Missing Profile",
+                    removed ? " (Removed from Watchlist)" : ""),
+         asset && strategy && profile,
+        removed});
     }
     return rows;
   }
@@ -127,9 +133,14 @@ private:
 
     ImGui::Spacing();
     ui::search_filter(self.filter_, "##portfolios_search");
-    ImGui::BeginChild("item view", ImVec2(0, 0));
+    if(!ImGui::BeginChild("item view", ImVec2(0, 0))) {
+      ImGui::EndChild();
+      return;
+    }
 
     const auto& portfolio_handles = app_state.get_portfolio_handles();
+    const auto duplicates =
+     app_state.duplicate_resource_names<backtest::PortfolioStoreHandle>();
     auto visible_portfolio_count = std::size_t{};
     for(auto index = std::size_t{}; index < portfolio_handles.size(); ++index) {
       const auto handle = portfolio_handles[index];
@@ -172,22 +183,14 @@ private:
       if(selected) {
         tree_flags |= ImGuiTreeNodeFlags_Selected;
       }
+      const auto has_draft = self.editing_handle_ == handle && self.editing_ &&
+                             !self.same_portfolio(*self.editing_, *portfolio);
+      auto label = WindowContext::resource_label(portfolio->name(), duplicates);
+      if(has_draft) {
+        label += " (Unsaved)";
+      }
       const auto open =
-       ImGui::TreeNodeEx("##portfolio",
-                         tree_flags,
-                         "%s",
-                         [&] {
-                           const auto has_draft =
-                            self.editing_handle_ == handle && self.editing_ &&
-                            !self.same_portfolio(*self.editing_, *portfolio);
-                           if(has_draft) {
-                             return portfolio->name() + " (Unsaved)";
-                           }
-                           return portfolio->name().empty()
-                                   ? std::string{"Unnamed"}
-                                   : portfolio->name();
-                         }()
-                          .c_str());
+       ImGui::TreeNodeEx("##portfolio", tree_flags, "%s", label.c_str());
       const auto row_clicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
       const auto arrow_toggled = ImGui::IsItemToggledOpen();
       const auto has_valid_child =
@@ -211,7 +214,9 @@ private:
         context.push_edit("Duplicate Portfolio",
                           [handle](ApplicationState& state) {
                             auto copy = state.get_portfolio(handle);
-                            copy.name(copy.name() + " Copy");
+                            copy.name(
+                             state.copy_resource_name<
+                              backtest::PortfolioStoreHandle>(copy.name()));
                             state.add_portfolio(std::move(copy));
                           });
       } else if(action == ui::ResourceRowAction::Rerun) {
@@ -272,6 +277,10 @@ private:
           const auto child_selected =
            selected_setup && *selected_setup == row.key;
           if(row.valid) {
+            if(row.removed) {
+              ImGui::PushStyleColor(
+               ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            }
             const auto* run = results ? results->backtest(row.key.run) : nullptr;
             bool icon_clicked = false;
             if(run && !run->timeline().empty()) {
@@ -290,6 +299,9 @@ private:
                [handle, key = row.key](ApplicationState& state) {
                  state.select_portfolio_strategy(handle, key);
                });
+            }
+            if(row.removed) {
+              ImGui::PopStyleColor();
             }
           } else {
             ImGui::BeginDisabled();
@@ -466,8 +478,9 @@ private:
 
       ui::field_label("Expression");
       auto expression = comparators[comparator_index].expression();
-      self.series_node_editor_.render(expression, context);
-      comparators[comparator_index].expression(std::move(expression));
+      if(ui::render_node(expression)) {
+        comparators[comparator_index].expression(std::move(expression));
+      }
 
       ImGui::EndChild();
       ImGui::Spacing();
@@ -592,6 +605,10 @@ private:
                       bool close_editor)
   {
     const auto handle = self.editing_handle_;
+    if(!context.prepare_resource_name<backtest::PortfolioStoreHandle>(
+        *self.editing_, handle)) {
+      return;
+    }
     const auto value = *self.editing_;
     context.push_edit(handle ? "Edit Portfolio" : "Add Portfolio",
                       [handle, value](ApplicationState& state) {

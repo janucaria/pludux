@@ -16,14 +16,16 @@ public:
   {
   }
 
-  auto operator==(const DataMethod& other) const noexcept -> bool
+  auto operator==(this const DataMethod& self, const DataMethod& other) noexcept
+   -> bool
   {
-    return field_ == other.field_;
+    return self.field_ == other.field_;
   }
 
-  auto operator!=(const DataMethod& other) const noexcept -> bool
+  auto operator!=(this const DataMethod& self, const DataMethod& other) noexcept
+   -> bool
   {
-    return !(*this == other);
+    return !(self == other);
   }
 
   auto field(this const DataMethod& self) -> const std::string&

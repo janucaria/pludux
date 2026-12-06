@@ -3,6 +3,12 @@
 
 #ifdef __EMSCRIPTEN__
 extern "C" {
+void pludux_js_install_pointer_source_tracking();
+
+int pludux_js_install_touch_keyboard();
+
+void pludux_js_set_touch_keyboard_active(int active);
+
 void pludux_js_ensure_hidden_file_input(const char* element_id,
                                         const char* accept);
 
@@ -24,8 +30,6 @@ void pludux_js_open_multiple_text_files(const char* accept,
 void pludux_js_save_file(const char* file_name,
                          const char* content,
                          const char* mime_type);
-
-int pludux_js_is_file_system_access_supported();
 
 void pludux_js_set_body_cursor(int is_pointer);
 

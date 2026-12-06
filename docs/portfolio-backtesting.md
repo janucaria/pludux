@@ -286,9 +286,13 @@ matches both Scale out and its exit cause, with one row in the timeline. Hypothe
 ## Portfolio Hierarchy and Chart Selection
 
 The Portfolios window is an expandable tree. Each top-level Portfolio contains
-a flat Setup × Asset list. Rows are ordered by Portfolio System order, then
-Watchlist asset order, then Main setup followed by its ordered alternate
+a flat Setup × Asset list. Assets in each System's Watchlist after its last
+recorded change appear first. These rows follow Portfolio System order, then
+Watchlist Asset order, then Main setup followed by its ordered alternate
 setups. Each row identifies the Strategy, Asset, setup role, and System Profile.
+Former Watchlist members appear in gray at the bottom of the Portfolio and are
+labeled **Removed from Watchlist**. Select them to inspect their historical
+chart and events.
 
 Selecting a Portfolio opens it and restores that Portfolio's last valid setup
 selection. If the remembered setup was removed or is no longer valid, Pludux

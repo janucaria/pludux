@@ -38,24 +38,24 @@ public:
 
     auto operator==(const SignalOrder&) const noexcept -> bool = default;
 
-    auto price() const noexcept -> const StrategyNode&
+    auto price(this const SignalOrder& self) noexcept -> const StrategyNode&
     {
-      return price_;
+      return self.price_;
     }
 
-    void price(StrategyNode value) noexcept
+    void price(this SignalOrder& self, StrategyNode value) noexcept
     {
-      price_ = std::move(value);
+      self.price_ = std::move(value);
     }
 
-    auto asset_lookback() const noexcept -> std::uint32_t
+    auto asset_lookback(this const SignalOrder& self) noexcept -> std::uint32_t
     {
-      return asset_lookback_;
+      return self.asset_lookback_;
     }
 
-    void asset_lookback(std::uint32_t value) noexcept
+    void asset_lookback(this SignalOrder& self, std::uint32_t value) noexcept
     {
-      asset_lookback_ = value;
+      self.asset_lookback_ = value;
     }
 
   private:
@@ -91,14 +91,14 @@ public:
       self.signal_ = std::move(signal);
     }
 
-    auto price_exits_start() const noexcept -> PriceExitsStart
+    auto price_exits_start(this const Entry& self) noexcept -> PriceExitsStart
     {
-      return price_exits_start_;
+      return self.price_exits_start_;
     }
 
-    void price_exits_start(PriceExitsStart value) noexcept
+    void price_exits_start(this Entry& self, PriceExitsStart value) noexcept
     {
-      price_exits_start_ = value;
+      self.price_exits_start_ = value;
     }
 
   private:

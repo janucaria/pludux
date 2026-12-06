@@ -3,6 +3,8 @@ module;
 #include <algorithm>
 #include <cmath>
 #include <concepts>
+#include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <limits>
 #include <ranges>
@@ -49,6 +51,10 @@ import :methods.value_method;
 import :methods.wma_method;
 import :methods.all_of_method;
 import :methods.any_of_method;
+import :methods.none_of_method;
+import :methods.at_least_n_of_method;
+import :methods.at_most_n_of_method;
+import :methods.exactly_n_of_method;
 import :methods.crossover_method;
 import :methods.crossunder_method;
 import :methods.logical_method;
@@ -1130,6 +1136,116 @@ auto pludux_tag_invoke(EvaluateSeriesMethod,
      method.conditions(), [&asset_snapshot, &context](const auto& method) {
        return evaluate_signal_method(method, asset_snapshot, context);
      });
+  }
+}
+
+// NoneOf
+template<typename TConditionMethod>
+auto pludux_tag_invoke(EvaluateSeriesMethod,
+                       const NoneOfMethod<TConditionMethod>& method,
+                       AssetSnapshot asset_snapshot,
+                       auto context) noexcept -> double
+{
+  if constexpr(requires {
+                 context.evaluate_conditions(
+                  method.conditions(), asset_snapshot, false);
+               }) {
+    return !context.evaluate_conditions(
+     method.conditions(), asset_snapshot, false);
+  } else {
+    return std::ranges::none_of(
+     method.conditions(), [&asset_snapshot, &context](const auto& condition) {
+       return evaluate_signal_method(condition, asset_snapshot, context);
+     });
+  }
+}
+
+} // namespace pludux
+
+namespace pludux {
+
+auto evaluate_at_least_n_of(const auto& conditions,
+                            auto needed,
+                            AssetSnapshot asset_snapshot,
+                            auto& context) noexcept -> bool
+{
+  if(needed == 0 || needed > conditions.size()) {
+    return needed == 0;
+  }
+  if constexpr(requires {
+                 context.evaluate_at_least_conditions(
+                  conditions, asset_snapshot, needed);
+               }) {
+    return context.evaluate_at_least_conditions(
+     conditions, asset_snapshot, needed);
+  } else {
+    for(const auto& condition : conditions) {
+      if(evaluate_signal_method(condition, asset_snapshot, context) &&
+         --needed == 0) {
+        return true;
+      }
+    }
+    return false;
+  }
+}
+
+} // namespace pludux
+
+export namespace pludux {
+
+// AtLeastNOf
+template<typename TConditionMethod>
+auto pludux_tag_invoke(EvaluateSeriesMethod,
+                       const AtLeastNOfMethod<TConditionMethod>& method,
+                       AssetSnapshot asset_snapshot,
+                       auto context) noexcept -> double
+{
+  return evaluate_at_least_n_of(
+   method.conditions(), method.minimum(), asset_snapshot, context);
+}
+
+// AtMostNOf
+template<typename TConditionMethod>
+auto pludux_tag_invoke(EvaluateSeriesMethod,
+                       const AtMostNOfMethod<TConditionMethod>& method,
+                       AssetSnapshot asset_snapshot,
+                       auto context) noexcept -> double
+{
+  const auto& conditions = method.conditions();
+  const auto maximum = static_cast<std::size_t>(method.maximum());
+  return maximum >= conditions.size() ||
+         !evaluate_at_least_n_of(
+          conditions, maximum + 1, asset_snapshot, context);
+}
+
+// ExactlyNOf
+template<typename TConditionMethod>
+auto pludux_tag_invoke(EvaluateSeriesMethod,
+                       const ExactlyNOfMethod<TConditionMethod>& method,
+                       AssetSnapshot asset_snapshot,
+                       auto context) noexcept -> double
+{
+  const auto& conditions = method.conditions();
+  const auto count = method.count();
+  if(count > conditions.size()) {
+    return false;
+  }
+  if constexpr(requires {
+                 context.evaluate_exactly_conditions(
+                  conditions, asset_snapshot, count);
+               }) {
+    return context.evaluate_exactly_conditions(conditions, asset_snapshot, count);
+  } else {
+    auto passing = std::uint32_t{0};
+    for(const auto& condition : conditions) {
+      if(evaluate_signal_method(condition, asset_snapshot, context)) {
+        if(passing == count) {
+          return false;
+        }
+        ++passing;
+      }
+    }
+    return passing == count;
   }
 }
 

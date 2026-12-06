@@ -26,6 +26,7 @@ target_sources(${PROJECT_NAME}
     sources/backtest/execution_model.cxx
     sources/backtest/intrabar_path.cxx
     sources/backtest/plots/plot_method_contextable.cxx
+    sources/backtest/plots/plot_series.cxx
     sources/backtest/plots/erased_plot_method_context.cxx
     sources/backtest/plots/source/erased_plot_source_method.cxx
     sources/backtest/plots/source/constant_plot_source_method.cxx
@@ -84,6 +85,8 @@ target_sources(${PROJECT_NAME}
     sources/backtest/position_method.cxx
     sources/backtest/position_node.cxx
     sources/backtest/call_node.cxx
+    sources/backtest/price_in_range_node.cxx
+    sources/backtest/price_tick_node.cxx
     sources/backtest/extern_field_node.cxx
     sources/backtest/stop_target_price_method.cxx
     sources/backtest/stop_target_price_node.cxx
@@ -98,6 +101,9 @@ target_sources(${PROJECT_NAME}
     sources/backtest/calls.cxx
     sources/backtest/call_csv_import.cxx
     sources/backtest/store.cxx
+    sources/backtest/document_state.cxx
+    sources/backtest/workspace.cxx
+    sources/backtest/workspace_io.cxx
     sources/backtest/backtest_runner.cxx
     sources/backtest/portfolio_runner.cxx
     sources/backtest/config_parser.cxx
@@ -106,4 +112,5 @@ target_sources(${PROJECT_NAME}
 )
 target_link_libraries(${PROJECT_NAME} PUBLIC pludux::pludux-lib jsoncons rapidcsv ctre::ctre)
 target_include_directories(${PROJECT_NAME} PUBLIC ${boost_math_SOURCE_DIR}/include)
-target_compile_definitions(${PROJECT_NAME} PUBLIC BOOST_MATH_STANDALONE)
+target_compile_definitions(${PROJECT_NAME} PUBLIC BOOST_MATH_STANDALONE
+  PRIVATE PLUDUX_VERSION="${CMAKE_PROJECT_VERSION}")

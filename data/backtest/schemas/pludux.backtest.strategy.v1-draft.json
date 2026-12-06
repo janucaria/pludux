@@ -96,14 +96,6 @@
     "version"
   ],
   "$defs": {
-    "legacySignalTiming": {
-      "type": "string",
-      "enum": [
-        "CURRENT_CLOSE",
-        "NEXT_OPEN"
-      ],
-      "title": "Signal Timing"
-    },
     "signalPrice": {
       "$ref": "#/$defs/seriesAsParameter",
       "default": { "method": "MARKET_DATA.OPEN" },
@@ -163,20 +155,11 @@
                   "title": "Signal",
                   "description": "Boolean signal definition for this entry rule. It can be an inline signal object or a literal true/false value."
                 },
-                "timing": {
-                  "$ref": "#/$defs/legacySignalTiming",
-                  "deprecated": true,
-                  "description": "Legacy import field. Use price, assetLookback, and priceExitsStart in new entries."
-                },
                 "price": {
                   "$ref": "#/$defs/signalPrice"
                 },
                 "assetLookback": {
                   "$ref": "#/$defs/assetLookback"
-                },
-                "delay": {
-                  "$ref": "#/$defs/assetLookback",
-                  "deprecated": true
                 },
                 "priceExitsStart": {
                   "enum": ["CURRENT_BAR", "NEXT_BAR"],
@@ -201,19 +184,11 @@
                   "title": "Signal",
                   "description": "Boolean signal definition for this pyramiding rule. It can be an inline signal object or a literal true/false value."
                 },
-                "timing": {
-                  "$ref": "#/$defs/legacySignalTiming",
-                  "deprecated": true
-                },
                 "price": {
                   "$ref": "#/$defs/signalPrice"
                 },
                 "assetLookback": {
                   "$ref": "#/$defs/assetLookback"
-                },
-                "delay": {
-                  "$ref": "#/$defs/assetLookback",
-                  "deprecated": true
                 },
                 "retrigger": {
                   "$ref": "#/$defs/pyramidingRetrigger"
@@ -397,19 +372,11 @@
           "title": "Signal",
           "description": "Boolean signal definition for this exit rule."
         },
-        "timing": {
-          "$ref": "#/$defs/legacySignalTiming",
-          "deprecated": true
-        },
         "price": {
           "$ref": "#/$defs/signalPrice"
         },
         "assetLookback": {
           "$ref": "#/$defs/assetLookback"
-        },
-        "delay": {
-          "$ref": "#/$defs/assetLookback",
-          "deprecated": true
         },
         "reduce": {
           "$ref": "#/$defs/exitReduce"
@@ -874,6 +841,74 @@
       ],
       "title": "Data Field",
       "description": "Reads a custom data field from the input dataset, such as a user-provided column in the historical data file."
+    },
+    "priceInRangeMethod": {
+      "allOf": [
+        { "$ref": "#/$defs/baseMethod" },
+        {
+          "properties": {
+            "method": { "const": "MARKET_DATA.PRICE_IN_RANGE" },
+            "params": {
+              "type": "object",
+              "properties": {
+                "first": { "$ref": "#/$defs/seriesAsParameter" },
+                "second": { "$ref": "#/$defs/seriesAsParameter" }
+              },
+              "required": ["first", "second"]
+            }
+          },
+          "required": ["params"]
+        }
+      ],
+      "title": "Price In Range",
+      "description": "Returns the candle open if it falls within the inclusive bounds, or the first bound touched if the candle reaches the range. If one bound evaluates to NaN, the other is used as a single price level. Returns NaN if the candle misses, both bounds are NaN, or a bound is infinite."
+    },
+    "roundPriceToTickMethod": {
+      "allOf": [
+        { "$ref": "#/$defs/baseMethod" },
+        {
+          "properties": {
+            "method": {
+              "enum": [
+                "MARKET.ROUND_PRICE_DOWN_TO_TICK",
+                "MARKET.ROUND_PRICE_UP_TO_TICK",
+                "MARKET.ROUND_PRICE_TO_NEAREST_TICK"
+              ]
+            },
+            "params": {
+              "type": "object",
+              "properties": {
+                "price": { "$ref": "#/$defs/seriesAsParameter" }
+              },
+              "required": ["price"]
+            }
+          },
+          "required": ["params"]
+        }
+      ],
+      "title": "Round Price to Tick",
+      "description": "Rounds a price down, up, or to the nearest valid price on the Market tick grid."
+    },
+    "movePriceByTicksMethod": {
+      "allOf": [
+        { "$ref": "#/$defs/baseMethod" },
+        {
+          "properties": {
+            "method": { "const": "MARKET.MOVE_PRICE_BY_TICKS" },
+            "params": {
+              "type": "object",
+              "properties": {
+                "price": { "$ref": "#/$defs/seriesAsParameter" },
+                "ticks": { "$ref": "#/$defs/seriesAsParameter" }
+              },
+              "required": ["price", "ticks"]
+            }
+          },
+          "required": ["params"]
+        }
+      ],
+      "title": "Move Price by Ticks",
+      "description": "Moves a price by a signed whole number of adjacent Market ticks. The ticks expression must evaluate to a whole number."
     },
     "externFieldMethod": {
       "allOf": [
@@ -2898,6 +2933,15 @@
           "$ref": "#/$defs/dataMethod"
         },
         {
+          "$ref": "#/$defs/priceInRangeMethod"
+        },
+        {
+          "$ref": "#/$defs/roundPriceToTickMethod"
+        },
+        {
+          "$ref": "#/$defs/movePriceByTicksMethod"
+        },
+        {
           "$ref": "#/$defs/externFieldMethod"
         },
         {
@@ -3060,7 +3104,12 @@
             "method": {
               "enum": [
                 "LOGIC.ALL_OF",
-                "LOGIC.ANY_OF"
+                "LOGIC.ANY_OF",
+                "LOGIC.NONE_OF",
+                "LOGIC.AT_LEAST_N_OF",
+                "LOGIC.AT_MOST_N_OF",
+                "LOGIC.EXACTLY_N_OF",
+                "LOGIC.ONE_OF"
               ]
             },
             "params": {
@@ -3073,7 +3122,33 @@
                     "$ref": "#/$defs/signalAsParameter"
                   },
                   "title": "Items",
-                  "description": "Signal list to combine. ALL_OF requires every item to be true. ANY_OF requires at least one item to be true."
+                  "description": "Signal list to combine. ALL_OF requires every item to be true. ANY_OF requires at least one item to be true. NONE_OF is true when zero items are true, including for an empty list. AT_LEAST_N_OF requires at least n items to be true. AT_MOST_N_OF allows at most n items to be true. EXACTLY_N_OF requires exactly n items to be true. ONE_OF is EXACTLY_N_OF with n fixed at 1."
+                }
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "method": {
+                "enum": [
+                  "LOGIC.AT_LEAST_N_OF",
+                  "LOGIC.AT_MOST_N_OF",
+                  "LOGIC.EXACTLY_N_OF"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "properties": {
+                  "n": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295,
+                    "default": 1,
+                    "title": "Passing Condition Threshold"
+                  }
                 }
               }
             }
@@ -3081,7 +3156,7 @@
         }
       ],
       "title": "Composite Signal",
-      "description": "Combines one or more signals into a grouped condition using ALL_OF or ANY_OF."
+      "description": "Combines a list of signals into a grouped condition using ALL_OF, ANY_OF, NONE_OF, AT_LEAST_N_OF, AT_MOST_N_OF, EXACTLY_N_OF, or ONE_OF."
     },
     "comparisonMethod": {
       "allOf": [

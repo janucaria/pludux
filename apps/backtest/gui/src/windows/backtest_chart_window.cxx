@@ -7,6 +7,7 @@ module;
 #include <cstdio>
 #include <ctime>
 #include <format>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <ranges>
@@ -22,12 +23,14 @@ module;
 #include "../charts/chart_bar.hpp"
 #include "../scope_results.hpp"
 #include "../ui/pludux_icons.hpp"
+#include "../ui/touch_gestures.hpp"
 
 export module pludux.apps.backtest:windows.backtest_chart_window;
 
 import pludux.backtest;
 import pludux.apps.backtest.application_state;
 import pludux.apps.backtest.portfolio_strategy_selections;
+import pludux.apps.backtest.watchlist_draft;
 import :backtest_execution_status;
 import :charts.backtest_chart_state;
 import :window_context;
@@ -66,83 +69,70 @@ public:
   }
 
   void render_plot_line(this const StrategyPlotContext& self,
-                        const std::vector<double>& data,
+                        const backtest::PlotSeries& series,
                         std::uint32_t color)
   {
     const auto plot_spec =
      ImPlotSpec{ImPlotProp_LineColor,
                 ImGui::ColorConvertU32ToFloat4(static_cast<ImU32>(color))};
     const auto plot_id = std::format("##{}", self.item_id_);
-    ImPlot::PlotLine(
-     plot_id.c_str(), data.data(), data.size(), 1.0, 0.0, plot_spec);
-    self.record_value(data, color);
+    auto payload = std::cref(series);
+    ImPlot::PlotLineG(
+     plot_id.c_str(),
+     get_point,
+     &payload,
+     static_cast<int>(self.results_size_),
+     plot_spec);
+    self.record_value(series, color);
   }
 
   void render_plot_histogram(this const StrategyPlotContext& self,
-                             const std::vector<double>& data,
+                             const backtest::PlotSeries& series,
                              std::uint32_t color)
   {
     const auto plot_spec =
      ImPlotSpec{ImPlotProp_FillColor,
                 ImGui::ColorConvertU32ToFloat4(static_cast<ImU32>(color))};
     const auto plot_id = std::format("##{}", self.item_id_);
-    ImPlot::PlotBars(
-     plot_id.c_str(), data.data(), data.size(), 0.8, 0.0, plot_spec);
-    self.record_value(data, color);
+    auto payload = std::cref(series);
+    ImPlot::PlotBarsG(
+     plot_id.c_str(),
+     get_point,
+     &payload,
+     static_cast<int>(self.results_size_),
+     0.8,
+     plot_spec);
+    self.record_value(series, color);
   }
 
   void render_plot_momentum_histogram(this const StrategyPlotContext& self,
-                                      const std::vector<double>& data,
-                                      const std::vector<std::uint32_t>& colors)
+                                      const backtest::PlotSeries& series,
+                                      std::vector<std::uint32_t>& colors)
   {
-    auto unique_colors = std::vector<std::uint32_t>{};
-    for(const auto color : colors) {
-      if(std::ranges::find(unique_colors, color) == unique_colors.end()) {
-        unique_colors.push_back(color);
-      }
-    }
-
-    ImGui::PushID(self.item_id_.c_str());
-    for(auto color_index = std::size_t{0}; color_index < unique_colors.size();
-        ++color_index) {
-      const auto color = unique_colors[color_index];
-      auto color_data = std::vector<double>(
-       data.size(), std::numeric_limits<double>::quiet_NaN());
-      for(auto i = std::size_t{0}; i < data.size() && i < colors.size(); ++i) {
-        if(colors[i] == color) {
-          color_data[i] = data[i];
-        }
-      }
-
-      const auto plot_spec =
-       ImPlotSpec{ImPlotProp_FillColor,
-                  ImGui::ColorConvertU32ToFloat4(static_cast<ImU32>(color))};
-      const auto label =
-       std::format("##momentum_histogram_color_{}", color_index);
-      ImPlot::PlotBars(label.c_str(),
-                       color_data.data(),
-                       color_data.size(),
-                       0.8,
-                       0.0,
-                       plot_spec);
-    }
-    ImGui::PopID();
+    colors.resize(self.results_size_, 0xFFFFFFFF);
+    auto plot_spec = ImPlotSpec{};
+    plot_spec.FillColors = colors.data();
+    plot_spec.LineWeight = 0.0f;
+    const auto plot_id = std::format("##{}", self.item_id_);
+    auto payload = std::cref(series);
+    ImPlot::PlotBarsG(plot_id.c_str(),
+                      get_point,
+                      &payload,
+                      static_cast<int>(self.results_size_),
+                      0.8,
+                      plot_spec);
 
     const auto color = self.inspected_index_ < colors.size()
                         ? colors[self.inspected_index_]
                         : std::uint32_t{0xFFFFFFFF};
-    self.record_value(data, color);
+    self.record_value(series, color);
   }
 
   auto series_results(this const StrategyPlotContext& self,
-                      const std::string& name)
-   -> std::optional<std::reference_wrapper<const std::vector<double>>>
+                      const std::string& name) -> backtest::PlotSeries
   {
-    if(const auto results = self.series_results_.results(name)) {
-      return results;
-    }
-
-    return std::nullopt;
+    const auto result = self.series_results_.results(name);
+    return result ? backtest::PlotSeries{result->get()} : backtest::PlotSeries{};
   }
 
   auto results_size(this const StrategyPlotContext& self) -> std::size_t
@@ -151,12 +141,20 @@ public:
   }
 
 private:
+  static auto get_point(int index, void* payload) -> ImPlotPoint
+  {
+    using SeriesReference = std::reference_wrapper<const backtest::PlotSeries>;
+    const auto& series = static_cast<const SeriesReference*>(payload)->get();
+    return {static_cast<double>(index),
+            series.value_at(static_cast<std::size_t>(index))};
+  }
+
   void record_value(this const StrategyPlotContext& self,
-                    const std::vector<double>& data,
+                    const backtest::PlotSeries& data,
                     std::uint32_t color)
   {
-    const auto value = self.inspected_index_ < data.size()
-                        ? data[self.inspected_index_]
+    const auto value = self.inspected_index_ < self.results_size_
+                        ? data.value_at(self.inspected_index_)
                         : std::numeric_limits<double>::quiet_NaN();
     self.values_.push_back(PlotValue{self.item_label_, value, color});
   }
@@ -311,6 +309,21 @@ public:
       ImGui::TextDisabled("Stale price: valued at the backtest's last close");
     }
 
+    const auto* watchlist =
+     app_state.get_watchlist_if_present(system.watchlist_handle());
+    const auto watchlist_overlay =
+     watchlist ? make_watchlist_chart_overlay(
+                  *watchlist, asset_handle, backtest_timestamps)
+               : WatchlistChartOverlay{};
+    const auto draw_watchlist_shading = [&] {
+      draw_watchlist_gaps(watchlist_overlay);
+    };
+    const auto draw_watchlist_markers = [&] {
+      if(watchlist) {
+        draw_watchlist_transitions(watchlist_overlay, watchlist->name());
+      }
+    };
+
     const auto inspected_index = *self.chart_state_.inspected_bar();
     const auto chart_position = ImGui::GetCursorScreenPos();
     const auto chart_size = ImGui::GetContentRegionAvail();
@@ -367,27 +380,32 @@ public:
        drawdown_plot ? "##DrawdownTopPlot" : "##TopPlot";
       if(ImPlot::BeginPlot(top_plot_id, plot_size, plot_flags)) {
         setup_x_axis(++current_row == total_row_count);
+        const auto setup_y_axis = [&](const char* label, const char* format) {
+          ImPlot::SetupAxis(ImAxis_Y1, label, axis_y_flags);
+          ImPlot::SetupAxisFormat(ImAxis_Y1, format);
+          draw_watchlist_shading();
+        };
 
         auto pnl_points = std::vector<SingleAssetPnlPoint>{};
         switch(top_plot) {
         case BacktestTopPlot::Equity:
-          ImPlot::SetupAxis(ImAxis_Y1, "% Equity", axis_y_flags);
-          ImPlot::SetupAxisFormat(ImAxis_Y1, "%.0f");
+          setup_y_axis("% Equity", "%.0f");
           self.plot_equity(
            union_timeline, backtest_timestamps, portfolio.initial_capital());
           break;
         case BacktestTopPlot::Drawdown:
           setup_drawdown_axis("% Drawdown", axis_y_flags);
+          draw_watchlist_shading();
           self.plot_drawdown(union_timeline, backtest_timestamps);
           break;
         case BacktestTopPlot::NetPnl:
         case BacktestTopPlot::PnlDrawdown: {
           const auto net_pnl = !drawdown_plot;
           if(net_pnl) {
-            ImPlot::SetupAxis(ImAxis_Y1, "% Net P&L", axis_y_flags);
-            ImPlot::SetupAxisFormat(ImAxis_Y1, "%.0f");
+            setup_y_axis("% Net P&L", "%.0f");
           } else {
             setup_drawdown_axis("% P&L Drawdown", axis_y_flags);
+            draw_watchlist_shading();
           }
           const auto initial_capital = portfolio.initial_capital();
           pnl_points = single_asset_pnl(
@@ -407,31 +425,27 @@ public:
           break;
         }
         case BacktestTopPlot::ShadowReturn:
-          ImPlot::SetupAxis(ImAxis_Y1, "Shadow return", axis_y_flags);
-          ImPlot::SetupAxisFormat(ImAxis_Y1, "%.2f");
-           self.plot_shadow_return(backtest_timelines, strategy_index);
+          setup_y_axis("Shadow return", "%.2f");
+          self.plot_shadow_return(backtest_timelines, strategy_index);
           break;
         case BacktestTopPlot::FrequentistPerformance:
-          ImPlot::SetupAxis(ImAxis_Y1, "Win / mean", axis_y_flags);
-          ImPlot::SetupAxisFormat(ImAxis_Y1, "%.2f");
-           self.plot_frequentist_performance(backtest_timelines, strategy_index);
+          setup_y_axis("Win / mean", "%.2f");
+          self.plot_frequentist_performance(backtest_timelines, strategy_index);
           break;
         case BacktestTopPlot::CurrentStreaks:
-          ImPlot::SetupAxis(ImAxis_Y1, "Current streak", axis_y_flags);
-          ImPlot::SetupAxisFormat(ImAxis_Y1, "%.0f");
-           self.plot_strategy_streaks(backtest_timelines, strategy_index);
+          setup_y_axis("Current streak", "%.0f");
+          self.plot_strategy_streaks(backtest_timelines, strategy_index);
           break;
         case BacktestTopPlot::BayesianWin:
-          ImPlot::SetupAxis(ImAxis_Y1, "Bayesian win", axis_y_flags);
-          ImPlot::SetupAxisFormat(ImAxis_Y1, "%.2f");
-           self.plot_bayesian_win(backtest_timelines, strategy_index);
+          setup_y_axis("Bayesian win", "%.2f");
+          self.plot_bayesian_win(backtest_timelines, strategy_index);
           break;
         case BacktestTopPlot::BayesianPayoff:
-          ImPlot::SetupAxis(ImAxis_Y1, "Bayesian payoff", axis_y_flags);
-          ImPlot::SetupAxisFormat(ImAxis_Y1, "%.2f");
-           self.plot_bayesian_payoff(backtest_timelines, strategy_index);
+          setup_y_axis("Bayesian payoff", "%.2f");
+          self.plot_bayesian_payoff(backtest_timelines, strategy_index);
           break;
         }
+        draw_watchlist_markers();
         self.render_top_plot_legend(union_timeline,
                                     backtest_timelines,
                                     pnl_points,
@@ -448,6 +462,7 @@ public:
 
         ImPlot::SetupAxis(ImAxis_Y1, "Price", axis_y_flags);
         ImPlot::SetupAxisFormat(ImAxis_Y1, "%.0f");
+        draw_watchlist_shading();
 
         if(self.chart_state_.show_risk()) {
           self.plot_position(
@@ -463,6 +478,7 @@ public:
           self.plot_signal(
             "Trade Signals", backtest_timelines, asset, strategy_index);
         }
+        draw_watchlist_markers();
         self.render_price_legend(asset, inspected_index, overlay_value_groups);
 
         self.record_crosshair_plot(
@@ -478,8 +494,10 @@ public:
         ImPlot::SetupAxis(
          ImAxis_Y1, "Volume", axis_y_flags | ImPlotAxisFlags_LockMin);
         ImPlot::SetupAxisFormat(ImAxis_Y1, volume_formatter);
+        draw_watchlist_shading();
 
         self.plot_volume("Volume", asset, timeline_size);
+        draw_watchlist_markers();
         self.render_volume_legend(asset, inspected_index);
 
         self.record_crosshair_plot(
@@ -498,6 +516,7 @@ public:
 
             ImPlot::SetupAxis(
              ImAxis_Y1, plot_group.name().c_str(), axis_y_flags);
+            draw_watchlist_shading();
 
             auto plot_values = std::vector<PlotValue>{};
             auto item_index = std::size_t{0};
@@ -516,6 +535,7 @@ public:
               plot_method(context_for_plot);
               ++item_index;
             }
+            draw_watchlist_markers();
             self.render_plot_value_legend(plot_group.name(), plot_values);
 
             self.record_crosshair_plot(
@@ -539,6 +559,81 @@ public:
   }
 
 private:
+  static void draw_watchlist_gaps(const WatchlistChartOverlay& overlay)
+  {
+    if(overlay.gaps.empty()) {
+      return;
+    }
+
+    const auto limits = ImPlot::GetPlotLimits().X;
+    const auto top = ImPlot::GetPlotPos().y;
+    const auto bottom = top + ImPlot::GetPlotSize().y;
+    auto* draw_list = ImPlot::GetPlotDrawList();
+    ImPlot::PushPlotClipRect();
+    for(const auto& gap : overlay.gaps) {
+      const auto start = std::max(gap.start, limits.Min);
+      const auto end = std::min(gap.end, limits.Max);
+      if(start < end) {
+        const auto left = ImPlot::PlotToPixels(start, 0).x;
+        const auto right = ImPlot::PlotToPixels(end, 0).x;
+        draw_list->AddRectFilled(
+         {left, top}, {right, bottom}, IM_COL32(128, 128, 128, 48));
+      }
+    }
+    ImPlot::PopPlotClipRect();
+  }
+
+  static void draw_watchlist_transitions(const WatchlistChartOverlay& overlay,
+                                         const std::string& watchlist_name)
+  {
+    if(overlay.transitions.empty()) {
+      return;
+    }
+
+    const auto limits = ImPlot::GetPlotLimits().X;
+    const auto top = ImPlot::GetPlotPos().y;
+    const auto bottom = top + ImPlot::GetPlotSize().y;
+    const auto mouse_x = ImGui::GetMousePos().x;
+    const auto hovered = ImPlot::IsPlotHovered();
+    const auto color = ImGui::GetColorU32(ImGuiCol_Text, 0.65f);
+    constexpr auto thickness = 0.6f;
+    auto tooltip_open = false;
+    auto* draw_list = ImPlot::GetPlotDrawList();
+    ImPlot::PushPlotClipRect();
+    for(const auto& transition : overlay.transitions) {
+      if(transition.x < limits.Min || transition.x > limits.Max) {
+        continue;
+      }
+
+      const auto x = ImPlot::PlotToPixels(transition.x, 0).x;
+      const auto added =
+       transition.action == backtest::WatchlistEventAction::Add;
+      if(added) {
+        draw_list->AddLine({x, top}, {x, bottom}, color, thickness);
+      } else {
+        for(auto y = top; y < bottom; y += 8.0f) {
+          draw_list->AddLine(
+           {x, y}, {x, std::min(y + 4.0f, bottom)}, color, thickness);
+        }
+      }
+
+      if(hovered && std::abs(x - mouse_x) <= 4.0f) {
+        if(!tooltip_open) {
+          ImGui::BeginTooltip();
+          ImGui::TextUnformatted(watchlist_name.c_str());
+          tooltip_open = true;
+        }
+        ImGui::Text("%s (%s)",
+                    added ? "Added to Watchlist" : "Removed from Watchlist",
+                    watchlist_event_date_text(transition.datetime).c_str());
+      }
+    }
+    if(tooltip_open) {
+      ImGui::EndTooltip();
+    }
+    ImPlot::PopPlotClipRect();
+  }
+
   struct CrosshairState {
     std::vector<ImRect> plot_rects;
     std::optional<std::size_t> hovered_plot_index;
@@ -599,6 +694,11 @@ private:
 
     auto& state = self.chart_state_;
     constexpr auto button = ImGuiMouseButton_Left;
+    const auto clicked = chart_hovered && ImGui::IsMouseClicked(button);
+    const auto dragging = ImGui::IsMouseDragging(button);
+    const auto touch_menu =
+     self.touch_context_hold_.update(chart_hovered && !self.legend_hovered_);
+
     if(chart_hovered && !self.legend_hovered_ &&
        state.viewport_mode() == BacktestChartViewportMode::FollowLatest) {
       if(ImGui::IsMouseDoubleClicked(button)) {
@@ -614,13 +714,13 @@ private:
       }
     }
     state.update_inspection(crosshair.hovered_bar,
-                            chart_hovered && ImGui::IsMouseClicked(button),
+                            clicked,
                             ImGui::IsMouseReleased(button),
-                            ImGui::IsMouseDragging(button),
+                            dragging || touch_menu,
                             self.legend_hovered_);
 
     self.render_execution_badge(position, size, execution_status);
-    self.render_chart_context_menu(position, size, single_asset);
+    self.render_chart_context_menu(position, size, single_asset, touch_menu);
     if(!self.legend_hovered_ || crosshair.pinned) {
       self.render_crosshair(crosshair, !self.legend_hovered_);
     }
@@ -745,6 +845,7 @@ private:
 
   BacktestChartState chart_state_{};
   mutable bool legend_hovered_{false};
+  ui::TouchHold touch_context_hold_;
 
   ImVec4 bullish_color_;
   ImVec4 bearish_color_;
@@ -1128,12 +1229,14 @@ private:
   void render_chart_context_menu(this BacktestChartWindow& self,
                                  ImVec2 chart_position,
                                  ImVec2 chart_size,
-                                 bool single_asset)
+                                 bool single_asset,
+                                 bool touch_menu)
   {
     const auto chart_maximum =
      ImVec2{chart_position.x + chart_size.x, chart_position.y + chart_size.y};
-    if(ImGui::IsMouseHoveringRect(chart_position, chart_maximum) &&
-       ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+    if(touch_menu ||
+       (ImGui::IsMouseHoveringRect(chart_position, chart_maximum) &&
+        ImGui::IsMouseReleased(ImGuiMouseButton_Right))) {
       ImGui::OpenPopup("##backtest_chart_context");
     }
 
