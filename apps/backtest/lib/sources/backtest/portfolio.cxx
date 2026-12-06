@@ -237,13 +237,13 @@ private:
     return false;
   }
 
-  void self_validate() const
+  void self_validate(this const Portfolio& self)
   {
-    if(!std::isfinite(initial_capital_) || initial_capital_ < 0.0) {
+    if(!std::isfinite(self.initial_capital_) || self.initial_capital_ < 0.0) {
       throw std::invalid_argument{
        "Portfolio initial capital must be finite and non-negative"};
     }
-    if(has_duplicates(system_handles_)) {
+    if(has_duplicates(self.system_handles_)) {
       throw std::invalid_argument{
        "Portfolio cannot contain duplicate backtests"};
     }

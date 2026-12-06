@@ -15,29 +15,39 @@ using namespace pludux;
 namespace {
 
 struct ConcreteMethodContext {
-  auto call_series_method(const std::string&, AssetSnapshot) const -> double
+  auto call_series_method(this const ConcreteMethodContext&,
+                          const std::string&,
+                          AssetSnapshot) -> double
   {
     return 0.0;
   }
 
-  auto call_series_method(const std::string&, AssetSnapshot, MethodOutput) const
-   -> double
+  auto call_series_method(this const ConcreteMethodContext&,
+                          const std::string&,
+                          AssetSnapshot,
+                          MethodOutput) -> double
   {
     return 0.0;
   }
 
-  auto get_series_result(const std::string&, std::size_t) const -> double
+  auto get_series_result(this const ConcreteMethodContext&,
+                         const std::string&,
+                         std::size_t) -> double
   {
     return 0.0;
   }
 
   template<typename TMethodKey>
-  auto get_series_results(TMethodKey) -> std::vector<double>&
+  auto get_series_results(this ConcreteMethodContext& self, TMethodKey)
+   -> std::vector<double>&
   {
-    return results;
+    return self.results;
   }
 
-  auto index() const -> std::size_t { return 0; }
+  auto index(this const ConcreteMethodContext&) -> std::size_t
+  {
+    return 0;
+  }
 
   std::vector<double> results;
 };

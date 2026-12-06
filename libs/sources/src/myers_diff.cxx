@@ -109,20 +109,21 @@ public:
   {
   }
 
-  [[nodiscard]] const std::vector<Operation>& operations() const noexcept
+  [[nodiscard]] const std::vector<Operation>&
+  operations(this const Patch& self) noexcept
   {
-    return operations_;
+    return self.operations_;
   }
 
-  [[nodiscard]] bool empty() const noexcept
+  [[nodiscard]] bool empty(this const Patch& self) noexcept
   {
-    return operations_.empty();
+    return self.operations_.empty();
   }
 
-  [[nodiscard]] std::size_t inserted_count() const noexcept
+  [[nodiscard]] std::size_t inserted_count(this const Patch& self) noexcept
   {
     std::size_t total = 0;
-    for(const auto& op : operations_) {
+    for(const auto& op : self.operations_) {
       if(const auto* ins = std::get_if<Insert>(&op)) {
         total += ins->values.size();
       }
@@ -130,10 +131,10 @@ public:
     return total;
   }
 
-  [[nodiscard]] std::size_t deleted_count() const noexcept
+  [[nodiscard]] std::size_t deleted_count(this const Patch& self) noexcept
   {
     std::size_t total = 0;
-    for(const auto& op : operations_) {
+    for(const auto& op : self.operations_) {
       if(const auto* del = std::get_if<Delete>(&op)) {
         total += del->count;
       }
@@ -141,10 +142,10 @@ public:
     return total;
   }
 
-  [[nodiscard]] std::size_t copied_count() const noexcept
+  [[nodiscard]] std::size_t copied_count(this const Patch& self) noexcept
   {
     std::size_t total = 0;
-    for(const auto& op : operations_) {
+    for(const auto& op : self.operations_) {
       if(const auto* copy = std::get_if<Copy>(&op)) {
         total += copy->count;
       }
@@ -155,17 +156,17 @@ public:
   template<typename Sequence>
     requires PushBackSequence<Sequence, sequence_value_t<Sequence>> &&
              std::constructible_from<sequence_value_t<Sequence>, const T&>
-  [[nodiscard]] sequence_type_t<Sequence>
-  apply(const Sequence& old_sequence) const
+  [[nodiscard]] sequence_type_t<Sequence> apply(this const Patch& self,
+                                                const Sequence& old_sequence)
   {
     using Result = sequence_type_t<Sequence>;
 
     Result result{};
-    detail::maybe_reserve(result, copied_count() + inserted_count());
+    detail::maybe_reserve(result, self.copied_count() + self.inserted_count());
 
     auto it = std::ranges::begin(old_sequence);
 
-    for(const auto& op : operations_) {
+    for(const auto& op : self.operations_) {
       std::visit(
        [&](const auto& command) {
          using Op = std::decay_t<decltype(command)>;
@@ -201,55 +202,55 @@ public:
   using Delete = typename PatchType::Delete;
   using Insert = typename PatchType::Insert;
 
-  void copy_one()
+  void copy_one(this PatchBuilder& self)
   {
-    if(auto* copy = last_as<Copy>()) {
+    if(auto* copy = self.last_as<Copy>()) {
       ++copy->count;
       return;
     }
-    operations_.emplace_back(Copy{1});
+    self.operations_.emplace_back(Copy{1});
   }
 
-  void delete_one()
+  void delete_one(this PatchBuilder& self)
   {
-    if(auto* del = last_as<Delete>()) {
+    if(auto* del = self.last_as<Delete>()) {
       ++del->count;
       return;
     }
-    operations_.emplace_back(Delete{1});
+    self.operations_.emplace_back(Delete{1});
   }
 
-  void insert_one(const T& value)
+  void insert_one(this PatchBuilder& self, const T& value)
   {
-    if(auto* ins = last_as<Insert>()) {
+    if(auto* ins = self.last_as<Insert>()) {
       ins->values.push_back(value);
       return;
     }
-    operations_.emplace_back(Insert{{value}});
+    self.operations_.emplace_back(Insert{{value}});
   }
 
-  void insert_one(T&& value)
+  void insert_one(this PatchBuilder& self, T&& value)
   {
-    if(auto* ins = last_as<Insert>()) {
+    if(auto* ins = self.last_as<Insert>()) {
       ins->values.push_back(std::move(value));
       return;
     }
-    operations_.emplace_back(Insert{{std::move(value)}});
+    self.operations_.emplace_back(Insert{{std::move(value)}});
   }
 
-  [[nodiscard]] PatchType build() &&
+  [[nodiscard]] PatchType build(this PatchBuilder&& self)
   {
-    return PatchType{std::move(operations_)};
+    return PatchType{std::move(self.operations_)};
   }
 
 private:
   template<typename Op>
-  Op* last_as() noexcept
+  Op* last_as(this PatchBuilder& self) noexcept
   {
-    if(operations_.empty()) {
+    if(self.operations_.empty()) {
       return nullptr;
     }
-    return std::get_if<Op>(&operations_.back());
+    return std::get_if<Op>(&self.operations_.back());
   }
 
   std::vector<Operation> operations_;

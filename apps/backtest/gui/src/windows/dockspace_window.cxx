@@ -60,9 +60,9 @@ public:
     self.render_about_popup();
   }
 
-  auto uses_single_pane() const -> bool
+  auto uses_single_pane(this const DockspaceWindow& self) -> bool
   {
-    return single_pane_;
+    return self.single_pane_;
   }
 
 private:

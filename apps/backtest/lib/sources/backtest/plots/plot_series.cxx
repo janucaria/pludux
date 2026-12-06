@@ -23,13 +23,15 @@ public:
   {
   }
 
-  auto value_at(std::size_t index) const noexcept -> double
+  auto value_at(this const PlotSeries& self, std::size_t index) noexcept
+   -> double
   {
-    if(const auto* samples = std::get_if<std::span<const double>>(&data_)) {
+    if(const auto* samples =
+        std::get_if<std::span<const double>>(&self.data_)) {
       return index < samples->size() ? (*samples)[index]
                                       : std::numeric_limits<double>::quiet_NaN();
     }
-    return std::get<double>(data_);
+    return std::get<double>(self.data_);
   }
 
 private:

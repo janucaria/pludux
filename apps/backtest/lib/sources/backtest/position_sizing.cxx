@@ -356,17 +356,19 @@ public:
 
   auto operator==(const RiskDistancePositionSizingMethod&) const noexcept
    -> bool = default;
-  auto name() const noexcept -> std::string_view
+  auto name(this const RiskDistancePositionSizingMethod&) noexcept
+   -> std::string_view
   {
     return "RISK_DISTANCE";
   }
-  auto evaluate(const PositionSizingContext& context) const
+  auto evaluate(this const RiskDistancePositionSizingMethod& self,
+                const PositionSizingContext& context)
    -> PositionSizingEvaluation
   {
     validate_non_negative_context_value(context.equity(), "equity");
     const auto risk_distance = context.risk_distance();
     validate_context_value(risk_distance, "risk distance");
-    const auto risk_budget = context.equity() * node_.risk_fraction();
+    const auto risk_budget = context.equity() * self.node_.risk_fraction();
     const auto boundary_price =
      context.entry_price() - context.direction() * risk_distance;
     validate_context_value(boundary_price, "risk boundary price");
@@ -387,13 +389,15 @@ public:
 
   auto operator==(const FixedQuantityPositionSizingMethod&) const noexcept
    -> bool = default;
-  auto name() const noexcept -> std::string_view
+  auto name(this const FixedQuantityPositionSizingMethod&) noexcept
+   -> std::string_view
   {
     return "FIXED_QUANTITY";
   }
-  auto evaluate(const PositionSizingContext&) const -> PositionSizingEvaluation
+  auto evaluate(this const FixedQuantityPositionSizingMethod& self,
+                const PositionSizingContext&) -> PositionSizingEvaluation
   {
-    return {.requested_quantity = node_.quantity(),
+    return {.requested_quantity = self.node_.quantity(),
             .constraint = NearestQuantityConstraint{}};
   }
 
@@ -410,16 +414,18 @@ public:
 
   auto operator==(const FixedBudgetPositionSizingMethod&) const noexcept
    -> bool = default;
-  auto name() const noexcept -> std::string_view
+  auto name(this const FixedBudgetPositionSizingMethod&) noexcept
+   -> std::string_view
   {
     return "FIXED_BUDGET";
   }
-  auto evaluate(const PositionSizingContext& context) const
+  auto evaluate(this const FixedBudgetPositionSizingMethod& self,
+                const PositionSizingContext& context)
    -> PositionSizingEvaluation
   {
     validate_context_value(context.entry_price(), "entry price");
-    return {.requested_quantity = node_.budget() / context.entry_price(),
-            .constraint = EntryCostBudgetConstraint{node_.budget()}};
+    return {.requested_quantity = self.node_.budget() / context.entry_price(),
+            .constraint = EntryCostBudgetConstraint{self.node_.budget()}};
   }
 
 private:
@@ -435,16 +441,18 @@ public:
 
   auto operator==(const EquityFractionPositionSizingMethod&) const noexcept
    -> bool = default;
-  auto name() const noexcept -> std::string_view
+  auto name(this const EquityFractionPositionSizingMethod&) noexcept
+   -> std::string_view
   {
     return "EQUITY_FRACTION";
   }
-  auto evaluate(const PositionSizingContext& context) const
+  auto evaluate(this const EquityFractionPositionSizingMethod& self,
+                const PositionSizingContext& context)
    -> PositionSizingEvaluation
   {
     validate_non_negative_context_value(context.equity(), "equity");
     validate_context_value(context.entry_price(), "entry price");
-    const auto budget = context.equity() * node_.equity_fraction();
+    const auto budget = context.equity() * self.node_.equity_fraction();
     return {.requested_quantity = budget / context.entry_price(),
             .constraint = EntryCostBudgetConstraint{budget}};
   }
@@ -464,12 +472,14 @@ public:
   auto
   operator==(const StrategyPerformanceBayesianKellySizingMethod&) const noexcept
    -> bool = default;
-  auto name() const noexcept -> std::string_view
+  auto name(this const StrategyPerformanceBayesianKellySizingMethod&) noexcept
+   -> std::string_view
   {
     return "STRATEGY_PERFORMANCE_BAYESIAN_KELLY";
   }
 
-  auto evaluate(const PositionSizingContext& context) const
+  auto evaluate(this const StrategyPerformanceBayesianKellySizingMethod& self,
+                const PositionSizingContext& context)
    -> PositionSizingEvaluation
   {
     validate_non_negative_context_value(context.equity(), "equity");
@@ -483,9 +493,9 @@ public:
     auto probability = win.probability;
     auto winning_payoff = winning.mean;
     auto losing_payoff = losing.mean;
-    if(node_.estimate() ==
-        StrategyPerformanceBayesianKellyEstimate::AdverseQuantiles) {
-      const auto tail = (1.0 - node_.central_credible_mass()) / 2.0;
+    if(self.node_.estimate() ==
+       StrategyPerformanceBayesianKellyEstimate::AdverseQuantiles) {
+      const auto tail = (1.0 - self.node_.central_credible_mass()) / 2.0;
       probability = boost::math::quantile(
        boost::math::beta_distribution<double>{win.posterior_alpha,
                                               win.posterior_beta},
@@ -513,20 +523,20 @@ public:
       throw std::runtime_error{"Invalid Bayesian Kelly fraction"};
     }
     const auto scaled_fraction =
-     node_.kelly_multiplier() * std::max(raw_fraction, 0.0);
+     self.node_.kelly_multiplier() * std::max(raw_fraction, 0.0);
     const auto allocation_fraction =
-     std::min(scaled_fraction, node_.maximum_equity_fraction());
+     std::min(scaled_fraction, self.node_.maximum_equity_fraction());
 
     const auto diagnostic = StrategyPerformanceBayesianKellyEvaluation{
-     .estimate = node_.estimate(),
-     .central_credible_mass = node_.central_credible_mass(),
+     .estimate = self.node_.estimate(),
+     .central_credible_mass = self.node_.central_credible_mass(),
      .win_probability = probability,
      .winning_payoff = winning_payoff,
      .losing_payoff = losing_payoff,
      .raw_kelly_fraction = raw_fraction,
-     .kelly_multiplier = node_.kelly_multiplier(),
+     .kelly_multiplier = self.node_.kelly_multiplier(),
      .scaled_kelly_fraction = scaled_fraction,
-     .maximum_equity_fraction = node_.maximum_equity_fraction(),
+     .maximum_equity_fraction = self.node_.maximum_equity_fraction(),
      .allocation_fraction = allocation_fraction};
     const auto budget = allocation_fraction * context.equity();
     return {.requested_quantity = budget / context.entry_price(),

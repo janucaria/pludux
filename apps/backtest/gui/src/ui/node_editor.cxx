@@ -93,7 +93,9 @@ struct RenderNode {
   }
 
   template<typename TContext, typename TEditor>
-  auto operator()(ErasedNode<TContext>& node, TEditor& editor) const -> bool
+  auto operator()(this const RenderNode&,
+                  ErasedNode<TContext>& node,
+                  TEditor& editor) -> bool
   {
     auto changed = false;
     const auto matched = visit(node, [&](auto& concrete) {
@@ -2144,30 +2146,32 @@ public:
   {
   }
 
-  auto render(ErasedNode<StrategyContext>& node,
+  auto render(this NodeEditor& self,
+              ErasedNode<StrategyContext>& node,
               NodeField field = NodeField::Series) -> bool
   {
     if(field == NodeField::Condition) {
-      return edit<StrategyRenderer>(node,
-                                    get_condition_node_id(node),
-                                    get_condition_node_title,
-                                    get_condition_node_combo_entries(),
-                                    get_default_condition_node,
-                                    true);
+      return self.edit<StrategyRenderer>(node,
+                                         get_condition_node_id(node),
+                                         get_condition_node_title,
+                                         get_condition_node_combo_entries(),
+                                         get_default_condition_node,
+                                         true);
     }
     const auto& options = field == NodeField::RiskDistance
                            ? risk_distance_entries()
                            : get_series_node_combo_entries();
-    return edit<StrategyRenderer>(
+    return self.edit<StrategyRenderer>(
      node,
      get_series_node_id(node),
      get_series_node_title,
      options,
      [&](const std::string& id) -> std::optional<backtest::StrategyNode> {
-       if(id == "SERIES.REFERENCE" && available_series_names_.empty()) {
-         if(alert_) {
-           alert_("Cannot select a series reference when no other series are "
-                  "available.");
+       if(id == "SERIES.REFERENCE" && self.available_series_names_.empty()) {
+         if(self.alert_) {
+           self.alert_(
+            "Cannot select a series reference when no other series are "
+            "available.");
          }
          return std::nullopt;
        }
@@ -2175,27 +2179,29 @@ public:
      });
   }
 
-  auto render(ErasedNode<EntryContext>& node,
+  auto render(this NodeEditor& self,
+              ErasedNode<EntryContext>& node,
               NodeField field = NodeField::Condition) -> bool
   {
     if(field == NodeField::Condition) {
       static const auto options = entry_filter_entries(boolean_node_labels);
-      return edit_entry_filter(
+      return self.edit_entry_filter(
        node, boolean_node_type(node), options, make_boolean_node, true);
     }
     static const auto options = entry_filter_entries(scalar_node_labels);
-    return edit_entry_filter(
+    return self.edit_entry_filter(
      node, scalar_node_type(node), options, make_scalar_node, false);
   }
 
-  auto render(ErasedNode<ComparatorContext>& node,
+  auto render(this NodeEditor& self,
+              ErasedNode<ComparatorContext>& node,
               NodeField = NodeField::Series) -> bool
   {
     auto id = std::string{"UNKNOWN"};
     if(PortfolioRenderer::visit(node, [](const auto&) {})) {
       id = get_portfolio_comparator_node_id(node);
     }
-    return edit<PortfolioRenderer>(
+    return self.edit<PortfolioRenderer>(
      node,
      id,
      get_series_node_title,
@@ -2213,7 +2219,8 @@ private:
            typename TContext,
            typename TTitle,
            typename TFactory>
-  auto edit(ErasedNode<TContext>& node,
+  auto edit(this NodeEditor& self,
+            ErasedNode<TContext>& node,
             const std::string& id,
             TTitle&& title,
             const std::vector<ui::ComboEntry>& options,
@@ -2246,7 +2253,7 @@ private:
     // Key controls to the selected type so keyboard focus cannot move to a
     // different parameter when the node type changes.
     ImGui::PushID(rendering_id.c_str());
-    changed |= TRenderer{}(node, *this);
+    changed |= TRenderer{}(node, self);
     ImGui::PopID();
     if(indentation > 0.0f) {
       ImGui::Unindent(indentation);
@@ -2256,14 +2263,15 @@ private:
   }
 
   template<typename TType, typename TFactory>
-  auto edit_entry_filter(ErasedNode<EntryContext>& node,
+  auto edit_entry_filter(this NodeEditor& self,
+                         ErasedNode<EntryContext>& node,
                          TType type,
                          const std::vector<ui::ComboEntry>& options,
                          TFactory&& make_node,
                          bool condition_field) -> bool
   {
     const auto index = static_cast<int>(type);
-    return edit<EntryRenderer>(
+    return self.edit<EntryRenderer>(
      node,
      std::to_string(index),
      [&](const std::string&) {
@@ -2277,24 +2285,27 @@ private:
   }
 
   template<typename TContext>
-  auto field(const char* label, ErasedNode<TContext>& node, NodeField role)
-   -> bool
+  auto field(this NodeEditor& self,
+             const char* label,
+             ErasedNode<TContext>& node,
+             NodeField role) -> bool
   {
     ImGui::PushID(label);
     ui::field_label(label);
-    const auto changed = render(node, role);
+    const auto changed = self.render(node, role);
     ImGui::PopID();
     return changed;
   }
 
   template<typename TContext, typename TSetter>
-  auto child(const char* label,
+  auto child(this NodeEditor& self,
+             const char* label,
              const ErasedNode<TContext>& before,
              TSetter&& set,
              NodeField role = NodeField::Series) -> bool
   {
     auto edited = before;
-    if(!field(label, edited, role)) {
+    if(!self.field(label, edited, role)) {
       return false;
     }
     set(std::move(edited));
@@ -3299,18 +3310,21 @@ auto render_node(
  NodeField field,
  std::function<void(std::string)> alert) -> bool
 {
-  return NodeEditor{available_series, renamed_series, false, std::move(alert)}
-   .render(node, field);
+  auto editor =
+   NodeEditor{available_series, renamed_series, false, std::move(alert)};
+  return editor.render(node, field);
 }
 
 auto render_node(ErasedNode<backtest::EntryFilterMethodContext>& node) -> bool
 {
-  return NodeEditor{no_series, no_renames, true}.render(node);
+  auto editor = NodeEditor{no_series, no_renames, true};
+  return editor.render(node);
 }
 
 auto render_node(backtest::ComparatorNode& node) -> bool
 {
-  return NodeEditor{}.render(node);
+  auto editor = NodeEditor{};
+  return editor.render(node);
 }
 
 } // namespace ui

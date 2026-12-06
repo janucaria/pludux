@@ -19,14 +19,15 @@ public:
 
   auto operator==(const AtLeastNOfMethod&) const noexcept -> bool = default;
 
-  auto minimum() const noexcept -> std::uint32_t
+  auto minimum(this const AtLeastNOfMethod& self) noexcept -> std::uint32_t
   {
-    return minimum_;
+    return self.minimum_;
   }
 
-  auto conditions() const noexcept -> const std::vector<TMethod>&
+  auto conditions(this const AtLeastNOfMethod& self) noexcept
+   -> const std::vector<TMethod>&
   {
-    return conditions_;
+    return self.conditions_;
   }
 
 private:

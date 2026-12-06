@@ -39,9 +39,9 @@ public:
     strategy_performance_.validate();
   }
 
-  auto operator==(const System& other) const noexcept -> bool
+  auto operator==(this const System& self, const System& other) noexcept -> bool
   {
-    return name_ == other.name_ && equivalent_rules(other);
+    return self.name_ == other.name_ && self.equivalent_rules(other);
   }
 
   auto name(this const System& self) noexcept -> const std::string&
@@ -128,14 +128,14 @@ public:
     return self.strategy_setup(index).strategy_handle();
   }
 
-  CallStoreHandle call_handle() const noexcept
+  CallStoreHandle call_handle(this const System& self) noexcept
   {
-    return call_handle_;
+    return self.call_handle_;
   }
 
-  void call_handle(CallStoreHandle handle) noexcept
+  void call_handle(this System& self, CallStoreHandle handle) noexcept
   {
-    call_handle_ = handle;
+    self.call_handle_ = handle;
   }
 
   auto external_bindings(this auto& self) noexcept -> auto&

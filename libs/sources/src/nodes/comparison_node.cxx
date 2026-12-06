@@ -97,17 +97,20 @@ public:
 
   auto operator==(const OffsetComparisonNode&) const -> bool = default;
 
-  auto target() const noexcept -> const ErasedNode<TContext>&
+  auto target(this const OffsetComparisonNode& self) noexcept
+   -> const ErasedNode<TContext>&
   {
-    return target_;
+    return self.target_;
   }
-  auto reference() const noexcept -> const ErasedNode<TContext>&
+  auto reference(this const OffsetComparisonNode& self) noexcept
+   -> const ErasedNode<TContext>&
   {
-    return reference_;
+    return self.reference_;
   }
-  auto amount() const noexcept -> const ErasedNode<TContext>&
+  auto amount(this const OffsetComparisonNode& self) noexcept
+   -> const ErasedNode<TContext>&
   {
-    return amount_;
+    return self.amount_;
   }
 
 private:

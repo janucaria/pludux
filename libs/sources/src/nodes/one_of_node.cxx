@@ -23,14 +23,16 @@ public:
 
   auto operator==(const OneOfNode&) const noexcept -> bool = default;
 
-  auto conditions() const noexcept -> const std::vector<ErasedNode<TContext>>&
+  auto conditions(this const OneOfNode& self) noexcept
+   -> const std::vector<ErasedNode<TContext>>&
   {
-    return exactly_one_.conditions();
+    return self.exactly_one_.conditions();
   }
 
-  void conditions(std::vector<ErasedNode<TContext>> conditions) noexcept
+  void conditions(this OneOfNode& self,
+                  std::vector<ErasedNode<TContext>> conditions) noexcept
   {
-    exactly_one_.conditions(std::move(conditions));
+    self.exactly_one_.conditions(std::move(conditions));
   }
 
   friend auto pludux_tag_invoke(NodeToErasedMethod<TContext> tag,

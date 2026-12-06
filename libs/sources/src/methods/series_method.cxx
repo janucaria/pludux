@@ -14,14 +14,16 @@ public:
   {
   }
 
-  auto operator==(const SeriesMethod& other) const noexcept -> bool
+  auto operator==(this const SeriesMethod& self,
+                  const SeriesMethod& other) noexcept -> bool
   {
-    return name_ == other.name_;
+    return self.name_ == other.name_;
   }
 
-  auto operator!=(const SeriesMethod& other) const noexcept -> bool
+  auto operator!=(this const SeriesMethod& self,
+                  const SeriesMethod& other) noexcept -> bool
   {
-    return !(*this == other);
+    return !(self == other);
   }
 
   auto name(this const SeriesMethod& self) noexcept -> const std::string&

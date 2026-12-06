@@ -16,9 +16,9 @@ public:
     return self.value_;
   }
 
-  operator double() const noexcept
+  operator double(this const ValueMethod& self) noexcept
   {
-    return value_;
+    return self.value_;
   }
 
   void value(this ValueMethod& self, double new_value) noexcept

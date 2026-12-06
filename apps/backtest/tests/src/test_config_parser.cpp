@@ -542,29 +542,34 @@ public:
   {
   }
 
-  void render_plot_line(const pludux::backtest::PlotSeries&, std::uint32_t) const
+  void render_plot_line(this const PlotMethodTestContext&,
+                        const pludux::backtest::PlotSeries&,
+                        std::uint32_t)
   {
   }
 
-  void render_plot_histogram(const pludux::backtest::PlotSeries&, std::uint32_t) const
+  void render_plot_histogram(this const PlotMethodTestContext&,
+                             const pludux::backtest::PlotSeries&,
+                             std::uint32_t)
   {
   }
 
-  void
-  render_plot_momentum_histogram(const pludux::backtest::PlotSeries&,
-                                 const std::vector<std::uint32_t>& colors) const
+  void render_plot_momentum_histogram(this const PlotMethodTestContext& self,
+                                      const pludux::backtest::PlotSeries&,
+                                      const std::vector<std::uint32_t>& colors)
   {
-    capture_->colors = colors;
+    self.capture_->colors = colors;
   }
 
-  auto series_results(const std::string&) const -> pludux::backtest::PlotSeries
+  auto series_results(this const PlotMethodTestContext& self,
+                      const std::string&) -> pludux::backtest::PlotSeries
   {
-    return pludux::backtest::PlotSeries{data_};
+    return pludux::backtest::PlotSeries{self.data_};
   }
 
-  auto results_size() const -> std::size_t
+  auto results_size(this const PlotMethodTestContext& self) -> std::size_t
   {
-    return data_.size();
+    return self.data_.size();
   }
 
 private:
@@ -623,17 +628,18 @@ class ConfigParserTest : public ::testing::Test {
 protected:
   StrategyConfigParser config_parser;
 
-  auto parse_node_method(const jsoncons::ojson& config)
+  auto parse_node_method(this ConfigParserTest& self,
+                         const jsoncons::ojson& config)
    -> ParsedConfigNodeMethod
   {
-    return ParsedConfigNodeMethod{config_parser.parse_node(config)};
+    return ParsedConfigNodeMethod{self.config_parser.parse_node(config)};
   }
 
-  auto
-  serialize_node_method(const ParsedConfigNodeMethod& parsed_node_method) const
+  auto serialize_node_method(this const ConfigParserTest& self,
+                             const ParsedConfigNodeMethod& parsed_node_method)
    -> jsoncons::ojson
   {
-    return config_parser.serialize_node(parsed_node_method.node());
+    return self.config_parser.serialize_node(parsed_node_method.node());
   }
 
   void SetUp() override

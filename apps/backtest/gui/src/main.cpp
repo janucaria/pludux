@@ -52,7 +52,7 @@ EMSCRIPTEN_KEEPALIVE void pludux_web_text_input(unsigned int character)
 }
 
 struct StdFreeDeleter {
-  void operator()(void* ptr) const noexcept
+  void operator()(this const StdFreeDeleter&, void* ptr) noexcept
   {
     std::free(ptr);
   }
@@ -148,22 +148,22 @@ public:
     }
   }
 
-  auto operator()() -> int
+  auto operator()(this Main& self) -> int
   {
-    if(!initialized_) {
-      std::cerr << "Could not initialize Pludux: " << initialization_error_
+    if(!self.initialized_) {
+      std::cerr << "Could not initialize Pludux: " << self.initialization_error_
                 << '\n';
       return EXIT_FAILURE;
     }
 
-    if(!initialize_ui()) {
+    if(!self.initialize_ui()) {
       std::cerr << "Could not initialize the user interface.\n";
-      shutdown_ui();
+      self.shutdown_ui();
       return EXIT_FAILURE;
     }
 
 #ifndef __EMSCRIPTEN__
-    glfwShowWindow(window_);
+    glfwShowWindow(self.window_);
 #endif
 
 #ifdef __EMSCRIPTEN__
@@ -178,19 +178,19 @@ public:
          app->enter_fatal_state("unknown exception");
        }
      },
-     this,
+     &self,
      0,
      1);
 
     return EXIT_SUCCESS;
 #else
-    show_loading_screen();
+    self.show_loading_screen();
     auto result = EXIT_SUCCESS;
     try {
-      application_.on_before_main_loop();
+      self.application_.on_before_main_loop();
 
-      while(!glfwWindowShouldClose(window_)) {
-        on_main_loop();
+      while(!glfwWindowShouldClose(self.window_)) {
+        self.on_main_loop();
       }
     } catch(const std::exception& ex) {
       std::cerr << "Fatal application error: " << ex.what() << '\n';
@@ -200,7 +200,7 @@ public:
       result = EXIT_FAILURE;
     }
 
-    shutdown_ui();
+    self.shutdown_ui();
     return result;
 #endif
   }
@@ -244,19 +244,19 @@ private:
   std::string initialization_error_;
   pludux::apps::Application application_;
 
-  auto initialize() -> bool
+  auto initialize(this Main& self) -> bool
   {
     glfwSetErrorCallback([](int error, const char* description) {
       std::fprintf(stderr, "GLFW error %d: %s\n", error, description);
     });
 
 #ifdef __EMSCRIPTEN__
-    touch_input_enabled_ = pludux_js_install_touch_keyboard() != 0;
+    self.touch_input_enabled_ = pludux_js_install_touch_keyboard() != 0;
 #endif
     if(!glfwInit()) {
-      return fail_initialization("GLFW initialization failed");
+      return self.fail_initialization("GLFW initialization failed");
     }
-    glfw_initialized_ = true;
+    self.glfw_initialized_ = true;
 
     // Make sure GLFW does not initialize any graphics context.
     // This needs to be done explicitly later.
@@ -265,77 +265,80 @@ private:
 #ifndef __EMSCRIPTEN__
     glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
 #endif
-    window_ = glfwCreateWindow(
-     wgpu_surface_width_, wgpu_surface_height_, "Pludux", nullptr, nullptr);
-    if(!window_) {
-      return fail_initialization("window creation failed");
+    self.window_ = glfwCreateWindow(self.wgpu_surface_width_,
+                                    self.wgpu_surface_height_,
+                                    "Pludux",
+                                    nullptr,
+                                    nullptr);
+    if(!self.window_) {
+      return self.fail_initialization("window creation failed");
     }
 
-    glfwMaximizeWindow(window_);
+    glfwMaximizeWindow(self.window_);
 
 #ifdef __EMSCRIPTEN__
-    wgpu_instance_ = wgpuCreateInstance(nullptr);
+    self.wgpu_instance_ = wgpuCreateInstance(nullptr);
 #else
-    wgpu_instance_ = wgpuCreateInstance(nullptr);
+    self.wgpu_instance_ = wgpuCreateInstance(nullptr);
 #endif
-    if(!wgpu_instance_) {
-      return fail_initialization("WebGPU instance creation failed");
+    if(!self.wgpu_instance_) {
+      return self.fail_initialization("WebGPU instance creation failed");
     }
 
-    wgpu_surface_ = create_window_wgpu_surface(wgpu_instance_);
-    if(!wgpu_surface_) {
-      return fail_initialization("WebGPU surface creation failed");
+    self.wgpu_surface_ = self.create_window_wgpu_surface(self.wgpu_instance_);
+    if(!self.wgpu_surface_) {
+      return self.fail_initialization("WebGPU surface creation failed");
     }
 
 #ifdef __EMSCRIPTEN__
-    wgpu_device_ = emscripten_webgpu_get_device();
-    if(!wgpu_device_) {
-      return fail_initialization("WebGPU device acquisition failed");
+    self.wgpu_device_ = emscripten_webgpu_get_device();
+    if(!self.wgpu_device_) {
+      return self.fail_initialization("WebGPU device acquisition failed");
     }
 
-    if(!select_surface_format(nullptr)) {
+    if(!self.select_surface_format(nullptr)) {
       return false;
     }
 #else
     auto options = WGPURequestAdapterOptions{};
-    options.compatibleSurface = wgpu_surface_;
-    auto adapter = request_adapter(options);
+    options.compatibleSurface = self.wgpu_surface_;
+    auto adapter = self.request_adapter(options);
     if(!adapter) {
-      return fail_initialization("WebGPU adapter acquisition failed");
+      return self.fail_initialization("WebGPU adapter acquisition failed");
     }
 
-    wgpu_device_ = request_device(adapter);
-    const auto format_selected = select_surface_format(adapter);
+    self.wgpu_device_ = self.request_device(adapter);
+    const auto format_selected = self.select_surface_format(adapter);
     wgpuAdapterRelease(adapter);
-    if(!wgpu_device_) {
-      return fail_initialization("WebGPU device acquisition failed");
+    if(!self.wgpu_device_) {
+      return self.fail_initialization("WebGPU device acquisition failed");
     }
     if(!format_selected) {
       return false;
     }
 #endif
 
-    wgpu_queue_ = wgpuDeviceGetQueue(wgpu_device_);
-    if(!wgpu_queue_) {
-      return fail_initialization("WebGPU queue acquisition failed");
+    self.wgpu_queue_ = wgpuDeviceGetQueue(self.wgpu_device_);
+    if(!self.wgpu_queue_) {
+      return self.fail_initialization("WebGPU queue acquisition failed");
     }
 
-    return configure_webgpu_surface();
+    return self.configure_webgpu_surface();
   }
 
-  auto fail_initialization(std::string reason) -> bool
+  auto fail_initialization(this Main& self, std::string reason) -> bool
   {
-    initialization_error_ = std::move(reason);
+    self.initialization_error_ = std::move(reason);
     return false;
   }
 
-  auto initialize_ui() -> bool
+  auto initialize_ui(this Main& self) -> bool
   {
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    imgui_context_created_ = true;
+    self.imgui_context_created_ = true;
     ImPlot::CreateContext();
-    implot_context_created_ = true;
+    self.implot_context_created_ = true;
 
     auto& io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
@@ -375,7 +378,7 @@ private:
     // Embedded GLFW updates the cursor coordinates on touchstart without
     // calling the cursor callback. Queue the position before the press.
     glfwSetMouseButtonCallback(
-     window_, [](GLFWwindow* window, int button, int action, int) {
+     self.window_, [](GLFWwindow* window, int button, int action, int) {
        if(button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_PRESS) {
          auto x = 0.0;
          auto y = 0.0;
@@ -384,14 +387,14 @@ private:
        }
      });
 #endif
-    if(!ImGui_ImplGlfw_InitForOther(window_, true)) {
+    if(!ImGui_ImplGlfw_InitForOther(self.window_, true)) {
       return false;
     }
-    imgui_glfw_initialized_ = true;
+    self.imgui_glfw_initialized_ = true;
     io.IniFilename = nullptr;
 
 #ifdef __EMSCRIPTEN__
-    ImGui_ImplGlfw_InstallEmscriptenCallbacks(window_, "#canvas");
+    ImGui_ImplGlfw_InstallEmscriptenCallbacks(self.window_, "#canvas");
     ImGui::GetPlatformIO().Platform_SetImeDataFn =
      [](ImGuiContext*, ImGuiViewport*, ImGuiPlatformImeData* data) {
        pludux_js_set_touch_keyboard_active(data->WantTextInput);
@@ -399,100 +402,100 @@ private:
 #endif
 
     auto init_info = ImGui_ImplWGPU_InitInfo{};
-    init_info.Device = wgpu_device_;
+    init_info.Device = self.wgpu_device_;
     init_info.NumFramesInFlight = 3;
-    init_info.RenderTargetFormat = wgpu_preferred_fmt_;
+    init_info.RenderTargetFormat = self.wgpu_preferred_fmt_;
     init_info.DepthStencilFormat = WGPUTextureFormat_Undefined;
     if(!ImGui_ImplWGPU_Init(&init_info)) {
       return false;
     }
-    imgui_wgpu_initialized_ = true;
+    self.imgui_wgpu_initialized_ = true;
 
     return true;
   }
 
-  void shutdown_ui() noexcept
+  void shutdown_ui(this Main& self) noexcept
   {
-    if(imgui_wgpu_initialized_) {
+    if(self.imgui_wgpu_initialized_) {
       ImGui_ImplWGPU_Shutdown();
-      imgui_wgpu_initialized_ = false;
+      self.imgui_wgpu_initialized_ = false;
     }
-    if(imgui_glfw_initialized_) {
+    if(self.imgui_glfw_initialized_) {
       ImGui_ImplGlfw_Shutdown();
-      imgui_glfw_initialized_ = false;
+      self.imgui_glfw_initialized_ = false;
     }
-    if(implot_context_created_) {
+    if(self.implot_context_created_) {
       ImPlot::DestroyContext();
-      implot_context_created_ = false;
+      self.implot_context_created_ = false;
     }
-    if(imgui_context_created_) {
+    if(self.imgui_context_created_) {
       ImGui::DestroyContext();
-      imgui_context_created_ = false;
+      self.imgui_context_created_ = false;
     }
   }
 
-  void enter_fatal_state(const std::string& reason)
+  void enter_fatal_state(this Main& self, const std::string& reason)
   {
-    if(fatal_state_entered_) {
+    if(self.fatal_state_entered_) {
       return;
     }
-    fatal_state_entered_ = true;
+    self.fatal_state_entered_ = true;
     std::cerr << "Fatal main-loop error: " << reason << '\n';
 
 #ifdef __EMSCRIPTEN__
     emscripten_cancel_main_loop();
 #else
-    glfwSetWindowShouldClose(window_, GLFW_TRUE);
+    glfwSetWindowShouldClose(self.window_, GLFW_TRUE);
 #endif
   }
 
-  void on_main_loop()
+  void on_main_loop(this Main& self)
   {
     glfwPollEvents();
 
 #ifndef __EMSCRIPTEN__
-    if(glfwGetWindowAttrib(window_, GLFW_ICONIFIED) != 0) {
+    if(glfwGetWindowAttrib(self.window_, GLFW_ICONIFIED) != 0) {
       ImGui_ImplGlfw_Sleep(10);
       return;
     }
 #endif
 
-    render_frame([this] {
+    self.render_frame([&self] {
       auto window_width = 0;
       auto window_height = 0;
-      glfwGetWindowSize(window_, &window_width, &window_height);
+      glfwGetWindowSize(self.window_, &window_width, &window_height);
 
-      application_.set_window_size(window_width, window_height);
-      application_.on_update(touch_input_enabled_);
+      self.application_.set_window_size(window_width, window_height);
+      self.application_.on_update(self.touch_input_enabled_);
     });
   }
 
 #ifdef __EMSCRIPTEN__
-  void on_web_main_loop()
+  void on_web_main_loop(this Main& self)
   {
-    switch(web_startup_state_) {
+    switch(self.web_startup_state_) {
     case WebStartupState::ShowLoadingScreen:
-      show_loading_screen();
-      web_startup_state_ = WebStartupState::InitializeApplication;
+      self.show_loading_screen();
+      self.web_startup_state_ = WebStartupState::InitializeApplication;
       return;
 
     case WebStartupState::InitializeApplication:
-      application_.on_before_main_loop();
-      web_startup_state_ = WebStartupState::RunApplication;
+      self.application_.on_before_main_loop();
+      self.web_startup_state_ = WebStartupState::RunApplication;
       return;
 
     case WebStartupState::RunApplication:
-      on_main_loop();
-      if(!web_loading_overlay_hidden_) {
+      self.on_main_loop();
+      if(!self.web_loading_overlay_hidden_) {
         pludux_js_hide_loading_overlay();
-        web_loading_overlay_hidden_ = true;
+        self.web_loading_overlay_hidden_ = true;
       }
       return;
     }
   }
 #endif
 
-  void show_loading_screen()
+  void show_loading_screen(this Main& self)
   {
     glfwPollEvents();
 
@@ -500,7 +503,7 @@ private:
     // a maximized window is first shown. Retrying lets the loading frame be
     // presented after the surface has reconfigured to its actual size.
     for(auto attempt = 0; attempt < 3; ++attempt) {
-      if(render_frame([] { draw_loading_screen(); })) {
+      if(self.render_frame([] { draw_loading_screen(); })) {
         break;
       }
       glfwPollEvents();
@@ -556,25 +559,26 @@ private:
   }
 
   template<typename DrawContent>
-  auto render_frame(DrawContent&& draw_content) -> bool
+  auto render_frame(this Main& self, DrawContent&& draw_content) -> bool
   {
     // React to changes in screen size.
-    auto width = wgpu_surface_width_;
-    auto height = wgpu_surface_height_;
-    glfwGetFramebufferSize(window_, &width, &height);
+    auto width = self.wgpu_surface_width_;
+    auto height = self.wgpu_surface_height_;
+    glfwGetFramebufferSize(self.window_, &width, &height);
     if(width <= 0 || height <= 0) {
       return false;
     }
-    if(width != wgpu_surface_width_ || height != wgpu_surface_height_) {
+    if(width != self.wgpu_surface_width_ ||
+       height != self.wgpu_surface_height_) {
       ImGui_ImplWGPU_InvalidateDeviceObjects();
-      if(!configure_webgpu_surface(width, height) ||
+      if(!self.configure_webgpu_surface(width, height) ||
          !ImGui_ImplWGPU_CreateDeviceObjects()) {
         throw std::runtime_error("could not resize the WebGPU surface");
       }
     }
 
     auto surface_texture = WGPUSurfaceTexture{};
-    wgpuSurfaceGetCurrentTexture(wgpu_surface_, &surface_texture);
+    wgpuSurfaceGetCurrentTexture(self.wgpu_surface_, &surface_texture);
     struct SurfaceTextureReleaser {
       WGPUTexture texture;
 
@@ -593,7 +597,7 @@ private:
                                std::to_string(surface_texture.status) + ")");
     }
     if(ImGui_ImplWGPU_IsSurfaceStatusSubOptimal(surface_texture.status)) {
-      configure_webgpu_surface(width, height);
+      self.configure_webgpu_surface(width, height);
       return false;
     }
 
@@ -634,7 +638,7 @@ private:
     auto enc_desc = WGPUCommandEncoderDescriptor{};
     enc_desc.label = {"ImGui Command Encoder", WGPU_STRLEN};
     WGPUCommandEncoder encoder =
-     wgpuDeviceCreateCommandEncoder(wgpu_device_, &enc_desc);
+     wgpuDeviceCreateCommandEncoder(self.wgpu_device_, &enc_desc);
 
     WGPURenderPassEncoder pass =
      wgpuCommandEncoderBeginRenderPass(encoder, &render_pass_desc);
@@ -649,73 +653,75 @@ private:
      wgpuCommandEncoderFinish(encoder, &cmd_buffer_desc);
     wgpuCommandEncoderRelease(encoder);
 
-    wgpuQueueSubmit(wgpu_queue_, 1, &cmd_buffer);
+    wgpuQueueSubmit(self.wgpu_queue_, 1, &cmd_buffer);
     wgpuCommandBufferRelease(cmd_buffer);
 
     wgpuTextureViewRelease(color_attachments.view);
 
 #ifndef __EMSCRIPTEN__
-    wgpuSurfacePresent(wgpu_surface_);
+    wgpuSurfacePresent(self.wgpu_surface_);
 #endif
     return true;
   }
 
-  auto configure_webgpu_surface() -> bool
+  auto configure_webgpu_surface(this Main& self) -> bool
   {
-    return configure_webgpu_surface(wgpu_surface_width_, wgpu_surface_height_);
+    return self.configure_webgpu_surface(self.wgpu_surface_width_,
+                                         self.wgpu_surface_height_);
   }
 
-  auto configure_webgpu_surface(int width, int height) -> bool
+  auto configure_webgpu_surface(this Main& self, int width, int height) -> bool
   {
     if(width <= 0 || height <= 0) {
       return false;
     }
 
-    if(wgpu_surface_configured_) {
-      wgpuSurfaceUnconfigure(wgpu_surface_);
+    if(self.wgpu_surface_configured_) {
+      wgpuSurfaceUnconfigure(self.wgpu_surface_);
     }
 
-    wgpu_surface_width_ = width;
-    wgpu_surface_height_ = height;
+    self.wgpu_surface_width_ = width;
+    self.wgpu_surface_height_ = height;
 
     auto surface_config = WGPUSurfaceConfiguration{};
-    surface_config.format = wgpu_preferred_fmt_;
+    surface_config.format = self.wgpu_preferred_fmt_;
     surface_config.viewFormatCount = 0;
     surface_config.viewFormats = nullptr;
-    surface_config.width = wgpu_surface_width_;
-    surface_config.height = wgpu_surface_height_;
+    surface_config.width = self.wgpu_surface_width_;
+    surface_config.height = self.wgpu_surface_height_;
     surface_config.usage = WGPUTextureUsage_RenderAttachment;
-    surface_config.device = wgpu_device_;
+    surface_config.device = self.wgpu_device_;
     surface_config.presentMode = WGPUPresentMode_Fifo;
     surface_config.alphaMode = WGPUCompositeAlphaMode_Auto;
 
-    wgpuSurfaceConfigure(wgpu_surface_, &surface_config);
-    wgpu_surface_configured_ = true;
+    wgpuSurfaceConfigure(self.wgpu_surface_, &surface_config);
+    self.wgpu_surface_configured_ = true;
     return true;
   }
 
-  auto select_surface_format(WGPUAdapter adapter) -> bool
+  auto select_surface_format(this Main& self, WGPUAdapter adapter) -> bool
   {
     auto capabilities = WGPUSurfaceCapabilities{};
-    wgpuSurfaceGetCapabilities(wgpu_surface_, adapter, &capabilities);
+    wgpuSurfaceGetCapabilities(self.wgpu_surface_, adapter, &capabilities);
     if(capabilities.formatCount == 0 || !capabilities.formats) {
       wgpuSurfaceCapabilitiesFreeMembers(capabilities);
-      return fail_initialization("WebGPU surface exposes no texture formats");
+      return self.fail_initialization(
+       "WebGPU surface exposes no texture formats");
     }
 
     // Keep ImGui's colors in the same linear UNORM space used before surface
     // capability detection was added. Picking an sRGB format here changes the
     // apparent contrast of the entire UI and makes some theme fills harder to
     // read.
-    wgpu_preferred_fmt_ = capabilities.formats[0];
+    self.wgpu_preferred_fmt_ = capabilities.formats[0];
     for(auto index = std::size_t{}; index < capabilities.formatCount; ++index) {
       const auto format = capabilities.formats[index];
       if(format == WGPUTextureFormat_BGRA8Unorm) {
-        wgpu_preferred_fmt_ = format;
+        self.wgpu_preferred_fmt_ = format;
         break;
       }
       if(format == WGPUTextureFormat_RGBA8Unorm) {
-        wgpu_preferred_fmt_ = format;
+        self.wgpu_preferred_fmt_ = format;
       }
     }
     wgpuSurfaceCapabilitiesFreeMembers(capabilities);
@@ -738,8 +744,8 @@ private:
     return state.result;
   }
 
-  auto request_adapter(const WGPURequestAdapterOptions& options) const
-   -> WGPUAdapter
+  auto request_adapter(this const Main& self,
+                       const WGPURequestAdapterOptions& options) -> WGPUAdapter
   {
     auto state = RequestState<WGPUAdapter>{};
     auto callback_info = WGPURequestAdapterCallbackInfo{};
@@ -761,11 +767,11 @@ private:
     };
     callback_info.userdata1 = &state;
 
-    wgpuInstanceRequestAdapter(wgpu_instance_, &options, callback_info);
+    wgpuInstanceRequestAdapter(self.wgpu_instance_, &options, callback_info);
     return await_request(state);
   }
 
-  auto request_device(WGPUAdapter adapter) const -> WGPUDevice
+  auto request_device(this const Main& self, WGPUAdapter adapter) -> WGPUDevice
   {
     auto descriptor = WGPUDeviceDescriptor{};
     descriptor.label = {"Pludux Device", WGPU_STRLEN};
@@ -819,7 +825,8 @@ private:
   }
 #endif
 
-  auto create_window_wgpu_surface(WGPUInstance instance) -> WGPUSurface
+  auto create_window_wgpu_surface(this Main& self, WGPUInstance instance)
+   -> WGPUSurface
   {
 #ifdef __EMSCRIPTEN__
     auto canvas_source = WGPUEmscriptenSurfaceSourceCanvasHTMLSelector{};
@@ -834,7 +841,7 @@ private:
     return wgpuInstanceCreateSurface(instance, &surface_descriptor);
 
 #else
-    return glfwCreateWindowWGPUSurface(instance, window_);
+    return glfwCreateWindowWGPUSurface(instance, self.window_);
 #endif
   }
 };

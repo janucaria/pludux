@@ -68,19 +68,19 @@ public:
       {
       }
 
-      auto at_open() const noexcept -> bool
+      auto at_open(this const SignalOrder& self) noexcept -> bool
       {
-        return series_method_cast<OpenMethod>(price) != nullptr;
+        return series_method_cast<OpenMethod>(self.price) != nullptr;
       }
 
-      auto at_close() const noexcept -> bool
+      auto at_close(this const SignalOrder& self) noexcept -> bool
       {
-        return series_method_cast<CloseMethod>(price) != nullptr;
+        return series_method_cast<CloseMethod>(self.price) != nullptr;
       }
 
-      auto uses_touch() const noexcept -> bool
+      auto uses_touch(this const SignalOrder& self) noexcept -> bool
       {
-        return !at_open() && !at_close();
+        return !self.at_open() && !self.at_close();
       }
 
       StrategyMethod price;
@@ -112,9 +112,9 @@ public:
         return self.signal_method_;
       }
 
-      auto order() const noexcept -> const SignalOrder&
+      auto order(this const SignalExitRule& self) noexcept -> const SignalOrder&
       {
-        return order_;
+        return self.order_;
       }
 
       auto reduce(this const SignalExitRule& self) noexcept -> double
@@ -290,27 +290,31 @@ public:
       return self.stop_losses_;
     }
 
-    void configure_entry(StrategyMethod price,
+    void configure_entry(this PositionRule& self,
+                         StrategyMethod price,
                          std::size_t asset_lookback,
                          PriceExitsStart start)
     {
-      entry_order_ = SignalOrder{std::move(price), asset_lookback};
-      price_exits_start_ = start;
+      self.entry_order_ = SignalOrder{std::move(price), asset_lookback};
+      self.price_exits_start_ = start;
     }
 
-    auto entry_order() const noexcept -> const SignalOrder&
+    auto entry_order(this const PositionRule& self) noexcept
+     -> const SignalOrder&
     {
-      return entry_order_;
+      return self.entry_order_;
     }
 
-    auto price_exits_start() const noexcept -> PriceExitsStart
+    auto price_exits_start(this const PositionRule& self) noexcept
+     -> PriceExitsStart
     {
-      return price_exits_start_;
+      return self.price_exits_start_;
     }
 
-    auto pyramiding_order() const noexcept -> const SignalOrder&
+    auto pyramiding_order(this const PositionRule& self) noexcept
+     -> const SignalOrder&
     {
-      return pyramiding_order_;
+      return self.pyramiding_order_;
     }
 
     auto pyramiding_retrigger(this const PositionRule& self) noexcept
@@ -497,9 +501,10 @@ public:
       return self.sizing_decision_;
     }
 
-    auto calls() const noexcept -> const EntryCalls&
+    auto calls(this const RequestedOrderAction& self) noexcept
+     -> const EntryCalls&
     {
-      return calls_;
+      return self.calls_;
     }
 
   private:
@@ -555,9 +560,9 @@ public:
     activate_strategy(0);
   }
 
-  bool needs_open_market() const noexcept
+  bool needs_open_market(this const BacktestRunner& self) noexcept
   {
-    return needs_open_market_;
+    return self.needs_open_market_;
   }
 
   auto strategy_count(this const BacktestRunner& self) noexcept -> std::size_t

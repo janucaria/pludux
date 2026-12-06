@@ -26,24 +26,26 @@ public:
 
   auto operator==(const AtLeastNOfNode&) const noexcept -> bool = default;
 
-  auto minimum() const noexcept -> std::uint32_t
+  auto minimum(this const AtLeastNOfNode& self) noexcept -> std::uint32_t
   {
-    return minimum_;
+    return self.minimum_;
   }
 
-  void minimum(std::uint32_t minimum) noexcept
+  void minimum(this AtLeastNOfNode& self, std::uint32_t minimum) noexcept
   {
-    minimum_ = minimum;
+    self.minimum_ = minimum;
   }
 
-  auto conditions() const noexcept -> const std::vector<ErasedNode<TContext>>&
+  auto conditions(this const AtLeastNOfNode& self) noexcept
+   -> const std::vector<ErasedNode<TContext>>&
   {
-    return conditions_;
+    return self.conditions_;
   }
 
-  void conditions(std::vector<ErasedNode<TContext>> conditions) noexcept
+  void conditions(this AtLeastNOfNode& self,
+                  std::vector<ErasedNode<TContext>> conditions) noexcept
   {
-    conditions_ = std::move(conditions);
+    self.conditions_ = std::move(conditions);
   }
 
 private:

@@ -45,21 +45,21 @@ class EventsWindow {
   std::optional<Type> type_;
 
 public:
-  void render(WindowContext& context)
+  void render(this EventsWindow& self, WindowContext& context)
   {
     if(ImGui::Begin("Events")) {
-      render_contents(context.app_state());
+      self.render_contents(context.app_state());
     }
     ImGui::End();
   }
 
 private:
-  void render_contents(const ApplicationState& state)
+  void render_contents(this EventsWindow& self, const ApplicationState& state)
   {
     const auto handle = state.selected_portfolio_handle();
-    if(portfolio_ != handle) {
-      portfolio_ = handle;
-      type_.reset();
+    if(self.portfolio_ != handle) {
+      self.portfolio_ = handle;
+      self.type_.reset();
     }
     const auto* portfolio = state.get_portfolio_if_present(handle);
     if(!portfolio) {
@@ -80,8 +80,8 @@ private:
       return;
     }
     const auto& results = *current;
-    render_filter();
-    const auto matches = scope_event_indices(results, selected, type_);
+    self.render_filter();
+    const auto matches = scope_event_indices(results, selected, self.type_);
     const auto count = matches.size();
     if(count == 0) {
       ImGui::TextDisabled("No matching events.");
@@ -215,16 +215,17 @@ private:
     ImGui::EndTable();
   }
 
-  void render_filter()
+  void render_filter(this EventsWindow& self)
   {
     ImGui::SetNextItemWidth(190);
-    if(ImGui::BeginCombo("Event", type_ ? kind_name(*type_) : "All events")) {
-      if(ImGui::Selectable("All events", !type_)) {
-        type_.reset();
+    if(ImGui::BeginCombo("Event",
+                         self.type_ ? kind_name(*self.type_) : "All events")) {
+      if(ImGui::Selectable("All events", !self.type_)) {
+        self.type_.reset();
       }
       for(const auto& kind : kinds) {
-        if(ImGui::Selectable(kind.name, type_ == kind.type)) {
-          type_ = kind.type;
+        if(ImGui::Selectable(kind.name, self.type_ == kind.type)) {
+          self.type_ = kind.type;
         }
       }
       ImGui::EndCombo();

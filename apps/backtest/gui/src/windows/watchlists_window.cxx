@@ -86,19 +86,21 @@ private:
   std::optional<std::string> uploaded_json_;
 #endif
 
-  void load_json(std::istream& input, const ApplicationState& state)
+  void load_json(this WatchlistsWindow& self,
+                 std::istream& input,
+                 const ApplicationState& state)
   {
-    discard_draft();
+    self.discard_draft();
     try {
-      editing_ = import_watchlist_draft(input, state);
+      self.editing_ = import_watchlist_draft(input, state);
     } catch(const std::exception& error) {
-      error_ = error.what();
+      self.error_ = error.what();
     }
   }
 
-  void open_json(const ApplicationState& state)
+  void open_json(this WatchlistsWindow& self, const ApplicationState& state)
   {
-    error_.clear();
+    self.error_.clear();
 #ifdef __EMSCRIPTEN__
     using Callback =
      std::function<void(const std::string&, const std::string&, void*)>;
@@ -110,8 +112,8 @@ private:
          window.uploaded_json_ = contents;
        }
      }};
-    upload_active_ = true;
-    pludux_js_open_named_text_file(".json", &callback, this);
+    self.upload_active_ = true;
+    pludux_js_open_named_text_file(".json", &callback, &self);
 #else
     const auto guard = NFD::Guard{};
     auto path = NFD::UniquePathU8{};
@@ -119,15 +121,15 @@ private:
      std::array<nfdu8filteritem_t, 1>{{{"JSON files", "json"}}};
     const auto result = NFD::OpenDialog(path, filters.data(), filters.size());
     if(result == NFD_ERROR) {
-      error_ = NFD::GetError();
+      self.error_ = NFD::GetError();
     } else if(result == NFD_OKAY) {
       const auto filename = std::string_view{path.get()};
       const auto utf8 = std::u8string{filename.begin(), filename.end()};
       auto input = std::ifstream{std::filesystem::path{utf8}, std::ios::binary};
       if(input) {
-        load_json(input, state);
+        self.load_json(input, state);
       } else {
-        error_ = "Could not open the Watchlist JSON file";
+        self.error_ = "Could not open the Watchlist JSON file";
       }
     }
 #endif
@@ -220,7 +222,9 @@ private:
     ImGui::EndChild();
   }
 
-  void render_resolution(WatchlistDraft& draft, const ApplicationState& state)
+  void render_resolution(this WatchlistsWindow& self,
+                         WatchlistDraft& draft,
+                         const ApplicationState& state)
   {
     auto names = std::set<std::string>{};
     const auto collect = [&](const WatchlistAssetReference& reference) {
@@ -236,13 +240,13 @@ private:
       return;
 
     ImGui::SeparatorText("Imported Asset Names");
-    ImGui::Checkbox("Show automatic matches", &show_automatic_matches_);
+    ImGui::Checkbox("Show automatic matches", &self.show_automatic_matches_);
     for(const auto& name : names) {
       auto& match = draft.matches.at(name);
       const auto* selected = state.get_asset_if_present(match.selected);
       const auto automatic = selected && match.candidates.size() == 1 &&
                              match.selected == match.candidates.front();
-      if(automatic && !show_automatic_matches_)
+      if(automatic && !self.show_automatic_matches_)
         continue;
       ImGui::PushID(name.c_str());
       ImGui::TextUnformatted(name.c_str());
@@ -275,7 +279,8 @@ private:
     }
   }
 
-  auto render_asset_picker(const char* title,
+  auto render_asset_picker(this WatchlistsWindow& self,
+                           const char* title,
                            const WatchlistDraft& draft,
                            const ApplicationState& state,
                            const auto& rows,
@@ -284,8 +289,8 @@ private:
    -> std::optional<WatchlistAssetListEdit>
   {
     if(ImGui::Button("Edit Assets...")) {
-      asset_choices_.clear();
-      asset_filter_.Clear();
+      self.asset_choices_.clear();
+      self.asset_filter_.Clear();
       const auto duplicates =
        state.duplicate_resource_names<backtest::AssetStoreHandle>();
       const auto asset_label = [&](const auto& asset, auto handle) {
@@ -309,13 +314,13 @@ private:
           if(!asset || *name != asset->name())
             label = *name + " -> " + (asset ? label : "Unresolved");
         }
-        asset_choices_.push_back({std::move(label), handle, index, true});
+        self.asset_choices_.push_back({std::move(label), handle, index, true});
       }
       for(const auto handle : state.get_asset_handles()) {
         if(listed.contains({handle.slot_index(), handle.generation()}))
           continue;
         if(const auto* asset = state.get_asset_if_present(handle))
-          asset_choices_.push_back(
+          self.asset_choices_.push_back(
            {asset_label(*asset, handle), handle, std::nullopt, false});
       }
       ImGui::OpenPopup(title);
@@ -335,10 +340,12 @@ private:
 
     if(ImGui::IsWindowAppearing())
       ImGui::SetKeyboardFocusHere();
-    ui::search_filter(asset_filter_, "##search");
+    ui::search_filter(self.asset_filter_, "##search");
     auto shown = std::vector<std::size_t>{};
-    for(auto index = std::size_t{}; index < asset_choices_.size(); ++index) {
-      if(asset_filter_.PassFilter(asset_choices_[index].label.c_str()))
+    for(auto index = std::size_t{}; index < self.asset_choices_.size();
+        ++index) {
+      if(self.asset_filter_.PassFilter(
+          self.asset_choices_[index].label.c_str()))
         shown.push_back(index);
     }
     ImGui::BeginDisabled(shown.empty());
@@ -348,20 +355,20 @@ private:
     ImGui::EndDisabled();
     if(select_shown || clear_shown) {
       for(const auto index : shown)
-        asset_choices_[index].included = select_shown;
+        self.asset_choices_[index].included = select_shown;
     }
     if(ImGui::BeginChild("##choices",
                          ImVec2{0, -2 * ImGui::GetFrameHeightWithSpacing()},
                          ImGuiChildFlags_Borders)) {
       if(shown.empty())
-        ImGui::TextDisabled(asset_choices_.empty() ? "No Assets available."
-                                                   : "No Assets match.");
+        ImGui::TextDisabled(self.asset_choices_.empty() ? "No Assets available."
+                                                        : "No Assets match.");
       auto clipper = ImGuiListClipper{};
       clipper.Begin(static_cast<int>(shown.size()));
       while(clipper.Step()) {
         for(auto row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
           const auto index = shown[row];
-          auto& choice = asset_choices_[index];
+          auto& choice = self.asset_choices_[index];
           ImGui::PushID(static_cast<int>(index));
           ImGui::Checkbox(choice.label.c_str(), &choice.included);
           ImGui::PopID();
@@ -370,11 +377,11 @@ private:
     }
     ImGui::EndChild();
     const auto selected =
-     std::ranges::count(asset_choices_, true, &AssetChoice::included);
+     std::ranges::count(self.asset_choices_, true, &AssetChoice::included);
     ImGui::Text("%zu selected", static_cast<std::size_t>(selected));
     if(ImGui::Button("Apply")) {
       edit.emplace();
-      for(const auto& choice : asset_choices_) {
+      for(const auto& choice : self.asset_choices_) {
         if(choice.row && !choice.included)
           edit->removed_rows.insert(*choice.row);
         else if(!choice.row && choice.included)
@@ -423,14 +430,15 @@ private:
     return action;
   }
 
-  void render_initial_assets(WatchlistDraft& draft,
+  void render_initial_assets(this WatchlistsWindow& self,
+                             WatchlistDraft& draft,
                              const ApplicationState& state)
   {
     if(!ImGui::CollapsingHeader("Initial Assets",
                                 ImGuiTreeNodeFlags_DefaultOpen))
       return;
     auto& assets = draft.initial_assets;
-    if(const auto edit = render_asset_picker(
+    if(const auto edit = self.render_asset_picker(
         "Edit Initial Assets",
         draft,
         state,
@@ -456,13 +464,14 @@ private:
     }
   }
 
-  void render_change_list(WatchlistDateDraft& date,
+  void render_change_list(this WatchlistsWindow& self,
+                          WatchlistDateDraft& date,
                           backtest::WatchlistEventAction action,
                           const WatchlistDraft& draft,
                           const ApplicationState& state)
   {
     auto& changes = date.changes;
-    if(const auto edit = render_asset_picker(
+    if(const auto edit = self.render_asset_picker(
         action == backtest::WatchlistEventAction::Add ? "Edit Assets to Add"
                                                       : "Edit Assets to Remove",
         draft,
@@ -500,7 +509,9 @@ private:
       changes.erase(removed);
   }
 
-  void render_dates(WatchlistDraft& draft, const ApplicationState& state)
+  void render_dates(this WatchlistsWindow& self,
+                    WatchlistDraft& draft,
+                    const ApplicationState& state)
   {
     using backtest::WatchlistEventAction;
     ImGui::SeparatorText("Membership Events");
@@ -521,12 +532,13 @@ private:
         ImGui::PushID("add");
         ImGui::TextUnformatted("Add");
         ImGui::SameLine();
-        render_change_list(date, WatchlistEventAction::Add, draft, state);
+        self.render_change_list(date, WatchlistEventAction::Add, draft, state);
         ImGui::PopID();
         ImGui::PushID("remove");
         ImGui::TextUnformatted("Remove");
         ImGui::SameLine();
-        render_change_list(date, WatchlistEventAction::Remove, draft, state);
+        self.render_change_list(
+         date, WatchlistEventAction::Remove, draft, state);
         ImGui::PopID();
         ImGui::TreePop();
       }

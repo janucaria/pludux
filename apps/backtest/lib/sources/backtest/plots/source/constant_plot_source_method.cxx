@@ -12,9 +12,10 @@ public:
   {
   }
 
-  auto operator==(const ConstantPlotSourceMethod& other) const noexcept -> bool
+  auto operator==(this const ConstantPlotSourceMethod& self,
+                  const ConstantPlotSourceMethod& other) noexcept -> bool
   {
-    return value() == other.value();
+    return self.value() == other.value();
   }
 
   auto operator()(this const ConstantPlotSourceMethod& self,

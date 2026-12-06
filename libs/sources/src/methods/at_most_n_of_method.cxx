@@ -19,14 +19,15 @@ public:
 
   auto operator==(const AtMostNOfMethod&) const noexcept -> bool = default;
 
-  auto maximum() const noexcept -> std::uint32_t
+  auto maximum(this const AtMostNOfMethod& self) noexcept -> std::uint32_t
   {
-    return maximum_;
+    return self.maximum_;
   }
 
-  auto conditions() const noexcept -> const std::vector<TMethod>&
+  auto conditions(this const AtMostNOfMethod& self) noexcept
+   -> const std::vector<TMethod>&
   {
-    return conditions_;
+    return self.conditions_;
   }
 
 private:

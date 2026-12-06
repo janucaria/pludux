@@ -34,8 +34,9 @@ export namespace std {
 
 template<>
 struct hash<pludux::backtest::PortfolioStoreHandle> {
-  auto operator()(const pludux::backtest::PortfolioStoreHandle& handle)
-   const noexcept -> size_t
+  auto operator()(this const hash&,
+                  const pludux::backtest::PortfolioStoreHandle& handle) noexcept
+   -> size_t
   {
     const auto slot_hash =
      std::hash<pludux::backtest::StoreIndex>{}(handle.slot_index());

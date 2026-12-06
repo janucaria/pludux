@@ -65,26 +65,29 @@ public:
   {
   }
 
-  void run(SeriesEvaluationResults& series, BacktestTimeline& timeline)
-  {
-    auto& result = results_.backtests()[0];
-    std::swap(series, result.series_results(0));
-    run(timeline);
-    std::swap(series, result.series_results(0));
-  }
-
-  void run(std::vector<SeriesEvaluationResults>& series,
+  void run(this SingleBacktest& self,
+           SeriesEvaluationResults& series,
            BacktestTimeline& timeline)
   {
-    auto& result = results_.backtests()[0];
+    auto& result = self.results_.backtests()[0];
+    std::swap(series, result.series_results(0));
+    self.run(timeline);
+    std::swap(series, result.series_results(0));
+  }
+
+  void run(this SingleBacktest& self,
+           std::vector<SeriesEvaluationResults>& series,
+           BacktestTimeline& timeline)
+  {
+    auto& result = self.results_.backtests()[0];
     std::swap(series, result.strategy_series_results());
-    run(timeline);
+    self.run(timeline);
     std::swap(series, result.strategy_series_results());
   }
 
-  auto executed_layer_count() const -> std::size_t
+  auto executed_layer_count(this const SingleBacktest& self) -> std::size_t
   {
-    return layers_;
+    return self.layers_;
   }
 
 private:
@@ -118,7 +121,8 @@ private:
       portfolio_.run_batch(results_, 2);
   }
 
-  auto make_runs(const Asset& asset,
+  auto make_runs(this SingleBacktest& self,
+                 const Asset& asset,
                  const Market& market,
                  const Broker& broker,
                  const Profile& profile,
@@ -141,13 +145,13 @@ private:
     // Establish the peak and drawdown with a closed trade before the tested asset starts.
     if(peak_equity > capital) {
       const auto entry = peak_equity - capital + 1.0;
-      loss_asset_.emplace("Prior loss",
-                          AssetHistory{{"Datetime", {-1.0, 0.0}},
-                                       {"Open", {entry, 1.0}},
-                                       {"High", {entry, 1.0}},
-                                       {"Low", {entry, 1.0}},
-                                       {"Close", {entry, 1.0}},
-                                       {"Volume", {0.0, 0.0}}});
+      self.loss_asset_.emplace("Prior loss",
+                               AssetHistory{{"Datetime", {-1.0, 0.0}},
+                                            {"Open", {entry, 1.0}},
+                                            {"High", {entry, 1.0}},
+                                            {"Low", {entry, 1.0}},
+                                            {"Close", {entry, 1.0}},
+                                            {"Volume", {0.0, 0.0}}});
       auto exits = std::vector<Rule::SignalExitRule>{};
       exits.emplace_back(true,
                          EqualMethod{CloseMethod{}, ValueMethod{1.0}},
@@ -168,9 +172,9 @@ private:
        "Prior loss", PositionSizingNode{FixedQuantityPositionSizing{1}}};
       runs.emplace_back(SystemStoreHandle{1, 0},
                         AssetStoreHandle{1, 0},
-                        BacktestRunner{*loss_asset_,
-                                       loss_market_,
-                                       loss_broker_,
+                        BacktestRunner{*self.loss_asset_,
+                                       self.loss_market_,
+                                       self.loss_broker_,
                                        loss_profile,
                                        {std::move(loss_strategy)},
                                        peak_equity});
@@ -178,23 +182,23 @@ private:
     return runs;
   }
 
-  void run(BacktestTimeline& timeline)
+  void run(this SingleBacktest& self, BacktestTimeline& timeline)
   {
-    auto& result = results_.backtests()[0];
+    auto& result = self.results_.backtests()[0];
     std::swap(timeline, result.timeline());
     const auto index = result.timeline().size();
-    portfolio_.run_batch(results_, 1);
+    self.portfolio_.run_batch(self.results_, 1);
     std::swap(timeline, result.timeline());
     if(timeline.size() == index)
       return;
     for(const auto& event : timeline.trade_events(index)) {
       if(event.is_entry())
-        layers_ = 1;
+        self.layers_ = 1;
       else if(event.is_scale_in())
-        ++layers_;
+        ++self.layers_;
     }
     if(!timeline.open_position(index))
-      layers_ = 0;
+      self.layers_ = 0;
   }
 
   std::optional<Asset> loss_asset_;

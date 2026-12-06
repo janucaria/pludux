@@ -26,24 +26,26 @@ public:
 
   auto operator==(const AtMostNOfNode&) const noexcept -> bool = default;
 
-  auto maximum() const noexcept -> std::uint32_t
+  auto maximum(this const AtMostNOfNode& self) noexcept -> std::uint32_t
   {
-    return maximum_;
+    return self.maximum_;
   }
 
-  void maximum(std::uint32_t maximum) noexcept
+  void maximum(this AtMostNOfNode& self, std::uint32_t maximum) noexcept
   {
-    maximum_ = maximum;
+    self.maximum_ = maximum;
   }
 
-  auto conditions() const noexcept -> const std::vector<ErasedNode<TContext>>&
+  auto conditions(this const AtMostNOfNode& self) noexcept
+   -> const std::vector<ErasedNode<TContext>>&
   {
-    return conditions_;
+    return self.conditions_;
   }
 
-  void conditions(std::vector<ErasedNode<TContext>> conditions) noexcept
+  void conditions(this AtMostNOfNode& self,
+                  std::vector<ErasedNode<TContext>> conditions) noexcept
   {
-    conditions_ = std::move(conditions);
+    self.conditions_ = std::move(conditions);
   }
 
 private:

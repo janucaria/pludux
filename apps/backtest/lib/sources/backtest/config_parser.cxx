@@ -1,6 +1,7 @@
 module;
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -1399,10 +1400,10 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
      return LogicalNotNode<TContext>{parser.parse_node(params.at("condition"))};
    });
 
-  const auto register_collection =
-   [&]<typename TNode,
-       std::uint32_t (TNode::*Threshold)() const noexcept = nullptr>(
-    const char* name) {
+  const auto
+   register_collection = [&]<typename TNode, auto Threshold = nullptr>(
+    const char* name)
+  {
     parser.register_node_parser(
      name,
      [](const Parser& parser, const Node& node) -> jsoncons::ojson {
@@ -1416,8 +1417,8 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
        }
        jsoncons::ojson params =
         jsoncons::ojson::object{{"items", std::move(items)}};
-       if constexpr(Threshold != nullptr) {
-         params["n"] = (value->*Threshold)();
+       if constexpr(!std::is_same_v<decltype(Threshold), std::nullptr_t>) {
+         params["n"] = Threshold(*value);
        }
        return params;
      },
@@ -1433,9 +1434,9 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
        for(const auto& item : items.array_range()) {
          conditions.push_back(parser.parse_node(item));
        }
-       if constexpr(Threshold != nullptr) {
+       if constexpr(!std::is_same_v<decltype(Threshold), std::nullptr_t>) {
          const auto threshold =
-          get_param_or<std::uint32_t>(params, "n", (TNode{}.*Threshold)());
+          get_param_or<std::uint32_t>(params, "n", Threshold(TNode{}));
          return TNode{threshold, std::move(conditions)};
        } else {
          return TNode{std::move(conditions)};
@@ -1446,15 +1447,19 @@ auto make_strategy_config_parser_for() -> ConfigParser<TContext>
   register_collection.template operator()<AnyOfNode<TContext>>("LOGIC.ANY_OF");
   register_collection.template operator()<NoneOfNode<TContext>>("LOGIC.NONE_OF");
   register_collection.template operator()<OneOfNode<TContext>>("LOGIC.ONE_OF");
-  register_collection.template operator()<AtLeastNOfNode<TContext>,
-                                          &AtLeastNOfNode<TContext>::minimum>(
-   "LOGIC.AT_LEAST_N_OF");
-  register_collection.template operator()<AtMostNOfNode<TContext>,
-                                          &AtMostNOfNode<TContext>::maximum>(
-   "LOGIC.AT_MOST_N_OF");
-  register_collection.template operator()<ExactlyNOfNode<TContext>,
-                                          &ExactlyNOfNode<TContext>::count>(
-   "LOGIC.EXACTLY_N_OF");
+  // Emscripten Clang rejects explicit-object member pointers in this template.
+  register_collection
+   .template operator()<AtLeastNOfNode<TContext>, [](const auto& node) {
+     return node.minimum();
+   }>("LOGIC.AT_LEAST_N_OF");
+  register_collection
+   .template operator()<AtMostNOfNode<TContext>, [](const auto& node) {
+     return node.maximum();
+   }>("LOGIC.AT_MOST_N_OF");
+  register_collection
+   .template operator()<ExactlyNOfNode<TContext>, [](const auto& node) {
+     return node.count();
+   }>("LOGIC.EXACTLY_N_OF");
 
   parser.register_node_parser(
    "POSITION.R_MULTIPLE",

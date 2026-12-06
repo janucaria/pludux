@@ -117,15 +117,16 @@ public:
   }
 
   template<typename Handle, typename Resource>
-  bool prepare_resource_name(Resource& resource,
+  bool prepare_resource_name(this WindowContext& self,
+                             Resource& resource,
                              std::optional<Handle> current = std::nullopt)
   {
     try {
-      resource.name(app_state_.checked_resource_name<Handle>(
+      resource.name(self.app_state_.checked_resource_name<Handle>(
        resource.name(), current.value_or(Handle{})));
       return true;
     } catch(const std::invalid_argument& error) {
-      alert(error.what());
+      self.alert(error.what());
       return false;
     }
   }

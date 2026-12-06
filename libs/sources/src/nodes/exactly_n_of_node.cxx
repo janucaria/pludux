@@ -26,24 +26,26 @@ public:
 
   auto operator==(const ExactlyNOfNode&) const noexcept -> bool = default;
 
-  auto count() const noexcept -> std::uint32_t
+  auto count(this const ExactlyNOfNode& self) noexcept -> std::uint32_t
   {
-    return count_;
+    return self.count_;
   }
 
-  void count(std::uint32_t count) noexcept
+  void count(this ExactlyNOfNode& self, std::uint32_t count) noexcept
   {
-    count_ = count;
+    self.count_ = count;
   }
 
-  auto conditions() const noexcept -> const std::vector<ErasedNode<TContext>>&
+  auto conditions(this const ExactlyNOfNode& self) noexcept
+   -> const std::vector<ErasedNode<TContext>>&
   {
-    return conditions_;
+    return self.conditions_;
   }
 
-  void conditions(std::vector<ErasedNode<TContext>> conditions) noexcept
+  void conditions(this ExactlyNOfNode& self,
+                  std::vector<ErasedNode<TContext>> conditions) noexcept
   {
-    conditions_ = std::move(conditions);
+    self.conditions_ = std::move(conditions);
   }
 
 private:

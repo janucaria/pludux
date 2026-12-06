@@ -74,9 +74,9 @@ public:
     return self.last_effect_;
   }
 
-  ExecutionEffect last_effect() const noexcept
+  ExecutionEffect last_effect(this const CommandExecutor& self) noexcept
   {
-    return last_effect_;
+    return self.last_effect_;
   }
 
   void push(this CommandExecutor& self, CommandVariant command)
@@ -84,10 +84,10 @@ public:
     self.pending_commands_.push_back(std::move(command));
   }
 
-  auto affected_call_portfolios() const noexcept
+  auto affected_call_portfolios(this const CommandExecutor& self) noexcept
    -> const std::vector<backtest::PortfolioStoreHandle>&
   {
-    return affected_call_portfolios_;
+    return self.affected_call_portfolios_;
   }
 
   auto can_undo(this const CommandExecutor& self) noexcept -> bool
@@ -129,12 +129,13 @@ private:
   std::vector<backtest::PortfolioStoreHandle> affected_call_portfolios_;
 
   void record_affected_call_portfolios(
+   this CommandExecutor& self,
    const std::vector<backtest::PortfolioStoreHandle>& affected)
   {
     for(const auto portfolio : affected) {
-      if(std::ranges::find(affected_call_portfolios_, portfolio) ==
-         affected_call_portfolios_.end())
-        affected_call_portfolios_.push_back(portfolio);
+      if(std::ranges::find(self.affected_call_portfolios_, portfolio) ==
+         self.affected_call_portfolios_.end())
+        self.affected_call_portfolios_.push_back(portfolio);
     }
   }
 

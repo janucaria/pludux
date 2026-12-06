@@ -52,9 +52,9 @@ public:
     return self.view_state_;
   }
 
-  void view_state(ViewState value)
+  void view_state(this ApplicationState& self, ViewState value)
   {
-    view_state_ = std::move(value);
+    self.view_state_ = std::move(value);
   }
 
   auto imgui_ini_settings(this const ApplicationState& self) noexcept
@@ -293,87 +293,96 @@ public:
      self.view_state_.selected_strategy_handle());
   }
 
-  auto update_portfolio(backtest::PortfolioStoreHandle handle,
+  auto update_portfolio(this ApplicationState& self,
+                        backtest::PortfolioStoreHandle handle,
                         backtest::Portfolio value) -> bool
   {
-    if(!Workspace::update_portfolio(handle, std::move(value))) {
+    if(!self.Workspace::update_portfolio(handle, std::move(value))) {
       return false;
     }
-    normalize_portfolio_strategy_selection(handle);
+    self.normalize_portfolio_strategy_selection(handle);
     return true;
   }
 
-  auto remove_portfolio(backtest::PortfolioStoreHandle handle) -> bool
+  auto remove_portfolio(this ApplicationState& self,
+                        backtest::PortfolioStoreHandle handle) -> bool
   {
-    if(!Workspace::remove_portfolio(handle)) {
+    if(!self.Workspace::remove_portfolio(handle)) {
       return false;
     }
-    normalize_portfolio_strategy_selections();
+    self.normalize_portfolio_strategy_selections();
     return true;
   }
 
-  auto update_system(backtest::SystemStoreHandle handle, backtest::System value)
-   -> bool
+  auto update_system(this ApplicationState& self,
+                     backtest::SystemStoreHandle handle,
+                     backtest::System value) -> bool
   {
-    if(!Workspace::update_system(handle, std::move(value))) {
+    if(!self.Workspace::update_system(handle, std::move(value))) {
       return false;
     }
-    normalize_portfolio_strategy_selections();
+    self.normalize_portfolio_strategy_selections();
     return true;
   }
 
-  auto remove_system(backtest::SystemStoreHandle handle) -> bool
+  auto remove_system(this ApplicationState& self,
+                     backtest::SystemStoreHandle handle) -> bool
   {
-    if(!Workspace::remove_system(handle)) {
+    if(!self.Workspace::remove_system(handle)) {
       return false;
     }
-    normalize_portfolio_strategy_selections();
+    self.normalize_portfolio_strategy_selections();
     return true;
   }
 
-  auto remove_asset(backtest::AssetStoreHandle handle) -> bool
+  auto remove_asset(this ApplicationState& self,
+                    backtest::AssetStoreHandle handle) -> bool
   {
-    if(!Workspace::remove_asset(handle)) {
+    if(!self.Workspace::remove_asset(handle)) {
       return false;
     }
-    normalize_portfolio_strategy_selections();
+    self.normalize_portfolio_strategy_selections();
     return true;
   }
 
-  auto update_watchlist(backtest::WatchlistStoreHandle handle,
+  auto update_watchlist(this ApplicationState& self,
+                        backtest::WatchlistStoreHandle handle,
                         backtest::Watchlist value) -> bool
   {
-    if(!Workspace::update_watchlist(handle, std::move(value))) {
+    if(!self.Workspace::update_watchlist(handle, std::move(value))) {
       return false;
     }
-    normalize_portfolio_strategy_selections();
+    self.normalize_portfolio_strategy_selections();
     return true;
   }
 
-  auto remove_watchlist(backtest::WatchlistStoreHandle handle) -> bool
+  auto remove_watchlist(this ApplicationState& self,
+                        backtest::WatchlistStoreHandle handle) -> bool
   {
-    if(!Workspace::remove_watchlist(handle)) {
+    if(!self.Workspace::remove_watchlist(handle)) {
       return false;
     }
-    normalize_portfolio_strategy_selections();
+    self.normalize_portfolio_strategy_selections();
     return true;
   }
 
-  auto remove_strategy(backtest::StrategyStoreHandle handle) -> bool
+  auto remove_strategy(this ApplicationState& self,
+                       backtest::StrategyStoreHandle handle) -> bool
   {
-    if(!Workspace::remove_strategy(handle)) {
+    if(!self.Workspace::remove_strategy(handle)) {
       return false;
     }
-    normalize_portfolio_strategy_selections();
+    self.normalize_portfolio_strategy_selections();
     return true;
   }
 
-  auto remove_profile(backtest::ProfileStoreHandle handle) -> bool
+  auto remove_profile(this ApplicationState& self,
+                      backtest::ProfileStoreHandle handle) -> bool
   {
-    if(!Workspace::remove_profile(handle)) {
+    if(!self.Workspace::remove_profile(handle)) {
       return false;
     }
-    normalize_portfolio_strategy_selections();
+    self.normalize_portfolio_strategy_selections();
     return true;
   }
 

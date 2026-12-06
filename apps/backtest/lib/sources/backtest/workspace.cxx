@@ -67,11 +67,12 @@ public:
   }
 
   template<typename Handle>
-  auto checked_resource_name(std::string_view name, Handle current = {}) const
-   -> std::string
+  auto checked_resource_name(this const Workspace& self,
+                             std::string_view name,
+                             Handle current = {}) -> std::string
   {
     const auto key = resource_name_key(name);
-    if(find_resource_name<Handle>(key, current)) {
+    if(self.find_resource_name<Handle>(key, current)) {
       throw std::invalid_argument{std::format(
        "The name '{}' is already in use. Choose a different name.", key)};
     }
@@ -79,11 +80,13 @@ public:
   }
 
   template<typename Handle>
-  auto copy_resource_name(std::string_view name) const -> std::string
+  auto copy_resource_name(this const Workspace& self, std::string_view name)
+   -> std::string
   {
     const auto base = std::format("{} Copy", resource_name_key(name));
     auto candidate = base;
-    for(auto suffix = std::size_t{2}; find_resource_name<Handle>(candidate);
+    for(auto suffix = std::size_t{2};
+        self.find_resource_name<Handle>(candidate);
         ++suffix) {
       candidate = std::format("{} {}", base, suffix);
     }
@@ -91,12 +94,13 @@ public:
   }
 
   template<typename Handle>
-  auto duplicate_resource_names() const -> std::set<std::string, std::less<>>
+  auto duplicate_resource_names(this const Workspace& self)
+   -> std::set<std::string, std::less<>>
   {
     auto seen = std::set<std::string_view>{};
     auto duplicates = std::set<std::string, std::less<>>{};
-    for(const auto handle : named_handles(Handle{})) {
-      if(const auto* resource = named_resource(handle)) {
+    for(const auto handle : self.named_handles(Handle{})) {
+      if(const auto* resource = self.named_resource(handle)) {
         const auto key = resource_name_key(resource->name());
         if(!seen.insert(key).second) {
           duplicates.emplace(key);
@@ -106,17 +110,17 @@ public:
     return duplicates;
   }
 
-  bool has_duplicate_resource_names() const
+  bool has_duplicate_resource_names(this const Workspace& self)
   {
-    return has_duplicate_names<backtest::AssetStoreHandle,
-                               backtest::CallStoreHandle,
-                               backtest::WatchlistStoreHandle,
-                               backtest::StrategyStoreHandle,
-                               backtest::ProfileStoreHandle,
-                               backtest::SystemStoreHandle,
-                               backtest::MarketStoreHandle,
-                               backtest::BrokerStoreHandle,
-                               backtest::PortfolioStoreHandle>();
+    return self.has_duplicate_names<backtest::AssetStoreHandle,
+                                    backtest::CallStoreHandle,
+                                    backtest::WatchlistStoreHandle,
+                                    backtest::StrategyStoreHandle,
+                                    backtest::ProfileStoreHandle,
+                                    backtest::SystemStoreHandle,
+                                    backtest::MarketStoreHandle,
+                                    backtest::BrokerStoreHandle,
+                                    backtest::PortfolioStoreHandle>();
   }
 
   auto store(this const Workspace& self) noexcept -> const backtest::Store&
@@ -927,64 +931,71 @@ public:
     }
   }
 
-  auto get_call_handles() const noexcept
+  auto get_call_handles(this const Workspace& self) noexcept
    -> const std::vector<backtest::CallStoreHandle>&
   {
-    return document_state_.call_handles();
+    return self.document_state_.call_handles();
   }
 
-  auto get_call_if_present(backtest::CallStoreHandle handle) const noexcept
+  auto get_call_if_present(this const Workspace& self,
+                           backtest::CallStoreHandle handle) noexcept
    -> const backtest::Call*
   {
-    return store_.get_call_if_present(handle);
+    return self.store_.get_call_if_present(handle);
   }
 
-  auto add_call(backtest::Call call) -> std::optional<backtest::CallStoreHandle>
+  auto add_call(this Workspace& self, backtest::Call call)
+   -> std::optional<backtest::CallStoreHandle>
   {
-    call.name(checked_resource_name<backtest::CallStoreHandle>(call.name()));
-    const auto handle = store_.add_call(std::move(call));
+    call.name(
+     self.checked_resource_name<backtest::CallStoreHandle>(call.name()));
+    const auto handle = self.store_.add_call(std::move(call));
     if(handle)
-      document_state_.add_call_handle(*handle);
+      self.document_state_.add_call_handle(*handle);
     return handle;
   }
 
-  bool update_call(backtest::CallStoreHandle handle, backtest::Call call)
+  bool update_call(this Workspace& self,
+                   backtest::CallStoreHandle handle,
+                   backtest::Call call)
   {
-    const auto* previous = get_call_if_present(handle);
+    const auto* previous = self.get_call_if_present(handle);
     if(!previous)
       return false;
-    call.name(checked_resource_name(call.name(), handle));
+    call.name(self.checked_resource_name(call.name(), handle));
     if(*previous == call)
       return false;
     const auto records_changed = !previous->same_records(call);
-    if(!store_.update_call(handle, std::move(call)))
+    if(!self.store_.update_call(handle, std::move(call)))
       return false;
     if(records_changed) {
-      std::erase_if(call_bindings_, [&](const auto& binding) {
+      std::erase_if(self.call_bindings_, [&](const auto& binding) {
         return binding.key.call == handle;
       });
-      for(const auto portfolio : get_portfolio_handles()) {
-        if(portfolio_selects_call(portfolio, handle))
-          reset_portfolio(portfolio);
+      for(const auto portfolio : self.get_portfolio_handles()) {
+        if(self.portfolio_selects_call(portfolio, handle))
+          self.reset_portfolio(portfolio);
       }
     }
     return true;
   }
 
-  bool call_in_use(backtest::CallStoreHandle handle) const noexcept
+  bool call_in_use(this const Workspace& self,
+                   backtest::CallStoreHandle handle) noexcept
   {
-    return std::ranges::any_of(get_system_handles(), [&](const auto system) {
-      const auto* configured = get_system_if_present(system);
-      return configured && configured->call_handle() == handle;
-    });
+    return std::ranges::any_of(
+     self.get_system_handles(), [&](const auto system) {
+       const auto* configured = self.get_system_if_present(system);
+       return configured && configured->call_handle() == handle;
+     });
   }
 
-  bool remove_call(backtest::CallStoreHandle handle)
+  bool remove_call(this Workspace& self, backtest::CallStoreHandle handle)
   {
-    if(call_in_use(handle) || !store_.remove_call(handle))
+    if(self.call_in_use(handle) || !self.store_.remove_call(handle))
       return false;
-    document_state_.remove_call_handle(handle);
-    std::erase_if(call_bindings_, [&](const auto& binding) {
+    self.document_state_.remove_call_handle(handle);
+    std::erase_if(self.call_bindings_, [&](const auto& binding) {
       return binding.key.call == handle;
     });
     return true;
@@ -993,6 +1004,7 @@ public:
   // Apply only the Calls arena and its metadata while runners for other
   // Portfolios keep their references to the rest of the store.
   auto apply_call_resources(
+   this Workspace& self,
    std::vector<backtest::CallStoreHandle> handles,
    backtest::StoreDataResolver<backtest::Call, backtest::CallStoreHandle>
     resolver,
@@ -1000,39 +1012,39 @@ public:
    -> std::vector<backtest::PortfolioStoreHandle>
   {
     const auto records_changed = [&](const auto handle) {
-      const auto* previous = get_call_if_present(handle);
+      const auto* previous = self.get_call_if_present(handle);
       const auto* current = resolver.get_if_present(resources, handle);
       return previous != current &&
              (!previous || !current || !previous->same_records(*current));
     };
     auto changed = std::vector<backtest::CallStoreHandle>{};
-    for(const auto handle : get_call_handles()) {
+    for(const auto handle : self.get_call_handles()) {
       if(records_changed(handle))
         changed.push_back(handle);
     }
     for(const auto handle : handles) {
-      if(!get_call_if_present(handle) && records_changed(handle))
+      if(!self.get_call_if_present(handle) && records_changed(handle))
         changed.push_back(handle);
     }
     auto affected = std::vector<backtest::PortfolioStoreHandle>{};
     if(!changed.empty()) {
-      for(const auto portfolio : get_portfolio_handles()) {
+      for(const auto portfolio : self.get_portfolio_handles()) {
         if(std::ranges::any_of(changed, [&](const auto handle) {
-             return portfolio_selects_call(portfolio, handle);
+             return self.portfolio_selects_call(portfolio, handle);
            })) {
           affected.push_back(portfolio);
         }
       }
     }
-    document_state_.call_handles() = std::move(handles);
-    store_.descriptor().call_resolver() = std::move(resolver);
-    store_.arena().calls() = std::move(resources);
-    std::erase_if(call_bindings_, [&](const auto& binding) {
-      return !get_call_if_present(binding.key.call) ||
+    self.document_state_.call_handles() = std::move(handles);
+    self.store_.descriptor().call_resolver() = std::move(resolver);
+    self.store_.arena().calls() = std::move(resources);
+    std::erase_if(self.call_bindings_, [&](const auto& binding) {
+      return !self.get_call_if_present(binding.key.call) ||
              std::ranges::find(changed, binding.key.call) != changed.end();
     });
     for(const auto portfolio : affected)
-      reset_portfolio(portfolio);
+      self.reset_portfolio(portfolio);
     return affected;
   }
 
@@ -1337,15 +1349,16 @@ public:
 
 private:
   template<typename Handle>
-  auto find_resource_name(std::string_view name, Handle ignored = {}) const
-   -> std::optional<Handle>
+  auto find_resource_name(this const Workspace& self,
+                          std::string_view name,
+                          Handle ignored = {}) -> std::optional<Handle>
   {
     const auto key = resource_name_key(name);
-    for(const auto handle : named_handles(Handle{})) {
+    for(const auto handle : self.named_handles(Handle{})) {
       if(handle == ignored) {
         continue;
       }
-      if(const auto* resource = named_resource(handle);
+      if(const auto* resource = self.named_resource(handle);
          resource && resource_name_key(resource->name()) == key) {
         return handle;
       }
@@ -1354,22 +1367,24 @@ private:
   }
 
   template<typename... Handles>
-  bool has_duplicate_names() const
+  bool has_duplicate_names(this const Workspace& self)
   {
-    return (... || !duplicate_resource_names<Handles>().empty());
+    return (... || !self.duplicate_resource_names<Handles>().empty());
   }
 
-#define PLUDUX_NAMED_RESOURCE(Resource, resource)                            \
-  auto named_handles(backtest::Resource##StoreHandle) const noexcept         \
-   -> const std::vector<backtest::Resource##StoreHandle>&                    \
-  {                                                                          \
-    return document_state_.resource##_handles();                             \
-  }                                                                          \
-                                                                             \
-  auto named_resource(backtest::Resource##StoreHandle handle) const noexcept \
-   -> const backtest::Resource*                                              \
-  {                                                                          \
-    return store_.get_##resource##_if_present(handle);                       \
+#define PLUDUX_NAMED_RESOURCE(Resource, resource)                      \
+  auto named_handles(this const Workspace& self,                       \
+                     backtest::Resource##StoreHandle) noexcept         \
+   -> const std::vector<backtest::Resource##StoreHandle>&              \
+  {                                                                    \
+    return self.document_state_.resource##_handles();                  \
+  }                                                                    \
+                                                                       \
+  auto named_resource(this const Workspace& self,                      \
+                      backtest::Resource##StoreHandle handle) noexcept \
+   -> const backtest::Resource*                                        \
+  {                                                                    \
+    return self.store_.get_##resource##_if_present(handle);            \
   }
 
   PLUDUX_NAMED_RESOURCE(Asset, asset)
@@ -1540,14 +1555,15 @@ private:
                                     std::move(external_data)};
   }
 
-  bool portfolio_selects_call(backtest::PortfolioStoreHandle portfolio_handle,
-                              backtest::CallStoreHandle call) const noexcept
+  bool portfolio_selects_call(this const Workspace& self,
+                              backtest::PortfolioStoreHandle portfolio_handle,
+                              backtest::CallStoreHandle call) noexcept
   {
-    const auto* portfolio = get_portfolio_if_present(portfolio_handle);
+    const auto* portfolio = self.get_portfolio_if_present(portfolio_handle);
     return portfolio &&
            std::ranges::any_of(
             portfolio->system_handles(), [&](const auto system_handle) {
-              const auto* system = get_system_if_present(system_handle);
+              const auto* system = self.get_system_if_present(system_handle);
               return system && system->call_handle() == call;
             });
   }

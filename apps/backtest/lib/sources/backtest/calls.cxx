@@ -47,12 +47,12 @@ struct CallRecord {
   CallFields fields;
   AssetStoreHandle asset_handle;
 
-  bool operator==(const CallRecord& other) const noexcept
+  bool operator==(this const CallRecord& self, const CallRecord& other) noexcept
   {
-    return datetime == other.datetime && asset == other.asset &&
-           tag == other.tag && asset_handle == other.asset_handle &&
+    return self.datetime == other.datetime && self.asset == other.asset &&
+           self.tag == other.tag && self.asset_handle == other.asset_handle &&
            std::ranges::equal(
-            fields, other.fields, [](const auto& left, const auto& right) {
+            self.fields, other.fields, [](const auto& left, const auto& right) {
               return left.first == right.first &&
                      (left.second == right.second ||
                       (std::isnan(left.second) && std::isnan(right.second)));
@@ -90,40 +90,42 @@ public:
   {
   }
 
-  const std::string& name() const noexcept
+  const std::string& name(this const Call& self) noexcept
   {
-    return name_;
+    return self.name_;
   }
-  void name(std::string name)
+  void name(this Call& self, std::string name)
   {
-    name_ = std::move(name);
+    self.name_ = std::move(name);
   }
 
-  const CallRecords& records() const noexcept
+  const CallRecords& records(this const Call& self) noexcept
   {
     static const auto empty = CallRecords{};
-    return contents_ ? contents_->records : empty;
+    return self.contents_ ? self.contents_->records : empty;
   }
 
-  const std::set<std::string>& fields_for(const std::string& tag) const noexcept
+  const std::set<std::string>& fields_for(this const Call& self,
+                                          const std::string& tag) noexcept
   {
     static const auto empty = std::set<std::string>{};
-    if(contents_) {
-      if(const auto found = contents_->fields.find(tag);
-         found != contents_->fields.end())
+    if(self.contents_) {
+      if(const auto found = self.contents_->fields.find(tag);
+         found != self.contents_->fields.end())
         return found->second;
     }
     return empty;
   }
 
-  bool same_records(const Call& other) const noexcept
+  bool same_records(this const Call& self, const Call& other) noexcept
   {
-    return contents_ == other.contents_ || records() == other.records();
+    return self.contents_ == other.contents_ ||
+           self.records() == other.records();
   }
 
-  bool operator==(const Call& other) const noexcept
+  bool operator==(this const Call& self, const Call& other) noexcept
   {
-    return name_ == other.name_ && same_records(other);
+    return self.name_ == other.name_ && self.same_records(other);
   }
 
 private:

@@ -55,24 +55,26 @@ struct WatchlistDraft {
   std::map<std::string, ImportedAssetMatch> matches;
   bool imported{};
 
-  auto asset_handle(const WatchlistAssetReference& reference) const
+  auto asset_handle(this const WatchlistDraft& self,
+                    const WatchlistAssetReference& reference)
    -> backtest::AssetStoreHandle
   {
     if(const auto* handle = std::get_if<backtest::AssetStoreHandle>(&reference))
       return *handle;
-    return matches.at(std::get<std::string>(reference)).selected;
+    return self.matches.at(std::get<std::string>(reference)).selected;
   }
 
-  void discard_asset_name(std::string_view name);
+  void discard_asset_name(this WatchlistDraft& self, std::string_view name);
 };
 
 struct WatchlistAssetListEdit {
   std::set<std::size_t> removed_rows;
   std::vector<backtest::AssetStoreHandle> added_assets;
 
-  void apply_to(WatchlistDraft& draft) const;
-  void apply_to(WatchlistDateDraft& date,
-                backtest::WatchlistEventAction action) const;
+  void apply_to(this const WatchlistAssetListEdit& self, WatchlistDraft& draft);
+  void apply_to(this const WatchlistAssetListEdit& self,
+                WatchlistDateDraft& date,
+                backtest::WatchlistEventAction action);
 };
 
 auto edit_watchlist_draft(const backtest::Watchlist& watchlist)
@@ -210,39 +212,43 @@ auto match_imported_asset(std::string_view name,
   return {std::move(candidates), selected};
 }
 
-void WatchlistAssetListEdit::apply_to(WatchlistDraft& draft) const
+void WatchlistAssetListEdit::apply_to(this const WatchlistAssetListEdit& self,
+                                      WatchlistDraft& draft)
 {
-  remove_asset_rows(draft.initial_assets, removed_rows);
-  draft.initial_assets.insert(
-   draft.initial_assets.end(), added_assets.begin(), added_assets.end());
+  remove_asset_rows(draft.initial_assets, self.removed_rows);
+  draft.initial_assets.insert(draft.initial_assets.end(),
+                              self.added_assets.begin(),
+                              self.added_assets.end());
 }
 
-void WatchlistAssetListEdit::apply_to(WatchlistDateDraft& date,
-                                      WatchlistEventAction action) const
+void WatchlistAssetListEdit::apply_to(this const WatchlistAssetListEdit& self,
+                                      WatchlistDateDraft& date,
+                                      WatchlistEventAction action)
 {
-  remove_asset_rows(date.changes, removed_rows);
-  for(const auto handle : added_assets)
+  remove_asset_rows(date.changes, self.removed_rows);
+  for(const auto handle : self.added_assets)
     date.changes.push_back({handle, action});
 }
 
-void WatchlistDraft::discard_asset_name(std::string_view name)
+void WatchlistDraft::discard_asset_name(this WatchlistDraft& self,
+                                        std::string_view name)
 {
   const auto source_name = std::string{name};
   const auto matches_name = [&](const WatchlistAssetReference& reference) {
     const auto* source = std::get_if<std::string>(&reference);
     return source && *source == source_name;
   };
-  std::erase_if(initial_assets, matches_name);
-  for(auto date = dates.begin(); date != dates.end();) {
+  std::erase_if(self.initial_assets, matches_name);
+  for(auto date = self.dates.begin(); date != self.dates.end();) {
     const auto removed = std::erase_if(date->changes, [&](const auto& change) {
       return matches_name(change.asset);
     });
     if(removed > 0 && date->changes.empty())
-      date = dates.erase(date);
+      date = self.dates.erase(date);
     else
       ++date;
   }
-  matches.erase(source_name);
+  self.matches.erase(source_name);
 }
 
 auto edit_watchlist_draft(const backtest::Watchlist& watchlist)

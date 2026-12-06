@@ -20,40 +20,46 @@ public:
   {
   }
 
-  void render_plot_line(const pludux::backtest::PlotSeries& data, std::uint32_t) const
+  void render_plot_line(this const ConcretePlotContext& self,
+                        const pludux::backtest::PlotSeries& data,
+                        std::uint32_t)
   {
-    capture(data);
+    self.capture(data);
   }
 
-  void render_plot_histogram(const pludux::backtest::PlotSeries& data,
-                             std::uint32_t) const
+  void render_plot_histogram(this const ConcretePlotContext& self,
+                             const pludux::backtest::PlotSeries& data,
+                             std::uint32_t)
   {
-    capture(data);
+    self.capture(data);
   }
 
-  void render_plot_momentum_histogram(const pludux::backtest::PlotSeries& data,
-                                      const std::vector<std::uint32_t>&) const
+  void render_plot_momentum_histogram(this const ConcretePlotContext& self,
+                                      const pludux::backtest::PlotSeries& data,
+                                      const std::vector<std::uint32_t>&)
   {
-    capture(data);
+    self.capture(data);
   }
 
-  auto series_results(const std::string&) const -> pludux::backtest::PlotSeries
+  auto series_results(this const ConcretePlotContext& self, const std::string&)
+   -> pludux::backtest::PlotSeries
   {
-    return pludux::backtest::PlotSeries{samples_};
+    return pludux::backtest::PlotSeries{self.samples_};
   }
 
-  auto results_size() const -> std::size_t
+  auto results_size(this const ConcretePlotContext&) -> std::size_t
   {
     return 3;
   }
 
 private:
-  void capture(const pludux::backtest::PlotSeries& data) const
+  void capture(this const ConcretePlotContext& self,
+               const pludux::backtest::PlotSeries& data)
   {
-    const auto size = results_size();
-    rendered_values_->resize(size);
+    const auto size = self.results_size();
+    self.rendered_values_->resize(size);
     for(auto index = std::size_t{}; index < size; ++index) {
-      (*rendered_values_)[index] = data.value_at(index);
+      (*self.rendered_values_)[index] = data.value_at(index);
     }
   }
 

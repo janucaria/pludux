@@ -49,7 +49,7 @@ protected:
     ImGui::DestroyContext();
   }
 
-  auto frame() -> bool
+  auto frame(this NodeEditorTest& self) -> bool
   {
     widgets.clear();
     labels.clear();
@@ -57,21 +57,21 @@ protected:
     ImGui::SetNextWindowPos(ImVec2{0.0f, 0.0f});
     ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
     ImGui::Begin("Node editor", nullptr, ImGuiWindowFlags_NoTitleBar);
-    if(touch_) {
+    if(self.touch_) {
       ImGui::SetCursorPosY(360.0f);
       ImGui::PushID("##node_type");
-      root_picker_ = ImGui::GetID("###node_picker_button");
+      self.root_picker_ = ImGui::GetID("###node_picker_button");
       ImGui::PopID();
     } else {
-      root_picker_ = ImGui::GetID("##node_type");
+      self.root_picker_ = ImGui::GetID("##node_type");
     }
-    const auto changed = render_();
+    const auto changed = self.render_();
     ImGui::End();
     ImGui::Render();
     return changed;
   }
 
-  auto tap(ImGuiID id) -> bool
+  auto tap(this NodeEditorTest& self, ImGuiID id) -> bool
   {
     const auto widget = widgets.find(id);
     if(widget == widgets.end()) {
@@ -81,31 +81,31 @@ protected:
     const auto point = widget->second.bounds.GetCenter();
     auto& io = ImGui::GetIO();
     io.AddMousePosEvent(point.x, point.y);
-    frame();
+    self.frame();
     io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-    const auto pressed = frame();
+    const auto pressed = self.frame();
     io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-    return frame() || pressed;
+    return self.frame() || pressed;
   }
 
-  void search(const char* query)
+  void search(this NodeEditorTest& self, const char* query)
   {
-    EXPECT_FALSE(tap(root_picker_));
-    EXPECT_FALSE(frame());
-    type_query(query);
+    EXPECT_FALSE(self.tap(self.root_picker_));
+    EXPECT_FALSE(self.frame());
+    self.type_query(query);
   }
 
-  void type_query(const char* query)
+  void type_query(this NodeEditorTest& self, const char* query)
   {
-    const auto field = find("##filter");
-    EXPECT_FALSE(tap(field));
+    const auto field = self.find("##filter");
+    EXPECT_FALSE(self.tap(field));
     EXPECT_EQ(ImGui::GetActiveID(), field);
     ImGui::GetIO().AddInputCharactersUTF8(query);
-    EXPECT_FALSE(frame());
-    EXPECT_FALSE(frame());
+    EXPECT_FALSE(self.frame());
+    EXPECT_FALSE(self.frame());
   }
 
-  auto find(const char* label) -> ImGuiID
+  auto find(this NodeEditorTest&, const char* label) -> ImGuiID
   {
     const auto widget = labels.find(label);
     if(widget == labels.end()) {

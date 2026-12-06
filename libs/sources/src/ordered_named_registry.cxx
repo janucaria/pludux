@@ -36,37 +36,49 @@ public:
     {
     }
 
-    auto operator*() const -> reference
+    auto operator*(this const Iterator& self) -> reference
     {
-      assert(index_ < ordered_names_.size());
-      const auto& name = ordered_names_[index_];
-      if(!values_.contains(name)) {
+      assert(self.index_ < self.ordered_names_.size());
+      const auto& name = self.ordered_names_[self.index_];
+      if(!self.values_.contains(name)) {
         assert(false);
       }
-      return *values_.find(name);
+      return *self.values_.find(name);
     }
 
-    auto operator++() -> Iterator&
+    auto operator++(this Iterator& self) -> Iterator&
     {
-      ++index_;
-      return *this;
+      ++self.index_;
+      return self;
     }
 
-    auto operator++(int) -> Iterator
+    auto operator++(this Iterator& self, int) -> Iterator
     {
-      auto temp = *this;
-      ++*this;
+      auto temp = self;
+      ++self;
       return temp;
     }
 
-    auto operator==(std::default_sentinel_t) const noexcept -> bool
+    auto operator++(this Iterator&& self) -> Iterator&
     {
-      return index_ >= ordered_names_.size();
+      return ++self;
     }
 
-    auto operator!=(std::default_sentinel_t) const noexcept -> bool
+    auto operator++(this Iterator&& self, int) -> Iterator
     {
-      return !(*this == std::default_sentinel);
+      return self++;
+    }
+
+    auto operator==(this const Iterator& self, std::default_sentinel_t) noexcept
+     -> bool
+    {
+      return self.index_ >= self.ordered_names_.size();
+    }
+
+    auto operator!=(this const Iterator& self, std::default_sentinel_t) noexcept
+     -> bool
+    {
+      return !(self == std::default_sentinel);
     }
 
   private:
@@ -91,35 +103,47 @@ public:
     {
     }
 
-    auto operator*() const -> reference
+    auto operator*(this const ConstIterator& self) -> reference
     {
-      assert(index_ < ordered_names_.size());
-      const auto& name = ordered_names_[index_];
-      assert(values_.contains(name));
-      return *values_.find(name);
+      assert(self.index_ < self.ordered_names_.size());
+      const auto& name = self.ordered_names_[self.index_];
+      assert(self.values_.contains(name));
+      return *self.values_.find(name);
     }
 
-    auto operator++() -> ConstIterator&
+    auto operator++(this ConstIterator& self) -> ConstIterator&
     {
-      ++index_;
-      return *this;
+      ++self.index_;
+      return self;
     }
 
-    auto operator++(int) -> ConstIterator
+    auto operator++(this ConstIterator& self, int) -> ConstIterator
     {
-      auto temp = *this;
-      ++*this;
+      auto temp = self;
+      ++self;
       return temp;
     }
 
-    auto operator==(std::default_sentinel_t) const noexcept -> bool
+    auto operator++(this ConstIterator&& self) -> ConstIterator&
     {
-      return index_ >= ordered_names_.size();
+      return ++self;
     }
 
-    auto operator!=(std::default_sentinel_t) const noexcept -> bool
+    auto operator++(this ConstIterator&& self, int) -> ConstIterator
     {
-      return !(*this == std::default_sentinel);
+      return self++;
+    }
+
+    auto operator==(this const ConstIterator& self,
+                    std::default_sentinel_t) noexcept -> bool
+    {
+      return self.index_ >= self.ordered_names_.size();
+    }
+
+    auto operator!=(this const ConstIterator& self,
+                    std::default_sentinel_t) noexcept -> bool
+    {
+      return !(self == std::default_sentinel);
     }
 
   private:
@@ -141,27 +165,29 @@ public:
     }
   }
 
-  auto operator==(const OrderedNamedRegistry& other) const -> bool
+  auto operator==(this const OrderedNamedRegistry& self,
+                  const OrderedNamedRegistry& other) -> bool
   {
-    if(ordered_names_.size() != other.ordered_names_.size()) {
+    if(self.ordered_names_.size() != other.ordered_names_.size()) {
       return false;
     }
 
-    for(std::size_t i = 0; i < ordered_names_.size(); ++i) {
-      if(ordered_names_[i] != other.ordered_names_[i]) {
+    for(std::size_t i = 0; i < self.ordered_names_.size(); ++i) {
+      if(self.ordered_names_[i] != other.ordered_names_[i]) {
         return false;
       }
     }
 
-    for(const auto& name : ordered_names_) {
-      const auto this_it = values_.find(name);
+    for(const auto& name : self.ordered_names_) {
+      const auto this_it = self.values_.find(name);
       const auto other_it = other.values_.find(name);
 
-      if((this_it == values_.end()) != (other_it == other.values_.end())) {
+      if((this_it == self.values_.end()) != (other_it == other.values_.end())) {
         return false;
       }
 
-      if(this_it != values_.end() && !(this_it->second == other_it->second)) {
+      if(this_it != self.values_.end() &&
+         !(this_it->second == other_it->second)) {
         return false;
       }
     }
@@ -275,17 +301,22 @@ public:
     return std::expected<void, std::system_error>{};
   }
 
-  auto begin() noexcept -> Iterator
+  auto begin(this OrderedNamedRegistry& self) noexcept -> Iterator
   {
-    return Iterator{ordered_names_, values_};
+    return Iterator{self.ordered_names_, self.values_};
   }
 
-  auto begin() const noexcept -> ConstIterator
+  auto begin(this OrderedNamedRegistry&& self) noexcept -> Iterator
   {
-    return ConstIterator{ordered_names_, values_};
+    return self.begin();
   }
 
-  auto end() const noexcept -> std::default_sentinel_t
+  auto begin(this const OrderedNamedRegistry& self) noexcept -> ConstIterator
+  {
+    return ConstIterator{self.ordered_names_, self.values_};
+  }
+
+  auto end(this const OrderedNamedRegistry&) noexcept -> std::default_sentinel_t
   {
     return std::default_sentinel;
   }

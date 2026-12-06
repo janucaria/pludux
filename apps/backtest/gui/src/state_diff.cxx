@@ -53,21 +53,23 @@ public:
            !changed(self.portfolio_results_patch_);
   }
 
-  bool only_calls_changed(const backtest::Workspace& source) const noexcept
+  bool only_calls_changed(this const StateDiff& self,
+                          const backtest::Workspace& source) noexcept
   {
-    return document_state_.same_other_handles(source.document_state()) &&
-           !other_resources_changed() &&
-           (changed(call_patch_) || document_state_.call_handles() !=
-                                     source.document_state().call_handles());
+    return self.document_state_.same_other_handles(source.document_state()) &&
+           !self.other_resources_changed() &&
+           (changed(self.call_patch_) ||
+            self.document_state_.call_handles() !=
+             source.document_state().call_handles());
   }
 
-  auto apply_calls(backtest::Workspace& state) const
+  auto apply_calls(this const StateDiff& self, backtest::Workspace& state)
    -> std::vector<backtest::PortfolioStoreHandle>
   {
     return state.apply_call_resources(
-     document_state_.call_handles(),
-     store_descriptor_.call_resolver(),
-     call_patch_.apply(state.store().arena().calls()));
+     self.document_state_.call_handles(),
+     self.store_descriptor_.call_resolver(),
+     self.call_patch_.apply(state.store().arena().calls()));
   }
 
   auto apply(this const StateDiff& self, const backtest::Workspace& old_state)
@@ -109,12 +111,12 @@ private:
     return patch.inserted_count() != 0 || patch.deleted_count() != 0;
   }
 
-  bool other_resources_changed() const noexcept
+  bool other_resources_changed(this const StateDiff& self) noexcept
   {
-    return changed(system_patch_) || changed(portfolio_patch_) ||
-           changed(asset_patch_) || changed(strategy_patch_) ||
-           changed(watchlist_patch_) || changed(market_patch_) ||
-           changed(broker_patch_) || changed(profile_patch_);
+    return changed(self.system_patch_) || changed(self.portfolio_patch_) ||
+           changed(self.asset_patch_) || changed(self.strategy_patch_) ||
+           changed(self.watchlist_patch_) || changed(self.market_patch_) ||
+           changed(self.broker_patch_) || changed(self.profile_patch_);
   }
 
   backtest::DocumentState document_state_;

@@ -19,14 +19,15 @@ public:
 
   auto operator==(const ExactlyNOfMethod&) const noexcept -> bool = default;
 
-  auto count() const noexcept -> std::uint32_t
+  auto count(this const ExactlyNOfMethod& self) noexcept -> std::uint32_t
   {
-    return count_;
+    return self.count_;
   }
 
-  auto conditions() const noexcept -> const std::vector<TMethod>&
+  auto conditions(this const ExactlyNOfMethod& self) noexcept
+   -> const std::vector<TMethod>&
   {
-    return conditions_;
+    return self.conditions_;
   }
 
 private:
