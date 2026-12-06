@@ -45,8 +45,8 @@ Use **Calls** to inspect your named Call resources and their records. Choose
 **Import New Call** to create a Call from a CSV. To update a Call, select it
 and choose **Replace Records**. Map **Datetime** and **Asset**. Map **Tag**
 when the file has tag values you want to use. Choose which numeric columns to
-keep for each tag, including **Untagged** when it appears. Reimport replaces
-the selected Call's records in one workspace edit.
+keep for each tag. Empty tags appear blank in the import groups and record
+table. Reimport replaces the selected Call's records in one workspace edit.
 [Call resources and mappings](resources-and-workflows.md#calls)
 
 ## Strategies window

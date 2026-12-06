@@ -260,8 +260,7 @@ private:
     }
     for(const auto& tag : draft.tags) {
       ImGui::PushID(tag.c_str());
-      if(ImGui::TreeNode(
-          "##call_import_tag", "%s", tag.empty() ? "Untagged" : tag.c_str())) {
+      if(ImGui::TreeNode("##call_import_tag", "%s", tag.c_str())) {
         auto& columns = draft.fields.selected[tag];
         for(std::size_t i = 0; i < draft.fields.available.size(); ++i) {
           const auto& header = draft.fields.available[i];
@@ -444,8 +443,7 @@ private:
         else
           ImGui::Text("%s (Dangling Asset)", call.asset.c_str());
         ImGui::TableSetColumnIndex(2);
-        ImGui::TextUnformatted(call.tag.empty() ? "Untagged"
-                                                : call.tag.c_str());
+        ImGui::TextUnformatted(call.tag.c_str());
         ImGui::TableSetColumnIndex(3);
         auto values = std::string{};
         for(const auto& [name, value] : call.fields) {

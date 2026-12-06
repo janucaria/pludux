@@ -73,9 +73,9 @@ you save. If two rows resolve to the same Asset, Datetime, and Tag, Pludux
 reports both CSV row numbers.
 
 **Import New Call** starts with every named CSV column outside the Datetime,
-Asset, and Tag mappings selected for each tag, including **Untagged**. Uncheck
-any fields you want to omit. The CSV headers become field names. Use the same
-timestamp convention as the market data. Select the resulting Call in the
+Asset, and Tag mappings selected for each tag, including the blank tag group.
+Uncheck any fields you want to omit. The CSV headers become field names. Use
+the same timestamp convention as the market data. Select the resulting Call in the
 **Systems** editor. A System uses the Asset links with its Watchlist membership
 on each date.
 [Calls resource and mapping rules](resources-and-workflows.md#calls)

@@ -92,10 +92,10 @@ During CSV import, map **Asset** and **Datetime**, then review the links to
 workspace Assets. If the file supplies tags,
 map **Tag** as well. A blank Tag cell or an unmapped Tag column gives the
 record an empty Tag. Choose which additional columns to keep for each group,
-including **Untagged**. Their headers become field names. Values are stored as
-double-precision numbers. Empty, invalid, non-finite, or out-of-range cells
-become `NaN`. Zero stays zero. A record can match with no selected fields or
-with `NaN` values.
+including the blank tag group. Their headers become field names. Values are
+stored as double-precision numbers. Empty, invalid, non-finite, or out-of-range
+cells become `NaN`. Zero stays zero. A record can match with no selected fields
+or with `NaN` values.
 
 In **Systems**, select the Call to use. Map logical `CALL.FIELD` names to
 fields of that Call by Tag in each Main or Alternate setup. For example, one
